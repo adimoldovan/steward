@@ -187,7 +187,7 @@ function stubApi(
       stop: (workspaceID: string) => spies.stop(workspaceID),
       onData: () => () => {},
       onExit: () => () => {},
-      state: () => Promise.resolve({ running: [...runningIDs], attention: [] }),
+      state: () => Promise.resolve({ running: [...runningIDs], attention: [], working: [], done: [] }),
       onState: () => () => {},
     },
     files: {

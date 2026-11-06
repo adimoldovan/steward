@@ -20,6 +20,10 @@ export function parseSessionKey(key: SessionKey): { workspaceID: string; pane: P
 export interface TerminalState {
   /** Workspace ids with at least one live child process. */
   running: string[]
-  /** Workspace ids whose claude pane rang BEL while not in the foreground. */
+  /** Workspace ids whose Claude waits for an answer or a permission. */
   attention: string[]
+  /** Workspace ids whose Claude is working. */
+  working: string[]
+  /** Workspace ids whose Claude finished while the workspace was not in the foreground. */
+  done: string[]
 }

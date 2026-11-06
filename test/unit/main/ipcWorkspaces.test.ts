@@ -387,7 +387,7 @@ describe('terminals:state', () => {
     await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: join(home, 'a') }])
     await openWorkspace('a')
 
-    expect(await handlers.get('terminals:state')!({})).toEqual({ running: ['a'], attention: [] })
+    expect(await handlers.get('terminals:state')!({})).toEqual({ running: ['a'], attention: [], working: [], done: [] })
   })
 })
 
@@ -417,7 +417,7 @@ describe('Set to Idle and the idle sweep', () => {
 
     handlers.get('terminals:stop')!({}, 'a')
     expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true])
-    expect(await handlers.get('terminals:state')!({})).toEqual({ running: [], attention: [] })
+    expect(await handlers.get('terminals:state')!({})).toEqual({ running: [], attention: [], working: [], done: [] })
 
     await openWorkspace('a')
     expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true, false, false])
@@ -647,7 +647,7 @@ describe('removal', () => {
     expect(await removeWorkspace('a')).toEqual({ outcome: 'written' })
 
     expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true, true, true, false, false])
-    expect(await handlers.get('terminals:state')!({})).toEqual({ running: ['b'], attention: [] })
+    expect(await handlers.get('terminals:state')!({})).toEqual({ running: ['b'], attention: [], working: [], done: [] })
     expect([await exists(spaceA), await exists(spaceA1), await exists(spaceB)]).toEqual([false, false, true])
     expect(await handlers.get('uiState:columnRatios')!({}, 'a1')).toBeNull()
     expect(await handlers.get('uiState:columnRatios')!({}, 'b')).not.toBeNull()

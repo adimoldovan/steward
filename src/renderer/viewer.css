@@ -199,6 +199,12 @@
   animation: viewer-spin 0.8s linear infinite;
 }
 
+@keyframes sidebar-icon-pulse {
+  50% {
+    transform: scale(1.25);
+  }
+}
+
 @keyframes viewer-spin {
   to {
     transform: rotate(360deg);

@@ -116,6 +116,8 @@ export class SidebarView implements View {
   private foldedWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private runningWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private attentionWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
+  private workingWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
+  private doneWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   /** Whether a `terminals:state` push has landed, which makes the catch-up read's answer stale. */
   private sawTerminalPush = false
   private selection: string | null = null
@@ -275,6 +277,8 @@ export class SidebarView implements View {
     this.sawTerminalPush = true
     this.runningWorkspaceIDs = new Set(state.running)
     this.attentionWorkspaceIDs = new Set(state.attention)
+    this.workingWorkspaceIDs = new Set(state.working)
+    this.doneWorkspaceIDs = new Set(state.done)
     this.rebuild()
   }
 
@@ -455,7 +459,8 @@ export class SidebarView implements View {
       item.workspace.displayPath,
       item.workspace.plainWorktree,
       item.id === this.selection,
-      nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs),
+      nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs, this.doneWorkspaceIDs),
+      item.kind === 'worktree' && this.workingWorkspaceIDs.has(item.id),
       this.gitRepoIDs.has(item.id),
       item.kind === 'workspace' ? this.logos[item.id] ?? null : null,
       this.canDrag(),
@@ -476,7 +481,7 @@ export class SidebarView implements View {
       pr?.ciStatus ?? null,
       pr?.approval ?? null,
       pr?.rechecking ?? false,
-      // The fold chevron: its presence, its direction, and the mark a hidden worktree's bell puts
+      // The fold chevron: its presence, its direction, and the mark a hidden worktree's attention puts
       // on it. All three change with no other input to this row moving.
       item.kind === 'workspace' && item.worktreeCount,
       item.kind === 'workspace' && item.hiddenAttention,
@@ -528,7 +533,7 @@ export class SidebarView implements View {
       })
     }
     const selected = item.id === this.selection
-    const style = nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs)
+    const style = nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs, this.doneWorkspaceIDs)
     const onSelect = () => this.select(item.id)
     // By id, not by the captured `item`: a reused row holds the workspace as it was when the row
     // was built, and the menu has to be built from the current one.
@@ -558,6 +563,7 @@ export class SidebarView implements View {
           onContextMenu,
           branch: this.branches[item.id] ?? null,
           busy: this.isWorktreeBusy(item.id),
+          working: this.workingWorkspaceIDs.has(item.id),
           autoPullStatus: this.autoPullStatuses[item.id] ?? null,
           ...this.pullRequestState(item.workspace),
         })

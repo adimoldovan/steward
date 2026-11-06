@@ -59,6 +59,11 @@ when you set it aside with the row menu's Park. A workspace starts its sessions 
 it, so every workspace is idle at launch. The sidebar's filter button shows or hides each state;
 parked workspaces are hidden by default.
 
+### Claude status
+
+A worktree's icon grows and shrinks while Claude works. Its name turns yellow when Claude needs an
+answer from you, and stays yellow until Claude moves on.
+
 ## Worktrees
 
 Click the **+** on a workspace row to open the New Worktree sheet. You can start a worktree blank,

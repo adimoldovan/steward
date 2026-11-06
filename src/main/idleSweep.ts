@@ -28,7 +28,7 @@ export interface SweepSessions {
   onOpened(listener: (workspaceID: string) => void): void
   onOutput(listener: (workspaceID: string) => void): void
   onEvicted(listener: (workspaceID: string) => void): void
-  state(): { running: readonly string[] }
+  state(): { running: readonly string[]; attention: readonly string[] }
   stop(workspaceID: string): void
 }
 
@@ -115,8 +115,10 @@ export class IdleSweep {
 
   evaluate(): void {
     if (!this.config.enabled) return
-    for (const id of this.sessions.state().running) {
-      if (this.isIdle(id)) this.sessions.stop(id)
+    const { running, attention } = this.sessions.state()
+    for (const id of running) {
+      // A Claude waiting for an answer prints nothing, and stopping it would lose the question.
+      if (this.isIdle(id) && !attention.includes(id)) this.sessions.stop(id)
     }
   }
 }

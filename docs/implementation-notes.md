@@ -75,6 +75,41 @@ Under `~/.config/steward/claude-sessions/`:
 
 `~/.claude/projects/…` is read, never written.
 
+## Worktree status
+
+The sidebar shows what Claude does from its OSC 7501 status reports, not from the output. An OSC
+sequence is a hidden command to the terminal. The Claude docs say the protocol exists but do not
+give its format, so this is what Claude Code 2.1.319 sends:
+
+```text
+ESC ] 7501 ; ? BEL                                      Claude asks at startup
+ESC ] 7501 ; ? BEL                                      SessionManager answers
+ESC ] 7501 ; state=working:app=claude-code BEL          or blocked, done, idle
+```
+
+Claude reports nothing until it gets the answer. `SessionManager` answers from the main process, so
+a pane that no view shows still gets it. A report can also carry `kind=`, `progress=`, and base64
+`title=` and `msg=`, which Steward does not read. It treats every `blocked` as a need for attention.
+
+A report with `id=` is about one background task, not the session, so Steward ignores it. Any other
+session state, such as `clear` when Claude quits or `error` when a turn fails, removes the mark.
+
+| Report | Sidebar |
+|---|---|
+| `working` | The worktree's icon pulses |
+| `blocked` | Yellow name. It stays when you select the workspace |
+| `done` | The running colour, through its own `name-done` style. It does not appear on the foreground workspace, and it clears when a workspace comes to the foreground. A workspace is not in the foreground while Steward's window is out of focus |
+| `idle` | As if nothing ran |
+
+**Do not look for the bell byte instead.** Claude ends each title update with it, so a bell check
+turns a workspace yellow when work starts. A Claude Code older than 2.1.295 reports nothing, and its
+row shows only that a pane runs. Inside tmux, Claude asks tmux instead of Steward, so it reports
+nothing either.
+
+The idle sweep does not stop a blocked workspace. A Claude that crashes sends no `clear`, and the
+pane's login shell keeps the pty open, so its mark stays until the pane restarts or a new Claude
+reports.
+
 ## Remote workspaces
 
 Everything that executes runs in the VM; files stay Mac-side through the bridge

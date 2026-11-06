@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { markLaunched, seedSpace } from '../../../src/main/claudeSpaces.ts'
 import { claudeCommandLine, isLocalHandover, SessionManager, shellCommandLine } from '../../../src/main/sessions.ts'
 import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
@@ -582,7 +582,9 @@ describe('running', () => {
   })
 })
 
-describe('attention', () => {
+describe('Claude status reports', () => {
+  const report = (state: string): string => `\u001b]7501;state=${state}:app=claude-code\u0007`
+
   function opened(): { manager: SessionManager; recorded: Spawns; published: TerminalState[] } {
     const recorded = spawns()
     const published: TerminalState[] = []
@@ -591,60 +593,139 @@ describe('attention', () => {
     return { manager, recorded, published }
   }
 
-  it('flags the workspace when the claude pane rings BEL', () => {
+  it('answers the status query, once per query, and only in the claude pane', () => {
+    const { recorded } = opened()
+    const claude = claudePty(recorded)
+    claude.emit('% ')
+    claude.writes.length = 0
+    claude.emit('\u001b]7501;?\u0007')
+    expect(claude.writes).toEqual(['\u001b]7501;?\u0007'])
+    shellPty(recorded).emit('\u001b]7501;?\u0007')
+    expect(shellPty(recorded).writes).toEqual([])
+  })
+
+  it('reports working, blocked and done as three separate states', () => {
     const { manager, recorded } = opened()
-    claudePty(recorded).emit('done\u0007')
+    const claude = claudePty(recorded)
+    claude.emit(report('working'))
+    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: ['a'], done: [] })
+    claude.emit(report('blocked:kind=question:msg=YWJj'))
+    expect(manager.state()).toEqual({ running: ['a'], attention: ['a'], working: [], done: [] })
+    claude.emit(report('done'))
+    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: ['a'] })
+    claude.emit(report('idle'))
+    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: [] })
+  })
+
+  it('does not read a title update or a real bell as attention', () => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).emit('\u001b]0;✳ Claude Code\u0007')
+    claudePty(recorded).emit('\u0007')
+    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: [] })
+  })
+
+  it('ignores a report from the shell pane', () => {
+    const { manager, recorded } = opened()
+    shellPty(recorded).emit(report('blocked'))
+    expect(manager.state().attention).toEqual([])
+  })
+
+  it('reads a report split across two chunks', () => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).emit('output\u001b]75')
+    claudePty(recorded).emit('01;state=blocked:app=claude-code\u0007')
     expect(manager.state().attention).toEqual(['a'])
   })
 
-  it('does not flag it when the shell pane rings BEL', () => {
+  it('takes the last report in a chunk', () => {
     const { manager, recorded } = opened()
-    shellPty(recorded).emit('\u0007')
+    claudePty(recorded).emit(report('working') + report('blocked'))
+    expect(manager.state()).toMatchObject({ attention: ['a'], working: [], done: [] })
+  })
+
+  it.each(['clear', 'error:app=claude-code', 'hovering'])('removes the mark on %s', (state) => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).emit(report('blocked'))
+    claudePty(recorded).emit(`\u001b]7501;state=${state}\u0007`)
+    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: [] })
+  })
+
+  it('does not read a background task report as the session state', () => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).emit(report('blocked'))
+    claudePty(recorded).emit(report('working:id=task1'))
+    claudePty(recorded).emit('\u001b]7501;state=clear:id=task1\u0007')
+    expect(manager.state()).toMatchObject({ attention: ['a'], working: [] })
+  })
+
+  it('answers a repeated query at most once a second', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(10_000)
+    try {
+      const { recorded } = opened()
+      const claude = claudePty(recorded)
+      claude.emit('% ')
+      claude.writes.length = 0
+      claude.emit('\u001b]7501;?\u0007')
+      claude.emit('\u001b]7501;?\u0007')
+      expect(claude.writes).toHaveLength(1)
+      now.mockReturnValue(11_000)
+      claude.emit('\u001b]7501;?\u0007')
+      expect(claude.writes).toHaveLength(2)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('forgets the state when the workspace stops', () => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).emit(report('blocked'))
+    manager.stop('a')
     expect(manager.state().attention).toEqual([])
   })
 
-  it('does not flag the foreground workspace', () => {
+  it('does not mark done while the workspace is in the foreground', () => {
     const { manager, recorded } = opened()
     manager.setForeground('a')
-    claudePty(recorded).emit('\u0007')
-    expect(manager.state().attention).toEqual([])
+    claudePty(recorded).emit(report('done'))
+    expect(manager.state().done).toEqual([])
   })
 
-  it('clears on setForeground', () => {
+  it('clears done on selecting the workspace, and keeps blocked', () => {
     const { manager, recorded } = opened()
-    claudePty(recorded).emit('\u0007')
+    claudePty(recorded).emit(report('done'))
     manager.setForeground('a')
-    expect(manager.state().attention).toEqual([])
-  })
-
-  it('ignores a BEL from a pane that has already exited, but keeps its output', () => {
-    const { manager, recorded } = opened()
-    claudePty(recorded).finish()
-    claudePty(recorded).emit('command not found\u0007')
-    expect(manager.state().attention).toEqual([])
-    expect(manager.attach(sessionKey('a', 'claude')).buffered).toBe('command not found\u0007')
-  })
-
-  it('survives the pane stopping', () => {
-    const { manager, recorded } = opened()
-    claudePty(recorded).emit('\u0007')
-    claudePty(recorded).finish()
-    shellPty(recorded).finish()
+    expect(manager.state().done).toEqual([])
+    claudePty(recorded).emit(report('blocked'))
+    manager.setForeground('b')
+    manager.setForeground('a')
     expect(manager.state().attention).toEqual(['a'])
+  })
+
+  it('forgets the state when the pane exits', () => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).emit(report('blocked'))
+    claudePty(recorded).finish()
+    expect(manager.state().attention).toEqual([])
+  })
+
+  it('ignores a report from a pane that has already exited, but keeps its output', () => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).finish()
+    claudePty(recorded).emit(report('blocked'))
+    expect(manager.state().attention).toEqual([])
+    expect(manager.attach(sessionKey('a', 'claude')).buffered).toBe(report('blocked'))
   })
 
   it('publishes once per real change, never for a no-op', () => {
-    const { manager, recorded, published } = opened()
+    const { recorded, published } = opened()
     expect(published).toHaveLength(1)
-    claudePty(recorded).emit('\u0007')
+    claudePty(recorded).emit(report('blocked'))
     expect(published).toHaveLength(2)
-    claudePty(recorded).emit('\u0007')
+    claudePty(recorded).emit(report('blocked'))
     expect(published).toHaveLength(2)
-    manager.setForeground('b')
-    expect(published).toHaveLength(2)
-    manager.setForeground('a')
+    claudePty(recorded).emit(report('working'))
     expect(published).toHaveLength(3)
-    expect(published[2]).toEqual({ running: ['a'], attention: [] })
+    expect(published[2]).toEqual({ running: ['a'], attention: [], working: ['a'], done: [] })
   })
 })
 
@@ -711,7 +792,7 @@ describe('evictWorkspace', () => {
     manager.evictWorkspace('a')
 
     expect(published).toHaveLength(2)
-    expect(published[1]).toEqual({ running: [], attention: [] })
+    expect(published[1]).toEqual({ running: [], attention: [], working: [], done: [] })
   })
 })
 
@@ -937,8 +1018,8 @@ describe('stop', () => {
     manager.stop('a')
 
     expect(published).toEqual([
-      { running: ['a'], attention: [] },
-      { running: [], attention: [] },
+      { running: ['a'], attention: [], working: [], done: [] },
+      { running: [], attention: [], working: [], done: [] },
     ])
   })
 

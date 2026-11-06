@@ -1,16 +1,18 @@
 import type { WorkStatus } from './workspace.ts'
 
-export type NameStyle = 'attention' | 'running' | 'idle'
+export type NameStyle = 'attention' | 'done' | 'running' | 'idle'
 
 /**
- * Ported from `WorkspaceStatus`. Attention overrides running.
+ * Ported from `WorkspaceStatus`. Attention overrides done, and done overrides running.
  */
 export function nameStyle(
   id: string,
   runningWorkspaceIDs: ReadonlySet<string>,
   attentionWorkspaceIDs: ReadonlySet<string>,
+  doneWorkspaceIDs: ReadonlySet<string>,
 ): NameStyle {
   if (attentionWorkspaceIDs.has(id)) return 'attention'
+  if (doneWorkspaceIDs.has(id)) return 'done'
   if (runningWorkspaceIDs.has(id)) return 'running'
   return 'idle'
 }

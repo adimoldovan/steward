@@ -473,6 +473,16 @@
   color: var(--fg-muted);
 }
 
+.sidebar-row__icon--working {
+  animation: sidebar-icon-pulse 1.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-row__icon--working {
+    animation: none;
+  }
+}
+
 .sidebar-row__label {
   font-weight: 500;
   overflow: hidden;
@@ -490,6 +500,15 @@
 
 .name-attention {
   color: var(--warning);
+}
+
+/* `.sidebar-row--selected .sidebar-name` inherits, and a blocked Claude stays marked when selected. */
+.sidebar-row--selected .name-attention {
+  color: var(--warning);
+}
+
+.name-done {
+  color: var(--fg);
 }
 
 .name-running {
@@ -623,7 +642,7 @@
   color: var(--fg);
 }
 
-/* A folded workspace hiding a worktree that rang the bell: the chevron carries the mark, since the
+/* A folded workspace hiding a worktree that needs attention: the chevron carries the mark, since the
    row that would have shown it is not rendered. Same channel a collapsed group header uses.
    It names `:hover` itself rather than relying on out-specifying the rule above — a class plus a
    pseudo-class only ties a class plus a class, so without this the mark would survive on source

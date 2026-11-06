@@ -214,6 +214,19 @@ describe('isIdle', () => {
 })
 
 describe('evaluate', () => {
+  it('spares a workspace whose Claude waits for an answer, until it stops waiting', () => {
+    sweep.setConfig(enabled(0, 0))
+    open('a')
+    ptys[0]?.emit('\u001b]7501;state=blocked:app=claude-code\u0007')
+
+    sweep.evaluate()
+    expect(sessions.state().running).toEqual(['a'])
+
+    ptys[0]?.emit('\u001b]7501;state=idle:app=claude-code\u0007')
+    sweep.evaluate()
+    expect(sessions.state().running).toEqual([])
+  })
+
   it('stops an idle running workspace and keeps its session and scrollback', () => {
     sweep.setConfig(enabled(0, 0))
     open('a')

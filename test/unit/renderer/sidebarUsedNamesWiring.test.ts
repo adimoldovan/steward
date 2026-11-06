@@ -139,7 +139,7 @@ function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): 
       stop: () => {},
       onData: () => () => {},
       onExit: () => () => {},
-      state: () => Promise.resolve({ running: [], attention: [] }),
+      state: () => Promise.resolve({ running: [], attention: [], working: [], done: [] }),
       onState: () => () => {},
     },
     files: {

@@ -18,7 +18,7 @@ export type SidebarItem =
       id: string
       /** Worktree rows this root has after the state filter — 0 means no fold chevron. */
       worktreeCount: number
-      /** A worktree the fold has hidden is ringing the bell; the twin of a group's `needsAttention`. */
+      /** A worktree the fold has hidden needs attention; the twin of a group's `needsAttention`. */
       hiddenAttention: boolean
     }
   | { kind: 'worktree'; workspace: Workspace; id: string }

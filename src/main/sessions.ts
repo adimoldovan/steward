@@ -21,17 +21,20 @@ import {
 } from './claudeSpaces.ts'
 import { readDefaultClaudeCommand } from './configStore.ts'
 import { runGit } from './git.ts'
+import { scanProgramStatus, STATUS_REPLY } from './programStatus.ts'
+import type { AgentState } from './programStatus.ts'
 import type { PtyLike, SpawnPty } from './pty.ts'
 import { defaultSpawn, OutputBuffer } from './pty.ts'
 import { MODE_RESET } from './terminalModes.ts'
 
 const PANES: readonly PaneKind[] = ['claude', 'shell']
-const BEL = '\u0007'
 const PRIVATE_MODE = /\u001b\[\?([\d;]+)([hl])/g
 /** An escape a chunk ended in the middle of, which the next chunk may complete into a `PRIVATE_MODE`. */
 const PARTIAL_PRIVATE_MODE = /^\u001b(\[(\?[\d;]*)?)?$/
 const BRACKETED_PASTE = 2004
 const MOUSE_TRACKING = [1000, 1002, 1003]
+/** The reply has the same bytes as the query, so a terminal set to echo them raw would loop without this. */
+const STATUS_REPLY_INTERVAL_MS = 1_000
 
 /**
  * A background-spawned session is never resized until someone looks at it, so a degenerate size
@@ -134,6 +137,10 @@ interface Pane {
   carry: string
   /** Set once a wrapped or remote claude line is typed, cleared by the first keystroke that marks the launch. */
   marksLaunch: boolean
+  /** What this pane's Claude last reported. `null` when it has reported nothing that needs showing. */
+  agentState: Exclude<AgentState, 'idle'> | null
+  statusCarry: string
+  lastStatusReplyAt: number
 }
 
 interface Session {
@@ -153,6 +160,9 @@ function newPane(): Pane {
     modes: new Set(),
     carry: '',
     marksLaunch: false,
+    agentState: null,
+    statusCarry: '',
+    lastStatusReplyAt: 0,
   }
 }
 
@@ -236,7 +246,6 @@ function realPath(path: string): string {
  */
 export class SessionManager {
   private readonly sessions = new Map<string, Session>()
-  private readonly attention = new Set<string>()
   /** Prompts waiting for their workspace's Claude TUI, keyed by workspace id — see `seed`. */
   private readonly seeds = new Map<string, { text: string; submit: boolean }>()
   /** Real paths of adopted worktrees whose `handover.md` is still to be picked up — see `expectHandover`. */
@@ -250,7 +259,7 @@ export class SessionManager {
    */
   private readonly attached = new Set<SessionKey>()
   private foreground: string | null = null
-  private published: TerminalState = { running: [], attention: [] }
+  private published: TerminalState = { running: [], attention: [], working: [], done: [] }
   private dataListener: ((key: SessionKey, data: string) => void) | null = null
   private exitListener: ((key: SessionKey, exitCode: number) => void) | null = null
   private openedListener: ((workspaceID: string) => void) | null = null
@@ -478,7 +487,8 @@ export class SessionManager {
 
   setForeground(workspaceID: string | null): void {
     this.foreground = workspaceID
-    if (workspaceID !== null) this.attention.delete(workspaceID)
+    const claude = workspaceID === null ? undefined : this.sessions.get(workspaceID)?.panes.claude
+    if (claude?.agentState === 'done') claude.agentState = null
     this.publishIfChanged()
   }
 
@@ -506,11 +516,14 @@ export class SessionManager {
   }
 
   state(): TerminalState {
-    const running: string[] = []
-    for (const id of this.sessions.keys()) {
-      if (this.isRunning(id)) running.push(id)
+    const state: TerminalState = { running: [], attention: [], working: [], done: [] }
+    for (const [id, session] of this.sessions) {
+      if (this.isRunning(id)) state.running.push(id)
+      const agentState = session.panes.claude.agentState
+      if (agentState === 'blocked') state.attention.push(id)
+      else if (agentState !== null) state[agentState].push(id)
     }
-    return { running, attention: [...this.attention] }
+    return state
   }
 
   private pane(key: SessionKey): Pane | null {
@@ -549,6 +562,9 @@ export class SessionManager {
     pane.modes.clear()
     pane.carry = ''
     pane.marksLaunch = false
+    pane.agentState = null
+    pane.statusCarry = ''
+    pane.lastStatusReplyAt = 0
     const key = sessionKey(session.workspace.id, kind)
 
     if (!isDirectory(session.cwd)) {
@@ -606,7 +622,7 @@ export class SessionManager {
       this.deliver(pane, key, data)
       this.outputListener?.(session.workspace.id)
       if (exited) return
-      if (kind === 'claude' && data.includes(BEL)) this.flagAttention(session.workspace.id)
+      if (kind === 'claude') this.trackStatus(session.workspace.id, pane, pty, data)
       if (!pane.sawOutput) {
         // No "process launched" callback exists, so first output stands in for "the shell can take
         // input"; writing earlier races shell startup.
@@ -626,6 +642,7 @@ export class SessionManager {
       if (pane.generation !== generation || exited) return
       exited = true
       pane.pty = null
+      pane.agentState = null
       this.exitListener?.(key, exitCode)
       this.publishIfChanged()
     })
@@ -646,18 +663,34 @@ export class SessionManager {
     const pty = pane.pty
     pane.pty = null
     pane.generation += 1
+    pane.agentState = null
     if (pty !== null) pty.kill()
   }
 
-  private flagAttention(workspaceID: string): void {
-    if (workspaceID === this.foreground || this.attention.has(workspaceID)) return
-    this.attention.add(workspaceID)
+  private trackStatus(workspaceID: string, pane: Pane, pty: PtyLike, data: string): void {
+    const { carry, queried, state } = scanProgramStatus(pane.statusCarry, data)
+    pane.statusCarry = carry
+    if (queried && Date.now() - pane.lastStatusReplyAt >= STATUS_REPLY_INTERVAL_MS) {
+      pane.lastStatusReplyAt = Date.now()
+      pty.write(STATUS_REPLY)
+    }
+    if (state === null) return
+    const seen = state === 'idle' || (state === 'done' && workspaceID === this.foreground)
+    pane.agentState = seen ? null : state
     this.publishIfChanged()
   }
 
   private publishIfChanged(): void {
     const state = this.state()
-    if (sameSet(state.running, this.published.running) && sameSet(state.attention, this.published.attention)) return
+    const { published } = this
+    if (
+      sameSet(state.running, published.running) &&
+      sameSet(state.attention, published.attention) &&
+      sameSet(state.working, published.working) &&
+      sameSet(state.done, published.done)
+    ) {
+      return
+    }
     this.published = state
     this.publish(state)
   }
