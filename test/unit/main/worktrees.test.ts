@@ -64,6 +64,7 @@ vi.mock('../../../src/main/gitWorktree.ts', async (importOriginal) => {
 
 const {
   adoptNewWorktree,
+  startAdoptedHandover,
   composeRemoteBridgeRefusal,
   pushPayload,
   queuedWorktreeGit,
@@ -1178,6 +1179,46 @@ describe('adoptNewWorktree', () => {
     const real = await worktreeAt(join(home, 'repo-real'))
     await adoptNewWorktree(flows, flows.expectHandover, 'parent', real)
     expect(flows.adopted).toEqual([`parent:${real}:true:true`])
+  })
+})
+
+describe('startAdoptedHandover', () => {
+  const fast = { tries: 50, interval: 5 }
+  const ready = async (): Promise<boolean> => true
+
+  it('opens the worktree once its handover.md appears', async () => {
+    const path = join(home, 'repo-handed')
+    await mkdir(path, { recursive: true })
+    await writeWorkspaces([{ id: 'child', name: 'handed', path: '~/repo-handed', parentID: 'parent' }])
+    const opened: string[] = []
+    const started = startAdoptedHandover(realpathSync(path), ready, (workspace) => void opened.push(workspace.id), fast)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(opened).toEqual([])
+    await writeFile(join(path, 'handover.md'), '# Handover\n')
+    await started
+    expect(opened).toEqual(['child'])
+  })
+
+  it('leaves closed a worktree that never gets the file, that was archived, or that is not ready', async () => {
+    const quiet = join(home, 'repo-quiet')
+    const archived = join(home, 'repo-archived')
+    await mkdir(quiet, { recursive: true })
+    await mkdir(archived, { recursive: true })
+    await writeFile(join(archived, 'handover.md'), '# Handover\n')
+    await writeWorkspaces([
+      { id: 'quiet', name: 'quiet', path: quiet, parentID: 'parent' },
+      { id: 'archived', name: 'archived', path: archived, parentID: 'parent', archivedAt: 1 },
+    ])
+    const opened: string[] = []
+    const open = (workspace: Workspace): void => void opened.push(workspace.id)
+    await startAdoptedHandover(realpathSync(quiet), ready, open, { tries: 3, interval: 1 })
+    await startAdoptedHandover(realpathSync(archived), ready, open, fast)
+    expect(opened).toEqual([])
+    await writeWorkspaces([{ id: 'archived', name: 'archived', path: archived, parentID: 'parent' }])
+    await startAdoptedHandover(realpathSync(archived), async () => false, open, fast)
+    expect(opened).toEqual([])
+    await startAdoptedHandover(realpathSync(archived), ready, open, fast)
+    expect(opened).toEqual(['archived'])
   })
 })
 

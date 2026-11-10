@@ -388,6 +388,11 @@ export class SessionManager {
     this.handovers.add(realPath)
   }
 
+  /** Whether `realPath`'s pickup is still armed: no claude pane has spawned there yet. */
+  isHandoverArmed(realPath: string): boolean {
+    return this.handovers.has(realPath)
+  }
+
   /** For a workspace that has left the sidebar, archived or removed, whose prompt must not come back with it. */
   forgetSeed(workspaceID: string): void {
     this.seeds.delete(workspaceID)

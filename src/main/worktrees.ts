@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, stat } from 'node:fs/promises'
-import { realpathSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { ipcMain } from 'electron'
@@ -321,6 +322,33 @@ export async function adoptNewWorktree(
   const unadded = unaddedWorktrees({ type: 'worktrees', worktrees: [{ path, branch: null }] }, result.workspaces, home, resolvePath)
   if (unadded.type !== 'worktrees' || unadded.worktrees.length === 0) return
   if (await flows.openExistingWorktree({ path, branch: null }, parent, true, true)) expectHandover(resolvePath(path))
+}
+
+/**
+ * An adopted worktree spawns nothing until it is selected, so its armed pickup would wait for a
+ * click. The handover skill writes `handover.md` only after `git worktree add`, so this waits for
+ * the file, asks `ready`, then opens the worktree's panes, and the claude spawn sends
+ * `/handover-pickup`. A worktree that never gets the file, or that left the sidebar meanwhile, is
+ * left closed.
+ */
+export async function startAdoptedHandover(
+  path: string,
+  ready: () => Promise<boolean>,
+  open: (workspace: Workspace, all: readonly Workspace[]) => void,
+  { tries = 120, interval = 1000 } = {},
+): Promise<void> {
+  // ponytail: polls once a second for two minutes; watch the folder if a slower writer shows up.
+  for (let i = 0; !existsSync(join(path, 'handover.md')); i++) {
+    if (i >= tries) return
+    await delay(interval)
+  }
+  if (!(await ready())) return
+  const result = await readWorkspaces()
+  if (!result.ok) return
+  const home = homedir()
+  const workspace = result.workspaces.find((candidate) => resolvePath(expandTilde(candidate.path, home)) === path)
+  if (workspace === undefined || isArchived(workspace)) return
+  open(workspace, result.workspaces)
 }
 
 function startName(source: NewWorktreeSource): string {

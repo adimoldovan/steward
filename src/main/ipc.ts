@@ -86,7 +86,7 @@ import { clearLaunched, removeSpace } from './claudeSpaces.ts'
 import { guardGate, RendererRequests, unsavedIn, type UnsavedDeps } from './quitGuard.ts'
 import { RefreshOnActivation } from './refreshOnActivation.ts'
 import { installChanged } from './installWatch.ts'
-import { SessionManager } from './sessions.ts'
+import { isLocalHandover, SessionManager } from './sessions.ts'
 import { IdleSweep } from './idleSweep.ts'
 import { AutoPullCoordinator } from './autoPull.ts'
 import { WorktreeBranchWatcher } from './worktreeBranchWatcher.ts'
@@ -101,7 +101,7 @@ import { wireLinear } from './linearIpc.ts'
 import { readFizzyCards } from './fizzyCards.ts'
 import { readFizzyBoardURL } from './fizzyBoardURL.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
-import { adoptNewWorktree, registerWorktreeHandlers, runArchivePurge } from './worktrees.ts'
+import { adoptNewWorktree, startAdoptedHandover, registerWorktreeHandlers, runArchivePurge } from './worktrees.ts'
 
 /** `dialog:chooseTextFile`'s cap — comfortably past any prompt a person would type or paste, well
  *  short of what would stall the renderer shipping it across IPC into a `<textarea>`. */
@@ -328,7 +328,18 @@ export function registerHandlers(
   // The launch half of the archive auto-purge; the foreground half rides the refresher below.
   void runArchivePurge(worktreeFlows)
   branchWatcher.onNewWorktree((parentID, path) => {
-    adoptNewWorktree(worktreeFlows, (adopted) => sessions.expectHandover(adopted), parentID, path).catch((error: unknown) => {
+    const start = (adopted: string): void => {
+      sessions.expectHandover(adopted)
+      // The pane's own check refuses a tracked file; checking first keeps that row's panes closed.
+      startAdoptedHandover(
+        adopted,
+        async () => sessions.isHandoverArmed(adopted) && (await isLocalHandover(adopted)),
+        (workspace, all) => {
+          if (sessions.isHandoverArmed(adopted)) sessions.open(workspace, all)
+        },
+      ).catch((error: unknown) => console.error('Could not start a handover', adopted, error))
+    }
+    adoptNewWorktree(worktreeFlows, start, parentID, path).catch((error: unknown) => {
       console.error('Could not adopt a new worktree', path, error)
     })
   })
