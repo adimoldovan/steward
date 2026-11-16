@@ -8,8 +8,8 @@ export interface StartCommands {
 }
 
 export const DEFAULT_START_COMMANDS: StartCommands = {
-  issue: '/implement-and-review-fix-loop',
-  pullRequest: '/read-only-review',
+  issue: '/implement',
+  pullRequest: '/code-review',
 }
 
 /** Trimmed, with a missing or non-string field read as blank — which `startCommand` reads as the default. */

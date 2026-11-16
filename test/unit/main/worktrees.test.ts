@@ -578,7 +578,7 @@ describe('worktrees:create', () => {
     expect(opened).toEqual(['card-fz-113', 'pr-7'])
     expect(seeds.map(([, text, submit]) => [text, submit])).toEqual([
       ['/fix f-113', true],
-      ['/read-only-review 7', true],
+      ['/code-review 7', true],
     ])
 
     // A worktree already there is not sent the command again, and the click says so.

@@ -131,7 +131,7 @@ function stubApi(ws: Workspace): StewardApi {
       setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
       // Not `DEFAULT_CLAUDE_COMMAND`: the seeding test would read green off the fallback.
-      startCommands: () => Promise.resolve({ issue: '/implement-and-review-fix-loop', pullRequest: '/read-only-review' }),
+      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review' }),
       setStartCommands: (commands) => {
         harness.startCommands.push(commands)
         return Promise.resolve()
@@ -444,7 +444,7 @@ describe('main.ts wiring', () => {
     expect(home.hidden).toBe(false)
     const [claude, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
     expect(document.activeElement, 'the first field takes focus').toBe(claude)
-    expect([claude?.value, issue?.value, pullRequest?.value]).toEqual(['sv claude', '/implement-and-review-fix-loop', '/read-only-review'])
+    expect([claude?.value, issue?.value, pullRequest?.value]).toEqual(['sv claude', '/implement', '/code-review'])
 
     claude!.value = 'sv claude --model opus'
     claude!.dispatchEvent(new Event('change', { bubbles: true }))
@@ -453,7 +453,7 @@ describe('main.ts wiring', () => {
     await tick()
 
     expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
-    expect(harness.startCommands).toEqual([{ issue: '/fix', pullRequest: '/read-only-review' }])
+    expect(harness.startCommands).toEqual([{ issue: '/fix', pullRequest: '/code-review' }])
   }, 20_000)
 
   // Main's read does not queue behind its writes, so a read sent during a save could return the old
@@ -465,7 +465,7 @@ describe('main.ts wiring', () => {
     const [, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
     const { uiState } = window.steward
     let finishSave = (): void => {}
-    let saved = { issue: '/implement-and-review-fix-loop', pullRequest: '/read-only-review' }
+    let saved = { issue: '/implement', pullRequest: '/code-review' }
     vi.spyOn(uiState, 'setStartCommands').mockImplementation(
       (commands) => new Promise<void>((resolve) => (finishSave = () => ((saved = commands), resolve()))),
     )
@@ -488,12 +488,12 @@ describe('main.ts wiring', () => {
 
     // Positive control: a field without focus does take the value from disk.
     pullRequest!.blur()
-    saved = { issue: '/from-disk', pullRequest: '/read-only-review' }
+    saved = { issue: '/from-disk', pullRequest: '/code-review' }
     homeButton.click()
     await tick()
     await tick()
     expect(issue!.value).toBe('/from-disk')
-    expect(pullRequest!.value).toBe('/read-only-review')
+    expect(pullRequest!.value).toBe('/code-review')
   }, 20_000)
 
   it('drops a re-read that a save overtook, rather than putting the old value back', async () => {
@@ -505,7 +505,7 @@ describe('main.ts wiring', () => {
     vi.spyOn(window.steward.uiState, 'startCommands').mockImplementation(
       () =>
         new Promise((resolve) => {
-          answerRead = () => resolve({ issue: '/implement-and-review-fix-loop', pullRequest: '/read-only-review' })
+          answerRead = () => resolve({ issue: '/implement', pullRequest: '/code-review' })
         }),
     )
 
@@ -518,7 +518,7 @@ describe('main.ts wiring', () => {
     await tick()
 
     expect(issue.value).toBe('/fix')
-    expect(harness.startCommands.at(-1)).toEqual({ issue: '/fix', pullRequest: '/read-only-review' })
+    expect(harness.startCommands.at(-1)).toEqual({ issue: '/fix', pullRequest: '/code-review' })
     expect(answerRead, 'and reads again, after the save').not.toBe(stale)
   }, 20_000)
 

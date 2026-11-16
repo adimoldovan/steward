@@ -103,7 +103,7 @@ function stubApi(): StewardApi {
       markdownPreviewRatio: () => Promise.resolve(0.5),
       setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
-      startCommands: () => Promise.resolve({ issue: '/implement-and-review-fix-loop', pullRequest: '/read-only-review' }),
+      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review' }),
       setStartCommands: () => Promise.resolve(),
       defaultClaudeCommand: () => Promise.resolve('claude'),
       setDefaultClaudeCommand: () => Promise.resolve(),

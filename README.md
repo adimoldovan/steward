@@ -78,8 +78,7 @@ the sheet and get a worktree with a random name.
 
 **From an issue or a pull request:** right-click an issue ▸ Implement in New Worktree, or a pull
 request ▸ Review in New Worktree. Steward makes the worktree in the background and sends its Claude
-`/implement-and-review-fix-loop <id>` or `/read-only-review <number>`. Change both commands in
-Steward ▸ Settings….
+`/implement <id>` or `/code-review <number>`. Change both commands in Steward ▸ Settings….
 
 ## The Claude command
 
