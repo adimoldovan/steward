@@ -1351,7 +1351,7 @@ describe('the pull-request detector triggers', () => {
     await handlers.get('workspaces:mutate')!({}, {
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: null, ghCommand: 'ghe', browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+      settings: { claudeCommand: null, remoteCommand: null, archiveCommand: null, ghCommand: 'ghe', browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
     })
 
     expect(pullRequestTriggers.settingsChanges).toEqual([['a']])
@@ -1371,7 +1371,7 @@ describe('the pull-request detector triggers', () => {
     await handlers.get('workspaces:mutate')!({}, {
       op: 'setWorkspaceSettings',
       id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m new', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+      settings: { claudeCommand: null, remoteCommand: 'orb -m new', archiveCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
     })
 
     expect(pullRequestTriggers.settingsChanges.filter((ids) => ids.length > 0).map((ids) => [...ids].sort())).toEqual([['a', 'a1']])

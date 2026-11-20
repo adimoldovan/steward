@@ -26,6 +26,7 @@ import {
   expandTilde,
   forPlainWorktree,
   forWorktree,
+  isArchived,
   isGitBackedWorktree,
   resolvedGhCommand,
   worktreesOf,
@@ -139,6 +140,8 @@ export interface WorktreeFlowDeps {
    */
   remoteBridgeRefusal(parentName: string, expandedPath: string, remote: string): Promise<string | null>
 
+  /** Run the worktree's archive command in its folder. Returns a message on failure, `null` on success. */
+  runArchiveCommand(worktree: Workspace, command: string): Promise<string | null>
   /** The *full* session teardown, not a stop-only idle: an archived worktree has no row to reach its panes through. */
   evictSession(id: string): void
   /** Delete the Activity log of a git worktree's own folder. Archive only, since a permanent delete always follows one. */
@@ -891,19 +894,15 @@ export class WorktreeFlows {
    * eventually **force-discards** that work.
    *
    * A **plain** worktree has no git worktree on disk to `git status` — running one would stat the
-   * parent's shared folder — so it archives straight away, skipping the dirty check and its spinner.
+   * parent's shared folder — so it skips the dirty check.
    */
   async archiveWorktree(worktree: Workspace): Promise<void> {
     if (this.archiving.has(worktree.id)) return
-    if (!isGitBackedWorktree(worktree)) {
-      await this.commitArchive(worktree)
-      return
-    }
     this.archiving.add(worktree.id)
     this.notify()
     try {
-      if (!(await this.deps.git.hasUncommittedChanges(this.expanded(worktree)))) {
-        await this.commitArchive(worktree)
+      if (!isGitBackedWorktree(worktree) || !(await this.deps.git.hasUncommittedChanges(this.expanded(worktree)))) {
+        await this.writeArchive(worktree)
         return
       }
       // A second click for a worktree already shown or queued is ignored: the row stays visible
@@ -919,17 +918,41 @@ export class WorktreeFlows {
     }
   }
 
+  /** The dirty-archive confirmation's Archive button: the same archive, past the dirty check. */
+  async commitArchive(worktree: Workspace): Promise<void> {
+    if (this.archiving.has(worktree.id)) return
+    this.archiving.add(worktree.id)
+    this.notify()
+    try {
+      await this.writeArchive(worktree)
+    } finally {
+      this.archiving.delete(worktree.id)
+      this.notify()
+    }
+  }
+
   /**
-   * Stamp the entry archived and evict the terminal session — the full teardown, not a stop-only
-   * idle, since an archived worktree has no row left to reach its `claude`/shell processes through.
+   * Run the archive command, then stamp the entry archived and evict the terminal session — the
+   * full teardown, not a stop-only idle, since an archived worktree has no row left to reach its
+   * `claude`/shell processes through. Callers hold the `archiving` gate, which keeps the row
+   * spinning while the command runs.
    *
    * The eviction follows the write rather than accompanying it: tearing down a session for an
    * archive that never happened — an unparseable config — would cost the scrollback of a worktree
    * still sitting in the sidebar.
    */
-  async commitArchive(worktree: Workspace): Promise<void> {
+  private async writeArchive(stale: Workspace): Promise<void> {
+    // The caller's copy was read before it took the gate: an archive that landed since must not
+    // run the command a second time.
+    const worktree = (await this.deps.store.read())?.find((candidate) => candidate.id === stale.id)
+    if (worktree === undefined || isArchived(worktree)) return
+    const command = resolveCommand(worktree.archiveCommand ?? null)
+    // A failure does not stop the archive: a broken stop command must not keep a finished worktree
+    // in the sidebar.
+    const failure = command === null ? null : await this.deps.runArchiveCommand(worktree, command)
     const at = toReferenceDate(Date.now())
     const outcome = await this.deps.store.mutate((list) => archive(list, worktree.id, at))
+    if (failure !== null) this.report(failure)
     if (outcome !== 'written') return
     this.deps.evictSession(worktree.id)
     // A plain worktree's folder, and so its log, is shared with its parent or a sibling.

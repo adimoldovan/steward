@@ -74,6 +74,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     remoteCommand: rawRemoteCommand,
     ghCommand: rawGhCommand,
     browserURL: rawBrowserURL,
+    archiveCommand: rawArchiveCommand,
     workStatus: rawWorkStatus,
     parked: rawParked,
     commands: rawCommands,
@@ -135,6 +136,11 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     return fail(`"${id}" has a non-string "ghCommand"`)
   }
   const ghCommand = typeof rawGhCommand === 'string' ? rawGhCommand : null
+
+  if (rawArchiveCommand !== undefined && rawArchiveCommand !== null && typeof rawArchiveCommand !== 'string') {
+    return fail(`"${id}" has a non-string "archiveCommand"`)
+  }
+  const archiveCommand = typeof rawArchiveCommand === 'string' ? resolveCommand(rawArchiveCommand) : null
 
   if (rawBrowserURL !== undefined && rawBrowserURL !== null && typeof rawBrowserURL !== 'string') {
     return fail(`"${id}" has a non-string "browserURL"`)
@@ -227,6 +233,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     remoteCommand,
     ghCommand,
     browserURL,
+    archiveCommand,
     workStatus,
     parked,
     commands,
@@ -324,6 +331,7 @@ type OptionalField =
   | 'remoteCommand'
   | 'ghCommand'
   | 'browserURL'
+  | 'archiveCommand'
   | 'workStatus'
   | 'parked'
   | 'commands'
@@ -344,6 +352,7 @@ const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean |
   remoteCommand: null,
   ghCommand: null,
   browserURL: null,
+  archiveCommand: null,
   workStatus: null,
   parked: false,
   commands: null,
@@ -399,7 +408,7 @@ function encodeOptionalField(key: OptionalField, value: unknown): unknown {
 function encodeWorkspaceFields(workspace: Workspace): Record<string, unknown> {
   const fields: Record<string, unknown> = { id: workspace.id, name: workspace.name, path: workspace.path }
   for (const key of OPTIONAL_FIELDS) {
-    const value = workspace[key]
+    const value = workspace[key] ?? OPTIONAL_FIELD_DEFAULTS[key]
     if (!optionalFieldUnchanged(key, value, OPTIONAL_FIELD_DEFAULTS[key])) fields[key] = encodeOptionalField(key, value)
   }
   return fields
@@ -422,7 +431,7 @@ function mergeWorkspace(rawEntry: Record<string, unknown> | undefined, workspace
   merged.path = workspace.path
 
   for (const key of OPTIONAL_FIELDS) {
-    const newValue = workspace[key]
+    const newValue = workspace[key] ?? OPTIONAL_FIELD_DEFAULTS[key]
     if (baseline !== null && optionalFieldUnchanged(key, newValue, baseline[key])) continue
     if (optionalFieldUnchanged(key, newValue, OPTIONAL_FIELD_DEFAULTS[key])) delete merged[key]
     else merged[key] = encodeOptionalField(key, newValue)

@@ -20,7 +20,7 @@ function open(
 ): ReturnType<typeof vi.fn> {
   const onCommit = vi.fn()
   openSettingsPrompt({
-    initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL: '', autoPullOnActivate, commands, pullRequestsFilter: 'mine', ...issues },
+    initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL: '', archiveCommand: '', autoPullOnActivate, commands, pullRequestsFilter: 'mine', ...issues },
     showRemoteCommand: true,
     claudePlaceholder: 'claude',
     onCommit,
@@ -32,7 +32,7 @@ describe('settings prompt Default URL', () => {
   function openWith(browserURL: string): ReturnType<typeof vi.fn> {
     const onCommit = vi.fn()
     openSettingsPrompt({
-      initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL, autoPullOnActivate: true, commands: [], pullRequestsFilter: 'mine', issuesEnabled: true, issueSource: 'github', fizzyBoardID: '' },
+      initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL, archiveCommand: '', autoPullOnActivate: true, commands: [], pullRequestsFilter: 'mine', issuesEnabled: true, issueSource: 'github', fizzyBoardID: '' },
       showRemoteCommand: true,
       claudePlaceholder: 'claude',
       onCommit,

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { freshActivityLog, recordedRuns } from '../helpers/activity.ts'
 import { CLI_TIMEOUT_MS, MAX_CONCURRENT_CLI_RUNS, runCli } from '../../../src/main/cli.ts'
+import { Semaphore } from '../../../src/main/semaphore.ts'
 import type { Spawn } from '../../../src/main/externalApps.ts'
 
 /**
@@ -412,6 +413,18 @@ describe('the shared concurrency cap', () => {
 
     for (const child of children.slice(1)) child.emit('close', 0)
     await Promise.all(runs)
+  })
+
+  it('runs a call with its own limiter beside a full shared cap', async () => {
+    const { spawn, children } = fakeSpawn()
+
+    const shared = Array.from({ length: MAX_CONCURRENT_CLI_RUNS }, (_, i) => runCli(`gh issue list ${i}`, CWD, { spawn }))
+    const own = runCli('docker compose down', CWD, { spawn, limiter: new Semaphore(1) })
+    await settle()
+    expect(children).toHaveLength(MAX_CONCURRENT_CLI_RUNS + 1)
+
+    for (const child of children) child.emit('close', 0)
+    await Promise.all([...shared, own])
   })
 
   it('caps at four', () => {

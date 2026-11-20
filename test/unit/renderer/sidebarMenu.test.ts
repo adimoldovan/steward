@@ -983,7 +983,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: null, ghCommand: null, browserURL: null, archiveCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       },
       { op: 'setCommands', id: 'a', commands: [] },
     ])
@@ -1004,7 +1004,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, archiveCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       },
       { op: 'setCommands', id: 'a', commands: [] },
     ])
@@ -1066,6 +1066,7 @@ describe('Settings…', () => {
         remoteCommand: null,
         ghCommand: null,
         browserURL: null,
+        archiveCommand: null,
         autoPullOnActivate: true,
         issuesEnabled: true,
         issueSource: 'fizzy',
@@ -1129,6 +1130,26 @@ describe('Settings…', () => {
     ghField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
     expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { ghCommand: 'ghe' } })
+    sidebar.dispose()
+  })
+
+  it('seeds the archive command and sends it trimmed, a blanked one as null', async () => {
+    const sidebar = await sidebarFor([workspace({ archiveCommand: 'npx wp-env stop' })])
+    const archiveField = (): HTMLInputElement => document.querySelector('.settings-prompt__field--archive') as HTMLInputElement
+
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Settings…')
+    expect(archiveField().value).toBe('npx wp-env stop')
+    archiveField().value = '  docker compose down  '
+    archiveField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    pick('Settings…')
+    archiveField().value = '   '
+    archiveField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+
+    const settings = spies.mutations.filter((m) => m.op === 'setWorkspaceSettings')
+    expect(settings[0]).toMatchObject({ settings: { archiveCommand: 'docker compose down' } })
+    expect(settings[1]).toMatchObject({ settings: { archiveCommand: null } })
     sidebar.dispose()
   })
 
@@ -1226,7 +1247,7 @@ describe('Settings…', () => {
       {
         op: 'setWorkspaceSettings',
         id: 'a1',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, archiveCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       },
       { op: 'setCommands', id: 'a1', commands: [] },
     ])

@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { SessionManager } from '../../../src/main/sessions.ts'
 import type { BridgeProbe } from '../../../src/main/gitWorktree.ts'
 import type { ExistingWorktreesResult } from '../../../src/shared/gitWorktree.ts'
@@ -10,6 +10,7 @@ import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { DirtyDocument } from '../../../src/shared/unsavedChanges.ts'
 import type { UnsavedDeps } from '../../../src/main/quitGuard.ts'
 import type { MessageBoxOptions } from 'electron'
+import { until } from '../helpers/wait.ts'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown
 
@@ -59,6 +60,21 @@ vi.mock('../../../src/main/gitWorktree.ts', async (importOriginal) => {
     renameBranch: gitFns.renameBranch,
     existingBranchNames: gitFns.existingBranchNames,
     existingWorktrees: gitFns.existingWorktrees,
+  }
+})
+
+// Only the archive command's run is held; every other line goes to the real runner.
+const archiveRun = vi.hoisted(() => ({ hold: null as Promise<void> | null, lines: [] as string[] }))
+vi.mock('../../../src/main/cli.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/main/cli.ts')>()
+  return {
+    ...actual,
+    runCli: async (line: string, ...rest: Parameters<typeof actual.runCli> extends [string, ...infer R] ? R : never) => {
+      if (!line.includes('archive-stop')) return actual.runCli(line, ...rest)
+      archiveRun.lines.push(line)
+      await archiveRun.hold
+      return { status: 0, stdout: '', stderr: '', timedOut: false }
+    },
   }
 })
 
@@ -853,6 +869,49 @@ describe('the archive, delete and dismiss channels', () => {
       workspaces: Array<{ id: string; archivedAt?: number }>
     }
     expect(typeof written.workspaces.find((w) => w.id === 'child')?.archivedAt).toBe('number')
+  })
+
+  it('closes the confirmation before the archive command finishes, and the row spins meanwhile', async () => {
+    const [parent, child] = fixture()
+    await writeWorkspaces([parent!, { ...child!, archiveCommand: 'archive-stop' }])
+    gitFns.hasUncommittedChanges.mockResolvedValue(true)
+    let release!: () => void
+    archiveRun.hold = new Promise((resolve) => (release = resolve))
+    onTestFinished(() => {
+      archiveRun.hold = null
+    })
+    archiveRun.lines = []
+
+    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, vi.fn(), unsaved)
+    await handlers.get('worktrees:archive')!({}, 'child', false)
+    const commit = handlers.get('worktrees:archive')!({}, 'child', true) as Promise<string | null>
+    await until(() => archiveRun.lines.length === 1)
+
+    try {
+      expect(flows.confirmingDirtyArchive).toBeNull()
+      expect(flows.archivingIDs.has('child')).toBe(true)
+    } finally {
+      release()
+    }
+    expect(await commit).toBeNull()
+    expect(flows.archivingIDs.size).toBe(0)
+  })
+
+  it("does not let a second click on a closing confirmation dismiss the next worktree's", async () => {
+    const [parent, child] = fixture()
+    await writeWorkspaces([parent!, child!, { ...child!, id: 'other', name: 'other', path: join(home, 'repo-worktrees', 'other') }])
+    gitFns.hasUncommittedChanges.mockResolvedValue(true)
+
+    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, vi.fn(), unsaved)
+    await handlers.get('worktrees:archive')!({}, 'child', false)
+    await handlers.get('worktrees:archive')!({}, 'other', false)
+    expect(flows.confirmingDirtyArchive?.id).toBe('child')
+
+    await handlers.get('worktrees:archive')!({}, 'child', true)
+    expect(flows.confirmingDirtyArchive?.id).toBe('other')
+    await handlers.get('worktrees:archive')!({}, 'child', true)
+
+    expect(flows.confirmingDirtyArchive?.id).toBe('other')
   })
 
   // Non-force, unlike the purge: an interactive delete must leave a worktree with uncommitted work

@@ -23,6 +23,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     remoteCommand: null,
     ghCommand: null,
     browserURL: null,
+    archiveCommand: null,
     workStatus: null,
     parked: false,
     autoPullOnActivate: null,
@@ -739,6 +740,18 @@ describe('serializeConfig — merge by difference, not by overwrite', () => {
     expect(Object.hasOwn(cleared.workspaces[0]!, 'ghCommand')).toBe(false)
   })
 
+  it('round-trips archiveCommand: trimmed on decode, written when set, the key dropped when cleared', () => {
+    const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archiveCommand": " stop " } ] }')
+    expect(document.workspaces[0]?.archiveCommand).toBe('stop')
+    expect(() => parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archiveCommand": 1 } ] }')).toThrow()
+    const reparsed = parseOrThrow(serializeConfig(document, [workspace({ id: 'a', archiveCommand: 'down' })]))
+    expect(reparsed.workspaces[0]?.archiveCommand).toBe('down')
+    const cleared = JSON.parse(serializeConfig(reparsed, [workspace({ id: 'a' })])) as {
+      workspaces: Array<Record<string, unknown>>
+    }
+    expect(Object.hasOwn(cleared.workspaces[0]!, 'archiveCommand')).toBe(false)
+  })
+
   // The tri-state must not collapse in either direction on an unchanged save — an absent
   // key turning into an explicit "true" would be invisible until someone hand-edited the file.
   it('round-trips autoPullOnActivate unchanged: absent stays absent', () => {
@@ -1046,7 +1059,7 @@ describe('the pull request settings: pullRequestsFilter and the legacy pullReque
   it('a settings save writes the filter in its on-disk spelling and deletes the legacy key', () => {
     const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "pullRequestsEnabled": false } ] }')
     const saved = setWorkspaceSettings(document.workspaces, 'a', {
-      claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github',
+      claudeCommand: null, remoteCommand: null, archiveCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github',
       fizzyBoardID: null, pullRequestsFilter: 'noPullRequests',
     })!
     const output = JSON.parse(serializeConfig(document, saved.list)) as { workspaces: Array<Record<string, unknown>> }

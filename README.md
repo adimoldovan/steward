@@ -75,6 +75,9 @@ the sheet and get a worktree with a random name.
   `<folder>/<repo>/<name>` if you set File ▸ Worktrees Folder….
 - **Non-git workspace:** the + makes a **plain worktree**. It shares the parent's folder, or a
   folder inside it, but has its own terminals, open files and Claude conversation.
+- **Archive command:** set one in the workspace settings, for example `npx wp-env stop`. It runs
+  in the worktree's folder before the worktree is archived. Git worktrees copy it from the parent.
+  Plain worktrees do not, because they share the parent's folder.
 
 **From an issue or a pull request:** right-click an issue ▸ Implement in New Worktree, or a pull
 request ▸ Review in New Worktree. Steward makes the worktree in the background and sends its Claude

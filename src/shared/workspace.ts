@@ -45,6 +45,9 @@ export interface Workspace {
   // Absent reads as null. The Browser view's opening address, stored as typed — read
   // `resolvedBrowserURL`, which trims and falls back to `about:blank` (`Workspace.swift:115`).
   browserURL: string | null
+  // Absent reads as null. Run in the worktree folder before it is archived, to stop what the work
+  // left running. Stored resolved (trimmed, blank→null). Optional only so fixtures can leave it out.
+  archiveCommand?: string | null
   // Absent reads as null; no resolver — set only by "Set Status", read directly (Workspace.swift:132).
   workStatus: WorkStatus | null
   // Absent reads as false. Set from the row menu: an idle workspace set aside for later, which the
@@ -213,6 +216,7 @@ function inheritedSettings(parent: Workspace): Pick<
   | 'remoteCommand'
   | 'ghCommand'
   | 'browserURL'
+  | 'archiveCommand'
   | 'commands'
   | 'autoPullOnActivate'
   | 'issuesEnabled'
@@ -226,6 +230,7 @@ function inheritedSettings(parent: Workspace): Pick<
     remoteCommand: parent.remoteCommand,
     ghCommand: parent.ghCommand,
     browserURL: parent.browserURL,
+    archiveCommand: parent.archiveCommand ?? null,
     commands: parent.commands,
     autoPullOnActivate: parent.autoPullOnActivate,
     issuesEnabled: parent.issuesEnabled,
@@ -269,7 +274,8 @@ export function forWorktree(id: string, name: string, path: string, home: string
  *
  * Every setting is copied from the parent except `remoteCommand`: a remote workspace cannot have
  * plain worktrees at all, since a prefixed command drops the Claude session pinning they depend on,
- * and `parseConfig` refuses a plain worktree that carries one.
+ * and `parseConfig` refuses a plain worktree that carries one. Nor `archiveCommand`: run in the
+ * shared folder, it would stop what the parent and its other plain worktrees still use.
  *
  * `claudeCommand` is copied even though only a plain `claude …` gets pinned (`resolveClaudeCommand`):
  * a wrapper such as `sv claude`, or a line with its own `--continue`, runs unpinned in the child
@@ -286,6 +292,7 @@ export function forPlainWorktree(id: string, name: string, parent: Workspace, su
     archivedAt: null,
     plainWorktree: true,
     remoteCommand: null,
+    archiveCommand: null,
     workStatus: null,
     parked: false,
   }

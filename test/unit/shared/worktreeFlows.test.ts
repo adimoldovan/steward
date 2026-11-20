@@ -29,6 +29,7 @@ function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
     remoteCommand: overrides.remoteCommand ?? null,
     ghCommand: overrides.ghCommand ?? null,
     browserURL: overrides.browserURL ?? null,
+    archiveCommand: overrides.archiveCommand ?? null,
     workStatus: overrides.workStatus ?? null,
     parked: false,
     autoPullOnActivate: overrides.autoPullOnActivate ?? null,
@@ -124,6 +125,7 @@ interface Harness {
     confirms: string[]
     branchRenamed: number
     createdDirectories: string[]
+    archiveCommands: { id: string; command: string }[]
   }
 }
 
@@ -145,6 +147,8 @@ interface HarnessOptions {
   worktreesFolder?: string | null
   /** Held open to stand for a `realpath` hung on a dead mount. */
   holdDeleteLog?: Promise<void>
+  archiveCommandFailure?: string
+  holdArchiveCommand?: Promise<void>
 }
 
 function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
@@ -171,6 +175,7 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
     confirms: [],
     branchRenamed: 0,
     createdDirectories: [],
+    archiveCommands: [],
   }
 
   const deps: WorktreeFlowDeps = {
@@ -228,6 +233,12 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
     async remoteBridgeRefusal(name, path, remote) {
       rec.bridgeChecks.push({ name, path, remote })
       return options.bridgeRefusal ?? null
+    },
+    async runArchiveCommand(worktree, command) {
+      rec.archiveCommands.push({ id: worktree.id, command })
+      events.push('runArchiveCommand')
+      await options.holdArchiveCommand
+      return options.archiveCommandFailure ?? null
     },
     evictSession: (id) => {
       rec.evictedSessions.push(id)
@@ -1331,6 +1342,144 @@ describe('archiveWorktree', () => {
 
     expect(rec.evictedSessions).toEqual([])
     expect(rec.deletedLogs).toEqual([])
+  })
+})
+
+describe('the archive command', () => {
+  const repo = workspace({ id: 'repo' })
+
+  it('runs before the archive is written and the session evicted', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archiveCommand: 'docker compose down' })
+    const { flows, store, rec, events } = harness([repo, child])
+
+    await flows.archiveWorktree(child)
+
+    expect(rec.archiveCommands).toEqual([{ id: 'wt', command: 'docker compose down' }])
+    expect(events.filter((e) => ['runArchiveCommand', 'store.write', 'evictSession'].includes(e))).toEqual([
+      'runArchiveCommand',
+      'store.write',
+      'evictSession',
+    ])
+    expect((store.list[1] as Workspace).archivedAt).not.toBeNull()
+  })
+
+  it('runs for a plain worktree and after a dirty confirmation too', async () => {
+    const plain = workspace({ id: 'p', parentID: 'repo', plainWorktree: true, archiveCommand: 'stop-p' })
+    const dirty = workspace({ id: 'd', parentID: 'repo', archiveCommand: 'stop-d' })
+    const { flows, rec } = harness([repo, plain, dirty], { git: { hasUncommitted: true } })
+
+    await flows.archiveWorktree(plain)
+    await flows.archiveWorktree(dirty)
+    expect(rec.archiveCommands.map((r) => r.id)).toEqual(['p'])
+    await flows.commitArchive(dirty)
+
+    expect(rec.archiveCommands.map((r) => r.id)).toEqual(['p', 'd'])
+  })
+
+  it('reports a failure and archives anyway', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archiveCommand: 'stop' })
+    const { flows, store, rec } = harness([repo, child], { archiveCommandFailure: 'it broke' })
+
+    await flows.archiveWorktree(child)
+
+    expect(flows.errors).toEqual(['it broke'])
+    expect((store.list[1] as Workspace).archivedAt).not.toBeNull()
+    expect(rec.evictedSessions).toEqual(['wt'])
+  })
+
+  it('spins while it runs, so a second click is swallowed', async () => {
+    const hold = deferred<void>()
+    const plain = workspace({ id: 'p', parentID: 'repo', plainWorktree: true, archiveCommand: 'stop' })
+    const { flows, rec } = harness([repo, plain], { holdArchiveCommand: hold.promise })
+
+    const first = flows.archiveWorktree(plain)
+    expect(flows.archivingIDs.has('p')).toBe(true)
+    const second = flows.archiveWorktree(plain)
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(rec.archiveCommands).toHaveLength(1)
+    expect(flows.archivingIDs.size).toBe(0)
+  })
+
+  it('holds the gate for a git worktree until the archive is written', async () => {
+    const hold = deferred<void>()
+    const child = workspace({ id: 'wt', parentID: 'repo', archiveCommand: 'stop' })
+    const { flows, rec } = harness([repo, child], { holdArchiveCommand: hold.promise })
+
+    const first = flows.archiveWorktree(child)
+    await until(() => rec.archiveCommands.length === 1)
+    const second = flows.archiveWorktree(child)
+    expect(flows.archivingIDs.has('wt')).toBe(true)
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(rec.dirtyChecks).toHaveLength(1)
+    expect(rec.archiveCommands).toHaveLength(1)
+    expect(flows.archivingIDs.size).toBe(0)
+  })
+
+  it('runs once for two confirmations of the same dirty worktree', async () => {
+    const hold = deferred<void>()
+    const child = workspace({ id: 'wt', parentID: 'repo', archiveCommand: 'stop' })
+    const { flows, rec } = harness([repo, child], { holdArchiveCommand: hold.promise })
+
+    const first = flows.commitArchive(child)
+    const second = flows.commitArchive(child)
+    hold.resolve()
+    await Promise.all([first, second])
+
+    expect(rec.archiveCommands).toHaveLength(1)
+  })
+
+  it('does not run for a worktree that is already archived', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archiveCommand: 'stop', archivedAt: 1 })
+    const { flows, rec } = harness([repo, child])
+
+    await flows.commitArchive(child)
+
+    expect(rec.archiveCommands).toEqual([])
+  })
+
+  it('does not run for a stale copy of a worktree the store already archived', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archiveCommand: 'stop' })
+    const { flows, rec } = harness([repo, { ...child, archivedAt: 1 }])
+
+    await flows.commitArchive(child)
+
+    expect(rec.archiveCommands).toEqual([])
+  })
+
+  it('does not run a blank command', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archiveCommand: '   ' })
+    const { flows, store, rec } = harness([repo, child])
+
+    await flows.archiveWorktree(child)
+
+    expect(rec.archiveCommands).toEqual([])
+    expect((store.list[1] as Workspace).archivedAt).not.toBeNull()
+  })
+
+  it('is not copied into a plain worktree, which shares the parent folder', async () => {
+    const parent = workspace({ id: 'repo', archiveCommand: 'npx wp-env stop' })
+    const { flows, store, rec } = harness([parent])
+
+    await flows.createWorktree({ kind: 'blank', name: 'notes' }, '', parent)
+    const plain = store.list.find((w) => w.name === 'notes')!
+    await flows.archiveWorktree(plain)
+
+    expect(plain.plainWorktree).toBe(true)
+    expect(plain.archiveCommand).toBeNull()
+    expect(rec.archiveCommands).toEqual([])
+  })
+
+  it('is copied from the parent into a new worktree', async () => {
+    const parent = workspace({ id: 'repo', archiveCommand: 'npx wp-env stop' })
+    const { flows, store } = harness([parent], { gitPaths: ['/Users/me/repo'] })
+
+    await flows.createBlankWorktree('fix', parent)
+
+    expect(store.list.find((w) => w.name === 'fix')?.archiveCommand).toBe('npx wp-env stop')
   })
 })
 

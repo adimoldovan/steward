@@ -41,6 +41,10 @@ import { mutateWorkspaces, readStartCommands, readWorkspaces, readWorktreesFolde
 import { confirmPermanentWorktreeDelete } from './confirmRemoveWorkspace.ts'
 import { guardGate, type UnsavedDeps } from './quitGuard.ts'
 import { gitQueue } from './git.ts'
+import { MAX_CONCURRENT_CLI_RUNS, runCli } from './cli.ts'
+import { Semaphore } from './semaphore.ts'
+import { ARCHIVE_COMMAND_TIMEOUT_MS, archiveCommandLine, archiveFailureMessage } from '../shared/archiveCommand.ts'
+import { resolveCommand } from '../shared/workspaceMutations.ts'
 import {
   addPullRequestWorktree,
   addWorktree,
@@ -109,6 +113,23 @@ async function readContainer(path: string): Promise<readonly string[]> {
   } catch {
     return []
   }
+}
+
+/** Its own slots: a slow stop must not hold up the `gh` and `fizzy` polls behind the app-wide limiter. */
+const archiveCommandLimiter = new Semaphore(MAX_CONCURRENT_CLI_RUNS)
+
+/** Logged under the parent, because the archive deletes the worktree's own log. */
+async function runArchiveCommand(worktree: Workspace, command: string): Promise<string | null> {
+  const home = homedir()
+  const cwd = expandTilde(worktree.path, home)
+  const result = await readWorkspaces()
+  const parent = result.ok ? result.workspaces.find((candidate) => candidate.id === worktree.parentID) : undefined
+  const outcome = await runCli(archiveCommandLine(command, resolveCommand(worktree.remoteCommand), cwd), cwd, {
+    timeoutMs: ARCHIVE_COMMAND_TIMEOUT_MS,
+    limiter: archiveCommandLimiter,
+    attributedTo: parent === undefined ? undefined : expandTilde(parent.path, home),
+  })
+  return archiveFailureMessage(worktree.name, outcome)
 }
 
 /** The three boundary handlers' refusal for a config `readWorkspaces()` could not parse, built on
@@ -404,6 +425,7 @@ export function registerWorktreeHandlers(
       sessions.evictWorkspace(id)
       sessions.forgetSeed(id)
     },
+    runArchiveCommand,
     deleteActivityLog,
     evictPersistedState: (id) => {
       evictWorktreeState(id)
@@ -554,8 +576,9 @@ export function registerWorktreeHandlers(
 
   // `commit` is the dirty-archive confirmation's Archive button rather than a fourth channel: what
   // it asks for is the *same* archive, past the check that stopped it, so one channel keeps the two
-  // halves from drifting. It commits and advances the queue in one call — the renderer cannot do
-  // that in two, because the second would race the push that unmounts its own overlay.
+  // halves from drifting. It advances the queue and commits in one call — the renderer cannot do
+  // that in two, because the second would race the push that unmounts its own overlay. The queue
+  // advances first, so the overlay closes at once and the row's spinner covers the archive command.
   ipcMain.handle('worktrees:archive', async (_event, id: unknown, commit: unknown): Promise<string | null> => {
     if (typeof id !== 'string') return "Can't archive the worktree: invalid request."
     const result = await readWorkspaces()
@@ -563,8 +586,9 @@ export function registerWorktreeHandlers(
     const worktree = result.workspaces.find((candidate) => candidate.id === id)
     if (worktree === undefined) return "Can't archive the worktree: unknown workspace."
     if (commit === true) {
+      // A second click on a closing overlay must not dismiss the next worktree's prompt unanswered.
+      if (flows.confirmingDirtyArchive?.id === id) flows.advanceDirtyArchiveQueue()
       await flows.commitArchive(worktree)
-      flows.advanceDirtyArchiveQueue()
       return null
     }
     await flows.archiveWorktree(worktree)

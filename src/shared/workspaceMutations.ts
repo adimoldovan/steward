@@ -183,6 +183,8 @@ export interface WorkspaceSettingsPatch {
   ghCommand: string | null
   /** Resolved (trimmed, blank→null) before it is written; a non-blank value must pass `isValidDefaultURLSetting`. */
   browserURL: string | null
+  /** Resolved (trimmed, blank→null) before it is written. */
+  archiveCommand: string | null
   /** Always an explicit boolean: the settings sheet never leaves the tri-state (absent means on)
    * after a save (`WorkspaceSettingsView.swift:77,148,212`). */
   autoPullOnActivate: boolean
@@ -254,6 +256,7 @@ export function setWorkspaceSettings(
           remoteCommand,
           ghCommand: resolveCommand(settings.ghCommand),
           browserURL: resolveCommand(settings.browserURL),
+          archiveCommand: resolveCommand(settings.archiveCommand),
           autoPullOnActivate: settings.autoPullOnActivate,
           issuesEnabled: settings.issuesEnabled,
           issueSource: settings.issueSource,

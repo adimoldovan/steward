@@ -19,6 +19,8 @@ export interface SettingsPromptValues {
   readonly ghCommand: string
   /** The raw field text; trimming is the caller's. Never an invalid address — the prompt refuses to commit one. */
   readonly browserURL: string
+  /** The raw field text; trimming is the caller's. */
+  readonly archiveCommand: string
   /** Always an explicit boolean on commit — the tri-state (absent means on) only ever survives in
    * a config the sheet hasn't saved. */
   readonly autoPullOnActivate: boolean
@@ -163,6 +165,7 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
       remoteCommand: remoteInput === null ? options.initial.remoteCommand : remoteInput.value,
       ghCommand: ghInput.value,
       browserURL: browserInput.value,
+      archiveCommand: archiveInput.value,
       autoPullOnActivate: autoPullInput.checked,
       commands,
       issuesEnabled: issuesInput.checked,
@@ -218,6 +221,14 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
     onInput: () => renderBrowserWarning(),
   })
   renderBrowserWarning()
+  const archiveInput = h('input', {
+    class: 'settings-prompt__field settings-prompt__field--archive',
+    type: 'text',
+    value: options.initial.archiveCommand,
+    placeholder: 'e.g. npx wp-env stop',
+    'aria-label': 'Archive command',
+    onKeydown,
+  })
   const autoPullInput = h('input', {
     class: 'settings-prompt__checkbox-input',
     type: 'checkbox',
@@ -485,6 +496,13 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
       'div',
       { class: 'settings-prompt__checkbox-footer' },
       'The address the Browser tab opens at when this workspace opens, e.g. http://localhost:3000 for a local dev server. Leave blank for about:blank.',
+    ),
+    h('label', { class: 'settings-prompt__label' }, 'Archive Command'),
+    archiveInput,
+    h(
+      'div',
+      { class: 'settings-prompt__checkbox-footer' },
+      "Runs in a worktree's folder before the worktree is archived, to stop what it left running, e.g. docker compose down. New git worktrees copy it; plain worktrees do not, since they share this folder. If it fails, the worktree is archived anyway.",
     ),
     h(
       'label',

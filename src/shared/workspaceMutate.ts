@@ -79,6 +79,7 @@ function isWorkspaceSettingsPatch(value: unknown): value is WorkspaceSettingsPat
     isNullableString(candidate.ghCommand) &&
     isNullableString(candidate.browserURL) &&
     (candidate.browserURL === null || isValidDefaultURLSetting(candidate.browserURL)) &&
+    isNullableString(candidate.archiveCommand) &&
     typeof candidate.autoPullOnActivate === 'boolean' &&
     typeof candidate.issuesEnabled === 'boolean' &&
     (candidate.issueSource === 'github' || candidate.issueSource === 'fizzy') &&

@@ -97,6 +97,8 @@ export interface RunCliOptions {
   readonly attributedTo?: string
   /** Injected so no unit test ever spawns a real shell. */
   readonly spawn?: Spawn
+  /** Queues behind this limiter instead of the app-wide one. For a long run that must not hold up every `gh` poll. */
+  readonly limiter?: Semaphore
 }
 
 /**
@@ -152,7 +154,7 @@ export function runCli(
   cwd: string | typeof NO_WORKING_DIRECTORY,
   options: RunCliOptions = {},
 ): Promise<CliResult> {
-  return limiter.run(() => spawnLoginShell(commandLine, cwd, options))
+  return (options.limiter ?? limiter).run(() => spawnLoginShell(commandLine, cwd, options))
 }
 
 function spawnLoginShell(
