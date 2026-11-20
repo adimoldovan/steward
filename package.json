@@ -25,13 +25,13 @@
   "devDependencies": {
     "@electron/rebuild": "4.2.1",
     "@playwright/test": "1.64.1",
-    "electron": "45.0.0",
+    "electron": "45.3.4",
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "happy-dom": "21.0.4",
-    "oxlint": "1.90.0",
+    "oxlint": "1.94.0",
     "typescript": "7.0.2",
-    "vitest": "5.0.5"
+    "vitest": "5.1.1"
   },
   "dependencies": {
     "@vscode/codicons": "0.0.46-24",
@@ -45,6 +45,6 @@
     "node-pty": "1.1.0"
   },
   "overrides": {
-    "dompurify": "3.4.17"
+    "dompurify": "3.4.18"
   }
 }
