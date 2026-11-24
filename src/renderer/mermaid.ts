@@ -28,8 +28,10 @@ function initialize(): void {
     // Layout is synchronous in the app's window, so a hostile README could freeze it with a huge graph.
     maxTextSize: 20_000,
     maxEdges: 200,
-    // Mermaid adds these to its own list; none of them may be changed by a document's `%%{init}%%`.
-    secure: ['htmlLabels', 'suppressErrorRendering'],
+    // Mermaid adds these to its own list; none of them may be changed by a document's `%%{init}%%` or front matter.
+    // The last four put a document's text into the diagram's CSS, and that CSS is live in the app's window during
+    // the draw: there it can match on the app's DOM and fetch an image to report what it matched.
+    secure: ['htmlLabels', 'suppressErrorRendering', 'themeCSS', 'fontFamily', 'altFontFamily', 'themeVariables'],
     theme: 'base',
     themeVariables: { darkMode: true, ...Object.fromEntries(variables) },
   })

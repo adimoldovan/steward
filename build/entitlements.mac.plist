@@ -7,8 +7,6 @@
 	<true/>
 	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
 	<true/>
-	<key>com.apple.security.cs.allow-dyld-environment-variables</key>
-	<true/>
 	<!-- Lets the signed app load node-pty's .node. Without it every terminal pane dies at spawn. -->
 	<key>com.apple.security.cs.disable-library-validation</key>
 	<true/>

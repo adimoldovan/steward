@@ -2,7 +2,7 @@ import { accessSync, constants as fsConstants, statSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { isUtf8 } from 'node:buffer'
 import { type ChildProcess, spawn } from 'node:child_process'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import { displayName, relativeTo } from '../shared/filePath.ts'
 import { DEFAULT_IGNORED_NAMES } from '../shared/fileTree.ts'
@@ -59,7 +59,8 @@ const FALLBACK_BIN_DIRS = ['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bi
 export function findExecutable(name: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const directories = [...(env.PATH ?? '').split(':'), ...FALLBACK_BIN_DIRS]
   for (const directory of directories) {
-    if (directory === '') continue
+    // A relative entry such as `.` would resolve inside the workspace, where a cloned repository chooses the files.
+    if (!isAbsolute(directory)) continue
     const candidate = join(directory, name)
     const stats = statSync(candidate, { throwIfNoEntry: false })
     if (stats === undefined || !stats.isFile()) continue

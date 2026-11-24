@@ -71,6 +71,18 @@ describe('findExecutable', () => {
     expect(found).toBe(path)
   })
 
+  it('skips a relative PATH entry, which would resolve inside the workspace', async () => {
+    await stub('mytool', [])
+    const cwd = process.cwd()
+    process.chdir(bin)
+    try {
+      expect(findExecutable('mytool', { PATH: '.' })).toBeNull()
+      expect(findExecutable('mytool', { PATH: `.:${bin}` })).toBe(join(bin, 'mytool'))
+    } finally {
+      process.chdir(cwd)
+    }
+  })
+
   it('returns null when the name is on no directory, real or fallback', () => {
     expect(findExecutable('definitely-not-a-real-binary-xyz', { PATH: bin })).toBeNull()
   })

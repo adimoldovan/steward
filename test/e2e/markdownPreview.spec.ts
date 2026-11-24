@@ -1351,7 +1351,7 @@ test('a URL pasted over a word in a markdown file makes a link, and one undo res
   })
 })
 
-test('a mermaid block renders as a styled SVG diagram, one whose CSS could fetch loses its style, and one that does not parse stays as code', async () => {
+test('a mermaid block renders as a styled SVG diagram, a document cannot set its CSS, and one that does not parse stays as code', async () => {
   const { window, workspaces, close } = await launchApp()
   const workspace = fixtureWorkspace(workspaces)
   const path = join(workspace.path, 'flow.md')
@@ -1375,9 +1375,19 @@ test('a mermaid block renders as a styled SVG diagram, one whose CSS could fetch
       '```',
       '',
       '```mermaid',
-      '%%{init: {"themeCSS": ".far { fill: url(https://example.invalid/a.png) }"}}%%',
+      // Mermaid scopes a diagram's CSS to the diagram's id, but `:is()` keeps that id and still matches on the app's DOM.
+      '%%{init: {"themeCSS": "g:is(html:has(body) *) { background-image: url(https://example.invalid/app-window.png) }"}}%%',
       'flowchart LR',
-      '  X[FETCH-NODE]',
+      '  X[INIT-NODE]',
+      '```',
+      '',
+      '```mermaid',
+      '---',
+      'config:',
+      '  themeCSS: "g:is(html:has(body) *) { background-image: url(https://example.invalid/front-matter.png) }"',
+      '---',
+      'flowchart LR',
+      '  Z[CONFIG-NODE]',
       '```',
       '',
     ].join('\n'),
@@ -1396,17 +1406,25 @@ test('a mermaid block renders as a styled SVG diagram, one whose CSS could fetch
       }
     }, FRAME)
 
+  // Mermaid draws in the app's window, whose CSP lets an https image load, so a document's CSS there could report what it matched.
+  const requests: string[] = []
+  window.on('request', (request) => {
+    if (request.url().includes('example.invalid')) requests.push(request.url())
+  })
+
   try {
     await openPinned(window, path)
     await turnPreviewOn(window, 'FLOW-MARKER')
-    const state = await eventually(diagrams, (value) => value.labels.length === 3)
-    expect(state.labels.length, `the diagrams never rendered: ${JSON.stringify(state)}`).toBe(3)
-    const [flow, sequence, fetching] = state.labels
+    const state = await eventually(diagrams, (value) => value.labels.length === 4)
+    expect(state.labels.length, `the diagrams never rendered: ${JSON.stringify(state)}`).toBe(4)
+    const [flow, sequence, init, config] = state.labels
     expect(flow).toContain('FLOW-NODE-A')
     expect(flow).toContain('FLOW-NODE-B')
     expect(sequence, 'a sequence diagram lost its labels').toContain('SEQ-HELLO')
-    expect(fetching).toContain('FETCH-NODE')
-    expect(state.styled, 'only the diagram whose CSS could fetch should lose its stylesheet').toEqual([true, true, false])
+    expect(init).toContain('INIT-NODE')
+    expect(config).toContain('CONFIG-NODE')
+    expect(state.styled, "a diagram lost its stylesheet: its `init` block still set the diagram's CSS").toEqual([true, true, true, true])
+    expect(requests, "a document's CSS made the app window fetch").toEqual([])
     expect(state.code, 'the broken block did not stay as code').toEqual(['this is not a diagram\n'])
     expect(state.leftInApp, 'a render left elements in the app window').toBe(0)
   } finally {

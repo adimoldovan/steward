@@ -23,6 +23,12 @@ to the preload bridge, so that policy must not loosen. Its SVG goes through the 
 document, which removes `<foreignObject>` (so labels are plain SVG) and every `<style>` that can
 fetch. `maxTextSize` and `maxEdges` are cut down, and `%%{init}%%` cannot raise them.
 
+Mermaid draws in the app's `document.body` before the SVG reaches the frame, so for that moment the
+diagram's CSS is live in the app's window, where an `https:` image may load. A document must
+therefore never put text into that CSS: `themeCSS`, `fontFamily`, `altFontFamily` and
+`themeVariables` are on Mermaid's `secure` list (`src/renderer/mermaid.ts`), so `%%{init}%%` and
+front matter cannot set them. A document cannot recolour a diagram.
+
 ## Claude sessions
 
 ### Pinning in a shared folder
