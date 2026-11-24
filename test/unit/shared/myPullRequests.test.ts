@@ -62,13 +62,24 @@ describe('my pull requests', () => {
     expect(decodeMyPullRequestsSections([])).toEqual(['created', 'review', 'team', 'closed'])
   })
 
+  it('keeps a verdict and drops REVIEW_REQUIRED, which describes merge rules', () => {
+    const decision = (reviewDecision: unknown) => {
+      const result = decodeSectionResult('created', ok(section([node({ reviewDecision })])), 1000)
+      if (result.status !== 'ok') throw new Error('unavailable')
+      return result.value.items[0]!.reviewDecision
+    }
+    expect(decision('APPROVED')).toBe('APPROVED')
+    expect(decision('CHANGES_REQUESTED')).toBe('CHANGES_REQUESTED')
+    expect(decision('REVIEW_REQUIRED')).toBeNull()
+  })
+
   it('decodes review state, team requests and check counts', () => {
     const result = decodeSectionResult('created', ok(section([node()], 25)), 1000)
     expect(result.status).toBe('ok')
     if (result.status !== 'ok') return
     expect(result.value.total).toBe(25)
     expect(result.value.items[0]).toMatchObject({
-      repository: 'o/r', author: 'ann', reviewDecision: 'REVIEW_REQUIRED', teams: ['o/qa'],
+      repository: 'o/r', author: 'ann', reviewDecision: null, teams: ['o/qa'],
       checks: { state: 'failure', passed: 4, total: 5 },
     })
   })

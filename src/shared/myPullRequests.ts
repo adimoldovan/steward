@@ -85,7 +85,8 @@ export function sectionCommand(section: MyPullRequestsSection, query: MyPullRequ
   return `${gh} api graphql -f query=${singleQuoted(graphql)}`
 }
 
-export type ReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED'
+/** Only a verdict. `REVIEW_REQUIRED` describes the repo's merge rules, so it decodes as null. */
+export type ReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED'
 export type ChecksState = 'success' | 'failure' | 'pending'
 
 export interface MyPullRequest {
@@ -151,7 +152,7 @@ function decodeChecks(raw: unknown): MyPullRequest['checks'] {
   return { state, passed: countPassing(contexts.checkRunCountsByState) + countPassing(contexts.statusContextCountsByState), total }
 }
 
-const DECISIONS = new Set<unknown>(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED'])
+const DECISIONS = new Set<unknown>(['APPROVED', 'CHANGES_REQUESTED'])
 const STATES = new Set<unknown>(['OPEN', 'CLOSED', 'MERGED'])
 
 export function decodeMyPullRequest(raw: unknown): MyPullRequest | null {

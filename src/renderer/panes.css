@@ -304,10 +304,6 @@
   background: currentColor;
 }
 
-.my-pulls-row__decision--review_required {
-  color: var(--warning);
-}
-
 .my-pulls-row__decision--approved {
   color: var(--hue-green);
 }

@@ -33,7 +33,6 @@ const EMPTY: Readonly<Record<MyPullRequestsSection, string>> = {
 const REVIEW_LABELS = {
   APPROVED: 'Approved',
   CHANGES_REQUESTED: 'Changes requested',
-  REVIEW_REQUIRED: 'Awaiting approval',
 } as const
 
 /** A run of checkbox clicks becomes one read: each read is four `gh` calls, and stale ones are not cancelled. */
