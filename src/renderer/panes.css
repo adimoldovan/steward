@@ -193,7 +193,7 @@
 
 .my-pulls-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) 150px 80px;
+  grid-template-columns: auto minmax(0, 1fr) 240px 80px;
   align-items: center;
   gap: 10px;
   padding: 8px 12px;
@@ -292,6 +292,12 @@
   font-size: var(--text-sm);
   color: var(--fg-muted);
   white-space: nowrap;
+}
+
+.my-pulls-row__decision {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .my-pulls-row__decision::before {

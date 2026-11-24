@@ -7,7 +7,7 @@ import type { MyPullRequest, MyPullRequests, MyPullRequestsSection, MyPullReques
 function pullRequest(overrides: Partial<MyPullRequest> = {}): MyPullRequest {
   return {
     number: 7, title: 'Fix', url: 'https://github.com/o/r/pull/7', repository: 'O/R', author: 'ann', authorAvatar: null, ownerAvatar: null, ownerIsUser: false, isDraft: false,
-    state: 'OPEN', updatedAt: '2026-11-04T00:00:00Z', closedAt: null, reviewDecision: null, teams: ['o/qa'], checks: null,
+    state: 'OPEN', updatedAt: '2026-11-04T00:00:00Z', closedAt: null, reviewDecision: null, reviewers: [], teams: ['o/qa'], checks: null,
     ...overrides,
   }
 }
@@ -66,6 +66,23 @@ function pickSort(view: MyPullRequestsView, section: 'created' | 'review', value
 }
 
 describe('MyPullRequestsView', () => {
+  it('names the reviewers behind a verdict, and shows nothing without one', async () => {
+    const view = new MyPullRequestsView()
+    view.show()
+    reads[0]!.resolve({
+      created: list([pullRequest({ reviewDecision: 'APPROVED', reviewers: ['ann', 'bob'] })]),
+      review: list([pullRequest({ reviewDecision: 'CHANGES_REQUESTED', reviewers: ['cy'] })]),
+      team: list([pullRequest()]),
+      closed: list([]),
+    })
+    await settle()
+    const review = (section: MyPullRequestsSection) => view.el.querySelector(`[data-section="${section}"] .my-pulls-row__review`)!.textContent
+    expect(review('created')).toBe('Approved by ann, bob')
+    expect(review('review')).toBe('Changes requested by cy')
+    expect(review('team')).toBe('')
+    expect(view.el.querySelector('[data-section="created"] .my-pulls-row__decision')!.getAttribute('title')).toBe('Approved by ann, bob')
+  })
+
   it('reloads only the section whose order changed, and keeps the other sections', async () => {
     const view = new MyPullRequestsView()
     view.show()

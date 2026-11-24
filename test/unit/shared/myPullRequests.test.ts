@@ -11,7 +11,7 @@ import {
 function node(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     number: 7, title: 'Fix', url: 'https://github.com/o/r/pull/7', isDraft: false, state: 'OPEN',
-    updatedAt: '2026-11-04T00:00:00Z', closedAt: null, reviewDecision: 'REVIEW_REQUIRED',
+    updatedAt: '2026-11-04T00:00:00Z', closedAt: null,
     author: { login: 'ann', avatarUrl: 'https://avatars.githubusercontent.com/u/1?s=40' },
     repository: { nameWithOwner: 'o/r', owner: { __typename: 'Organization', avatarUrl: 'https://avatars.githubusercontent.com/u/2?s=40' } },
     reviewRequests: { nodes: [{ requestedReviewer: { combinedSlug: 'o/qa' } }, { requestedReviewer: { login: 'bob' } }] },
@@ -56,21 +56,40 @@ describe('my pull requests', () => {
     )
   })
 
+  it('asks for the opinionated reviews and for the users asked to review', () => {
+    const command = sectionCommand('created', { created: 'updated', review: 'updated', excludedOwners: [] })
+    expect(command).toContain('reviews(last: 50, states: [APPROVED, CHANGES_REQUESTED, DISMISSED]) { nodes { state submittedAt author { login } } }')
+    expect(command).toContain('... on User { login }')
+  })
+
   it('reads only the sections asked for, and all four when the answer names none', () => {
     expect(decodeMyPullRequestsSections(['review', 'nope', 'created'])).toEqual(['created', 'review'])
     expect(decodeMyPullRequestsSections('review')).toEqual(['created', 'review', 'team', 'closed'])
     expect(decodeMyPullRequestsSections([])).toEqual(['created', 'review', 'team', 'closed'])
   })
 
-  it('keeps a verdict and drops REVIEW_REQUIRED, which describes merge rules', () => {
-    const decision = (reviewDecision: unknown) => {
-      const result = decodeSectionResult('created', ok(section([node({ reviewDecision })])), 1000)
+  it('reads the verdict and its reviewers from each reviewer\'s latest review', () => {
+    const review = (reviews: [string | null, string][], asked: string[] = []) => {
+      const overrides = {
+        reviews: { nodes: reviews.map(([login, state], index) => ({ state, submittedAt: `2026-11-0${index + 1}T00:00:00Z`, author: login === null ? null : { login } })) },
+        reviewRequests: { nodes: asked.map((login) => ({ requestedReviewer: { login } })) },
+      }
+      const result = decodeSectionResult('created', ok(section([node(overrides)])), 1000)
       if (result.status !== 'ok') throw new Error('unavailable')
-      return result.value.items[0]!.reviewDecision
+      const { reviewDecision, reviewers } = result.value.items[0]!
+      return [reviewDecision, reviewers]
     }
-    expect(decision('APPROVED')).toBe('APPROVED')
-    expect(decision('CHANGES_REQUESTED')).toBe('CHANGES_REQUESTED')
-    expect(decision('REVIEW_REQUIRED')).toBeNull()
+    expect(review([])).toEqual([null, []])
+    expect(review([['ann', 'APPROVED'], ['Bob', 'APPROVED']])).toEqual(['APPROVED', ['ann', 'Bob']])
+    expect(review([['ann', 'APPROVED'], ['bob', 'CHANGES_REQUESTED']])).toEqual(['CHANGES_REQUESTED', ['bob']])
+    expect(review([['bob', 'CHANGES_REQUESTED'], ['bob', 'APPROVED']])).toEqual(['APPROVED', ['bob']])
+    expect(review([['ann', 'APPROVED'], ['ann', 'DISMISSED']])).toEqual([null, []])
+    expect(review([['ann', 'APPROVED'], ['bob', 'APPROVED']], ['Ann'])).toEqual(['APPROVED', ['bob']])
+    expect(review([['ann', 'CHANGES_REQUESTED']], ['ann'])).toEqual(['CHANGES_REQUESTED', ['ann']])
+    expect(review([['ann', 'APPROVED']], ['ann'])).toEqual([null, []])
+    expect(review([['ann', 'APPROVED'], ['bob', 'CHANGES_REQUESTED'], ['bob', 'DISMISSED']])).toEqual(['APPROVED', ['ann']])
+    expect(review([[null, 'APPROVED']])).toEqual([null, []])
+    expect(review([['ann', 'APPROVED'], ['ann', 'COMMENTED']])).toEqual(['APPROVED', ['ann']])
   })
 
   it('decodes review state, team requests and check counts', () => {

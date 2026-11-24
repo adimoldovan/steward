@@ -140,6 +140,8 @@ function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
   const { section } = context
   const open = (): void => window.steward.external.openURL(pullRequest.url)
   const checks = pullRequest.checks
+  const decision = pullRequest.reviewDecision
+  const review = decision === null ? null : `${REVIEW_LABELS[decision]} by ${pullRequest.reviewers.join(', ')}`
   const checkIcon = checks === null ? null : checks.state === 'success' ? 'check' : checks.state === 'failure' ? 'close' : 'circle-filled'
   const { worktreeID } = context
   return h(
@@ -182,13 +184,7 @@ function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
     h(
       'div',
       { class: 'my-pulls-row__review' },
-      pullRequest.reviewDecision === null
-        ? null
-        : h(
-            'span',
-            { class: `my-pulls-row__decision my-pulls-row__decision--${pullRequest.reviewDecision.toLowerCase()}` },
-            REVIEW_LABELS[pullRequest.reviewDecision],
-          ),
+      review === null ? null : h('span', { class: `my-pulls-row__decision my-pulls-row__decision--${decision!.toLowerCase()}`, title: review }, review),
     ),
     h(
       'div',

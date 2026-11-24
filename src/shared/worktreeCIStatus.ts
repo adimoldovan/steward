@@ -304,7 +304,7 @@ export function classifyCIPoll(result: GhCliOutcome): WorktreeCIPoll | null {
 const OPINIONATED: ReadonlySet<string> = new Set<ReviewerState>(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'])
 
 /** Each reviewer's latest opinionated verdict, keyed by lower-cased login. A later comment undoes nothing. */
-function latestVerdicts(reviews: readonly PullRequestReview[]): Map<string, PullRequestReview> {
+export function latestVerdicts(reviews: readonly PullRequestReview[]): Map<string, PullRequestReview> {
   const latest = new Map<string, PullRequestReview>()
   for (const review of reviews) {
     if (review.author === null || !OPINIONATED.has(review.state)) continue

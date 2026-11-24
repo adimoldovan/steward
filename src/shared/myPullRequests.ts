@@ -1,6 +1,7 @@
 import { ghCallFailureMessage, parseJsonObjectLenient } from './githubCliResult.ts'
 import type { GhCliOutcome, GithubReadResult } from './githubCliResult.ts'
 import { singleQuoted } from './shellQuoting.ts'
+import { latestVerdicts, type PullRequestReview } from './worktreeCIStatus.ts'
 
 /**
  * The Pull Requests screen: every open pull request the signed-in GitHub user is involved in, across
@@ -67,10 +68,11 @@ export function sectionLimit(section: MyPullRequestsSection): number {
 const FRAGMENT = `fragment prs on SearchResultItemConnection {
   issueCount
   nodes { ... on PullRequest {
-    number title url isDraft state updatedAt closedAt reviewDecision
+    number title url isDraft state updatedAt closedAt
     author { login avatarUrl(size: 40) }
     repository { nameWithOwner owner { __typename avatarUrl(size: 48) } }
-    reviewRequests(first: 20) { nodes { requestedReviewer { ... on Team { combinedSlug } } } }
+    reviewRequests(first: 20) { nodes { requestedReviewer { ... on Team { combinedSlug } ... on User { login } } } }
+    reviews(last: 50, states: [APPROVED, CHANGES_REQUESTED, DISMISSED]) { nodes { state submittedAt author { login } } }
     commits(last: 1) { nodes { commit { statusCheckRollup { state contexts {
       checkRunCount checkRunCountsByState { state count }
       statusContextCount statusContextCountsByState { state count }
@@ -85,7 +87,6 @@ export function sectionCommand(section: MyPullRequestsSection, query: MyPullRequ
   return `${gh} api graphql -f query=${singleQuoted(graphql)}`
 }
 
-/** Only a verdict. `REVIEW_REQUIRED` describes the repo's merge rules, so it decodes as null. */
 export type ReviewDecision = 'APPROVED' | 'CHANGES_REQUESTED'
 export type ChecksState = 'success' | 'failure' | 'pending'
 
@@ -105,7 +106,13 @@ export interface MyPullRequest {
   readonly state: 'OPEN' | 'CLOSED' | 'MERGED'
   readonly updatedAt: string
   readonly closedAt: string | null
+  /**
+   * Read from the reviews, not from GitHub's `reviewDecision`: that field ignores an approval from
+   * a reviewer who cannot push to the repository.
+   */
   readonly reviewDecision: ReviewDecision | null
+  /** The logins behind `reviewDecision`. Empty when it is null. */
+  readonly reviewers: readonly string[]
   /** The teams asked to review, as `org/team`. */
   readonly teams: readonly string[]
   readonly checks: { readonly state: ChecksState; readonly passed: number; readonly total: number } | null
@@ -152,13 +159,39 @@ function decodeChecks(raw: unknown): MyPullRequest['checks'] {
   return { state, passed: countPassing(contexts.checkRunCountsByState) + countPassing(contexts.statusContextCountsByState), total }
 }
 
-const DECISIONS = new Set<unknown>(['APPROVED', 'CHANGES_REQUESTED'])
+/**
+ * The rules of `pullRequestApproval` (`worktreeCIStatus.ts`), kept in step with it: one change
+ * request outweighs any approval, and a reviewer asked again no longer approves, but still blocks.
+ */
+function decodeReview(reviews: unknown, requests: unknown): Pick<MyPullRequest, 'reviewDecision' | 'reviewers'> {
+  const decoded: PullRequestReview[] = []
+  for (const node of array(object(reviews)?.nodes)) {
+    const { state, submittedAt, author } = object(node) ?? {}
+    const login = object(author)?.login
+    if (typeof state !== 'string' || typeof submittedAt !== 'string') continue
+    decoded.push({ author: typeof login === 'string' ? { login } : null, state, submittedAt })
+  }
+  const asked = new Set(
+    array(object(requests)?.nodes)
+      .map((node) => object(object(node)?.requestedReviewer)?.login)
+      .filter((login): login is string => typeof login === 'string')
+      .map((login) => login.toLowerCase()),
+  )
+  const verdicts = [...latestVerdicts(decoded)]
+  const logins = (keep: (key: string, state: string) => boolean): string[] =>
+    verdicts.filter(([key, review]) => keep(key, review.state)).map(([, review]) => review.author!.login)
+  const blocking = logins((_, state) => state === 'CHANGES_REQUESTED')
+  if (blocking.length > 0) return { reviewDecision: 'CHANGES_REQUESTED', reviewers: blocking }
+  const approving = logins((key, state) => state === 'APPROVED' && !asked.has(key))
+  return approving.length > 0 ? { reviewDecision: 'APPROVED', reviewers: approving } : { reviewDecision: null, reviewers: [] }
+}
+
 const STATES = new Set<unknown>(['OPEN', 'CLOSED', 'MERGED'])
 
 export function decodeMyPullRequest(raw: unknown): MyPullRequest | null {
   const value = object(raw)
   if (value === null) return null
-  const { number, title, url, isDraft, state, updatedAt, closedAt, reviewDecision } = value
+  const { number, title, url, isDraft, state, updatedAt, closedAt } = value
   if (typeof number !== 'number' || typeof title !== 'string' || typeof url !== 'string' || url === '') return null
   if (typeof isDraft !== 'boolean' || typeof updatedAt !== 'string' || !STATES.has(state)) return null
   const repositoryNode = object(value.repository)
@@ -181,7 +214,7 @@ export function decodeMyPullRequest(raw: unknown): MyPullRequest | null {
     state: state as MyPullRequest['state'],
     updatedAt,
     closedAt: typeof closedAt === 'string' ? closedAt : null,
-    reviewDecision: DECISIONS.has(reviewDecision) ? (reviewDecision as ReviewDecision) : null,
+    ...decodeReview(value.reviews, value.reviewRequests),
     teams,
     checks: decodeChecks(value.commits),
   }
