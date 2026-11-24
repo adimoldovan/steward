@@ -2,6 +2,9 @@ import { h, type View } from './dom.ts'
 import { DEFAULT_CLAUDE_COMMAND } from '../shared/claudeCommand.ts'
 import { DEFAULT_START_COMMANDS } from '../shared/startCommands.ts'
 
+const TASKS_FOLDER_NOTE =
+  'Where the tasks database and the steward tool are. Set a shared folder so agents that run as another account can use them; give the folder an inherited ACL for that account first (see the README). Existing tasks do not move.'
+
 /**
  * The home view's Steward Settings section: the app-wide settings, as opposed to a workspace's own.
  * A field saves on `change` — Return, or leaving it. Trimming, and reading blank as the default, is main's.
@@ -11,13 +14,18 @@ export class AppSettingsView implements View {
   private readonly claudeInput: HTMLInputElement
   private readonly issueInput: HTMLInputElement
   private readonly pullRequestInput: HTMLInputElement
+  private readonly tasksFolderInput: HTMLInputElement
+  private readonly tasksFolderNote: HTMLElement
   private loadGeneration = 0
   /** Saves run one after another, and a read waits for them: main's read does not queue behind its
    *  writes, so a read sent just after a blur could return the old file and put it back in the field. */
   private pendingSave: Promise<void> = Promise.resolve()
 
-  /** `onClaudeCommandSaved` runs once the default Claude command is written, so the sidebar can re-read it. */
-  constructor(onClaudeCommandSaved: () => void) {
+  /**
+   * `onClaudeCommandSaved` runs once the default Claude command is written, so the sidebar can re-read it.
+   * `onTasksFolderSaved` runs once the Tasks Folder is, so the Tasks page can drop what it holds of the old one.
+   */
+  constructor(onClaudeCommandSaved: () => void, onTasksFolderSaved: () => void = () => undefined) {
     const { uiState } = window.steward
     const field = (placeholder: string, label: string, save: () => Promise<void>): HTMLInputElement =>
       h('input', {
@@ -41,8 +49,14 @@ export class AppSettingsView implements View {
     )
     this.issueInput = field(DEFAULT_START_COMMANDS.issue, 'Issue Command', saveStart)
     this.pullRequestInput = field(DEFAULT_START_COMMANDS.pullRequest, 'Pull Request Command', saveStart)
+    this.tasksFolderInput = field('~/.config/steward', 'Tasks Folder', async () => {
+      const refusal = await uiState.setTasksFolder(this.tasksFolderInput.value)
+      this.tasksFolderNote.textContent = refusal === null ? TASKS_FOLDER_NOTE : `Steward cannot use this folder: ${refusal}`
+      onTasksFolderSaved()
+    })
     const label = (text: string): HTMLElement => h('label', { class: 'settings-prompt__label' }, text)
     const footer = (text: string): HTMLElement => h('div', { class: 'settings-prompt__checkbox-footer' }, text)
+    this.tasksFolderNote = footer(TASKS_FOLDER_NOTE)
     this.el = h(
       'section',
       { class: 'app-settings', 'aria-label': 'Steward Settings' },
@@ -52,10 +66,13 @@ export class AppSettingsView implements View {
       footer('What a workspace with no Claude command of its own runs, e.g. sv claude. Remote workspaces ignore it.'),
       label('Issue Command'),
       this.issueInput,
-      footer("Sent to Claude, with the issue's id (g-34, f-113), by an issue's Implement in New Worktree."),
+      footer("Sent to Claude, with the issue's id (g-34, f-113, s-12), by an issue's or a task's Implement in New Worktree."),
       label('Pull Request Command'),
       this.pullRequestInput,
       footer("Sent to Claude, with the pull request's number, by a pull request's Review in New Worktree."),
+      label('Tasks Folder'),
+      this.tasksFolderInput,
+      this.tasksFolderNote,
     )
   }
 
@@ -66,7 +83,11 @@ export class AppSettingsView implements View {
     await saves
     if (generation !== this.loadGeneration) return
     const { uiState } = window.steward
-    const [claudeCommand, start] = await Promise.all([uiState.defaultClaudeCommand(), uiState.startCommands()])
+    const [claudeCommand, start, tasksFolder] = await Promise.all([
+      uiState.defaultClaudeCommand(),
+      uiState.startCommands(),
+      uiState.tasksFolder(),
+    ])
     if (generation !== this.loadGeneration) return
     // A save queued during the read may have landed after it, so its answer may be older than the fields.
     if (saves !== this.pendingSave) return this.load()
@@ -74,6 +95,7 @@ export class AppSettingsView implements View {
       [this.claudeInput, claudeCommand],
       [this.issueInput, start.issue],
       [this.pullRequestInput, start.pullRequest],
+      [this.tasksFolderInput, tasksFolder],
     ] as const) {
       if (document.activeElement !== input) input.value = value
       input.disabled = false

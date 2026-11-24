@@ -26,6 +26,7 @@ import type { NewWorktreeSource, WorktreeFlowsState } from '../shared/worktreeFl
 import type { Mutation, MutateOutcome } from '../shared/workspaceMutate.ts'
 import type { DirtyDocument, SaveDocumentsResult } from '../shared/unsavedChanges.ts'
 import type { StartCommands } from '../shared/startCommands.ts'
+import type { NewTask, Task, TaskChanges } from '../shared/tasks.ts'
 
 /**
  * Main asks, the renderer answers: the reply goes back on `lifecycle:reply` with the request's id. A
@@ -207,6 +208,10 @@ const api = {
     /** The commands the Implement and Review menu items send, blank where unset — main sends the default then. */
     startCommands: (): Promise<StartCommands> => ipcRenderer.invoke('uiState:startCommands'),
     setStartCommands: (commands: StartCommands): Promise<void> => ipcRenderer.invoke('uiState:setStartCommands', commands),
+    /** The folder of `tasks.db` and the `steward` tool, as typed; blank is the config directory. */
+    tasksFolder: (): Promise<string> => ipcRenderer.invoke('uiState:tasksFolder'),
+    /** Answers with the reason when the folder cannot be used, else `null`. */
+    setTasksFolder: (folder: string): Promise<string | null> => ipcRenderer.invoke('uiState:setTasksFolder', folder),
     /** App-wide, like word wrap: one answer for every workspace. Shown unless it was hidden. */
     fileTreeVisible: (): Promise<boolean> => ipcRenderer.invoke('uiState:fileTreeVisible'),
     /** Goes through main for the same reason as `setSidebarVisible`, and echoes on `menu:toggleFileTree`. */
@@ -414,6 +419,15 @@ const api = {
       ipcRenderer.invoke('myPullRequests:read', query, sections),
     /** `owner/repo`, lower-cased, to the workspace that holds a clone of it. */
     repoWorkspaces: (): Promise<Record<string, string>> => ipcRenderer.invoke('myPullRequests:repoWorkspaces'),
+  },
+  /** The Tasks page. The same `tasks.db` the `steward` command line tool reads and writes. */
+  tasks: {
+    list: (): Promise<Task[]> => ipcRenderer.invoke('tasks:list'),
+    /** `null` when main refused the task. */
+    add: (task: NewTask): Promise<Task | null> => ipcRenderer.invoke('tasks:add', task),
+    /** `null` when main refused the changes, or the task is gone. */
+    update: (id: number, changes: TaskChanges): Promise<Task | null> => ipcRenderer.invoke('tasks:update', id, changes),
+    delete: (id: number): Promise<boolean> => ipcRenderer.invoke('tasks:delete', id),
   },
   /** The New Worktree sheet's Linear tab. The key goes in once, to be saved; nothing brings it back. */
   linear: {

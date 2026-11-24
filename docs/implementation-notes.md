@@ -151,6 +151,43 @@ so worktree creation probes for it and refuses with the commands. The probe is c
   the child has no prefix, so it runs under the Mac's Claude and `gh` identities against the VM's
   project.
 
+## Tasks
+
+Two programs read and write `tasks.db`: the app's main process and the `steward` command line tool
+(`src/cli/`), which agents run. Both go through `src/main/tasksStore.ts`.
+
+- **The tasks folder** holds `tasks.db` and `bin/steward`. It is the config directory, or the Tasks
+  Folder setting (`tasks-folder.json`, read by `tasksFolder` in `configStore.ts`). The setting exists
+  for agents that run as another account and cannot read the config directory. It is the one thing
+  Steward keeps outside the config directory, and only when the user asks. Nothing moves the tasks
+  when the setting changes.
+- **The tool reads nothing but the tasks folder.** It finds the folder from its own path, so it needs
+  no environment variable. It cannot read `workspaces.json`, so the app copies each workspace's and
+  worktree's real folder, with the id and name of its top-level workspace, into the `projects` table
+  (`projectRows`, `syncProjects`). `prepareTasks` in `ipc.ts` does that, and installs the tool, at
+  launch, after each write of the workspace list, and after a change of the setting.
+- **The tool is installed with a rename**, so a symlink left at `bin/steward` is replaced and not
+  followed. Steward sets no file mode on the database: the shared folder grants the other account
+  access itself, through an inherited ACL set before Steward first writes there (SQLite makes the
+  file writable by its owner only, so a group on the folder is not enough, and a file made before
+  the ACL does not get it). A world-writable database would let any account write tasks
+  that an agent later reads. `tasks.db` and `bin` are refused when they are symbolic links
+  (`refuseSymlink`): the other account can write to the folder, and a link there would send the
+  app's writes, with the user's rights, to its target.
+- **One statement per call.** Each call opens the file, runs one statement and closes it. SQLite's
+  file lock keeps two writers apart. The Tasks page sends only the fields its form changed, so it
+  does not write back a value that the tool changed during an edit.
+- **Rollback journal, not WAL.** WAL needs shared memory, which a folder shared into a VM does not
+  give. The journal is a file beside the database, so a writer needs write access to the folder.
+- **The lock wait is synchronous.** `DatabaseSync` blocks its thread. The app waits 250 ms
+  (`setBusyTimeout` in `main.ts`) and the tool waits 3 s. A failed call rejects, and the Tasks page
+  shows the message on the page.
+- **A task's worktree is `task-s-<id>`.** It goes through the issue flow (`kind: 'issue'`), and
+  `issueIDForWorktree` turns the name into the `s-<id>` that is typed into Claude. Only digits from
+  the name reach the terminal; the task's text never does.
+- **Ids are never used again** (`AUTOINCREMENT`): `s-12` in an old commit message must keep its
+  meaning.
+
 ## Owner logo
 
 Each top-level git workspace fetches `https://<host>/<owner>.png` from its `origin` remote, a host

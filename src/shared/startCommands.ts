@@ -27,12 +27,13 @@ export function startCommand(commands: StartCommands, key: keyof StartCommands):
 }
 
 /**
- * The issue id the command gets, in the `g-` / `f-` form the issue skills read: `issue-gh-34` is
- * `g-34`, `card-fz-113` is `f-113`. Any other name answers `null`. The id is built from the name, not
+ * The issue id the command gets, in the `g-` / `f-` / `s-` form the issue skills read: `issue-gh-34`
+ * is `g-34`, `card-fz-113` is `f-113`, and a Steward task's `task-s-12` is `s-12`. Any other name
+ * answers `null`. The id is built from the name, not
  * taken from the renderer, because it is typed into Claude and submitted.
  */
 export function issueIDForWorktree(worktreeName: string): string | null {
-  const match = /^(issue-gh|card-fz)-(\d+)$/.exec(worktreeName)
+  const match = /^(issue-gh|card-fz|task-s)-(\d+)$/.exec(worktreeName)
   if (match === null) return null
-  return `${match[1] === 'issue-gh' ? 'g' : 'f'}-${match[2]}`
+  return `${{ 'issue-gh': 'g', 'card-fz': 'f', 'task-s': 's' }[match[1]!]}-${match[2]}`
 }

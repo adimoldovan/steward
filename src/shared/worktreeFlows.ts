@@ -45,9 +45,9 @@ export interface ExistingWorktreeChoice {
   readonly branch: string | null
 }
 
-/** The slice of a GitHub issue or Fizzy card this module needs. */
+/** The slice of a GitHub issue, Fizzy card or Steward task this module needs. */
 export interface WorktreeIssue {
-  /** `issue-gh-<n>` / `card-fz-<n>` — the branch *and* the folder, so it can already be taken. */
+  /** `issue-gh-<n>` / `card-fz-<n>` / `task-s-<n>` — the branch *and* the folder, so it can already be taken. */
   readonly worktreeName: string
 }
 

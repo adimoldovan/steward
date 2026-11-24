@@ -31,8 +31,8 @@ export class HomeView implements View {
   private readonly archived: ArchivedWorktreesView
   private readonly settings: AppSettingsView
 
-  constructor(onAddWorkspace: () => void, onClaudeCommandSaved: () => void) {
-    this.settings = new AppSettingsView(onClaudeCommandSaved)
+  constructor(onAddWorkspace: () => void, onClaudeCommandSaved: () => void, onTasksFolderSaved: () => void = () => undefined) {
+    this.settings = new AppSettingsView(onClaudeCommandSaved, onTasksFolderSaved)
     const statsEl = h('dl', { class: 'home-stats' })
     this.archived = new ArchivedWorktreesView((workspaces) => {
       const stats = workspaceStats(workspaces)

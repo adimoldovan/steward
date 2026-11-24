@@ -158,7 +158,8 @@
   flex-direction: column;
   justify-content: center;
   gap: 4px;
-  min-width: 0;
+  /* Equal tiles while there is room. On a narrow sidebar the long label keeps its width and the short ones give theirs up. */
+  min-width: min-content;
   height: 52px;
   padding: 0;
   font-size: var(--text-sm);

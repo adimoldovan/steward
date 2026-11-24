@@ -9,7 +9,7 @@ import {
   writeSidebarVisible,
   writeWordWrap,
 } from './configStore.ts'
-import { registerHandlers, workspaceRoot } from './ipc.ts'
+import { registerHandlers, setCliSource, workspaceRoot } from './ipc.ts'
 import { menuTemplate } from './menu.ts'
 import { addWorkspace } from './addWorkspace.ts'
 import { chooseWorktreesFolder } from './worktreesFolder.ts'
@@ -23,6 +23,7 @@ import { confirmUnsaved, QuitGuard, registerQuitHandlers, RendererRequests, unsa
 import { watchBundles } from './devReload.ts'
 import { migrateUserData } from './migrateUserData.ts'
 import { pruneActivityLogs } from './activityLog.ts'
+import { setBusyTimeout } from './tasksStore.ts'
 
 // This file is bundled to CJS, where __dirname is native. esbuild.mjs defines only
 // `import.meta.url`, so the ESM spellings of this are not available to substitute.
@@ -104,6 +105,9 @@ ipcMain.on('browser:routePullRequestLinks', (event, id: unknown) => {
 })
 
 const rendererRequests = new RendererRequests(ipcMain)
+// The app's main process serves every window and terminal, so it waits only briefly for the tasks database.
+setBusyTimeout(250)
+setCliSource(join(here, '..', 'cli', 'steward.cjs'))
 const sessions = registerHandlers(undefined, undefined, undefined, rendererRequests)
 
 const quitGuard = new QuitGuard({

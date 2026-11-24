@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { symlinkSync } from 'node:fs'
+import { existsSync, realpathSync, symlinkSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -147,7 +147,8 @@ vi.mock('../../../src/main/githubPullRequests.ts', async (importOriginal) => {
   }
 })
 
-const { registerHandlers } = await import('../../../src/main/ipc.ts')
+const { registerHandlers, setCliSource } = await import('../../../src/main/ipc.ts')
+const { listProjects, listTasks } = await import('../../../src/main/tasksStore.ts')
 
 /** The one callback registered for `event`. Two would mean a subscription the merge forbids. */
 function fireApp(event: string): void {
@@ -197,6 +198,89 @@ async function writeWorkspaces(
 ): Promise<void> {
   await writeFile(join(configDir, 'workspaces.json'), JSON.stringify({ workspaces }))
 }
+
+describe('the task channels', () => {
+  it('adds a task only to a top-level workspace, and updates and deletes it by a whole-number id', async () => {
+    await writeWorkspaces([
+      { id: 'w1', name: 'project', path: '~/project' },
+      { id: 'w2', name: 'a-worktree', path: '~/project-worktrees/a', parentID: 'w1' },
+    ])
+    const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args)
+    expect(await call('tasks:add', { project: 'w2', name: 'x', description: '' })).toBeNull()
+    expect(await call('tasks:add', { project: 'nope', name: 'x', description: '' })).toBeNull()
+    expect(await call('tasks:add', { project: 'w1', name: '  ', description: '' })).toBeNull()
+    expect(await call('tasks:add', { project: 'w1', name: ' First ', description: 'why' })).toEqual({
+      id: 1,
+      project: 'w1',
+      name: 'First',
+      description: 'why',
+      status: 'todo',
+    })
+    expect(await call('tasks:update', 1, { project: 'w2' })).toBeNull()
+    expect(await call('tasks:update', 1, { status: 'finished' })).toBeNull()
+    for (const id of [1.5, 0, -1, 2 ** 53, '1']) expect(await call('tasks:update', id, { status: 'done' })).toBeNull()
+    expect(await call('tasks:update', 1, { status: 'done' })).toMatchObject({ id: 1, status: 'done' })
+    expect(await call('tasks:list')).toHaveLength(1)
+    expect(await call('tasks:delete', '1')).toBe(false)
+    expect(await call('tasks:delete', 1)).toBe(true)
+    expect(await call('tasks:list')).toEqual([])
+  })
+})
+
+describe('the Tasks Folder setting', () => {
+  afterEach(() => setCliSource(null))
+
+  it('moves the tasks, the tool and the project list to the folder, and blank moves them back', async () => {
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
+    const source = join(configDir, 'steward.cjs')
+    await writeFile(source, '#!/usr/bin/env node\n')
+    setCliSource(source)
+    const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args)
+    const shared = join(configDir, 'shared')
+
+    expect(await call('uiState:setTasksFolder', ` ${shared} `)).toBeNull()
+    expect(await call('uiState:tasksFolder')).toBe(shared)
+    expect(existsSync(join(shared, 'bin', 'steward'))).toBe(true)
+    expect(listProjects(shared)).toEqual([{ path: join(home, 'project'), id: 'w1', name: 'project' }])
+
+    await call('tasks:add', { project: 'w1', name: 'There', description: '' })
+    expect(listTasks(shared)).toHaveLength(1)
+
+    expect(await call('uiState:setTasksFolder', '')).toBeNull()
+    expect(await call('tasks:list')).toEqual([])
+    expect(existsSync(join(configDir, 'bin', 'steward'))).toBe(true)
+  })
+
+  it('refuses a path that is not a full path, and keeps the setting it had', async () => {
+    const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args)
+    expect(await call('uiState:setTasksFolder', 'Shared/steward')).toContain('Use a full path')
+    expect(await call('uiState:setTasksFolder', '~other/steward')).toContain('Use a full path')
+    expect(await call('uiState:tasksFolder')).toBe('')
+    // Positive control: `~/…` is a full path.
+    expect(await call('uiState:setTasksFolder', '~/steward-tasks')).toBeNull()
+    expect(await call('uiState:tasksFolder')).toBe('~/steward-tasks')
+  })
+
+  it('stores the real path of a workspace whose path has a symbolic link in it', async () => {
+    await mkdir(join(home, 'real', 'proj'), { recursive: true })
+    symlinkSync(join(home, 'real'), join(home, 'link'))
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/link/proj' }])
+    const source = join(configDir, 'steward.cjs')
+    await writeFile(source, '')
+    setCliSource(source)
+    await handlers.get('uiState:setTasksFolder')!({}, '')
+    expect(listProjects(configDir).map((row) => row.path)).toEqual([realpathSync(join(home, 'real', 'proj'))])
+  })
+
+  it('answers with the reason when the folder cannot be used', async () => {
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
+    const source = join(configDir, 'steward.cjs')
+    await writeFile(source, '')
+    setCliSource(source)
+    // A file where the folder must be.
+    expect(await handlers.get('uiState:setTasksFolder')!({}, join(source, 'inside'))).toEqual(expect.any(String))
+  })
+})
 
 describe('the New Worktree sheet channels', () => {
   it('wires remoteLists:searchPullRequests to the search reader, with the workspace path and the query', async () => {

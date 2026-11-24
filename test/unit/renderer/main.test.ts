@@ -136,6 +136,8 @@ function stubApi(ws: Workspace): StewardApi {
         harness.startCommands.push(commands)
         return Promise.resolve()
       },
+      tasksFolder: () => Promise.resolve(''),
+      setTasksFolder: () => Promise.resolve(null),
       defaultClaudeCommand: () => Promise.resolve('sv claude'),
       setDefaultClaudeCommand: (command: string) => {
         harness.claudeCommands.push(command)
@@ -221,6 +223,7 @@ function stubApi(ws: Workspace): StewardApi {
       openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: () => {},
     },
     remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
+    tasks: { list: () => Promise.resolve([]), add: () => Promise.resolve(null), update: () => Promise.resolve(null), delete: () => Promise.resolve(false) },
     linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
     myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
     lifecycle: {

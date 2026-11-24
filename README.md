@@ -19,7 +19,7 @@ npm run install:app    # build a signed app and install it to /Applications
 ## Configuration
 
 All settings live in `~/.config/steward/` (or `$STEWARD_CONFIG_DIR`). The workspace list is
-`workspaces.json`.
+`workspaces.json`. The tasks database is there too, unless you set a [tasks folder](#tasks).
 
 ## Keyboard shortcuts
 
@@ -82,6 +82,52 @@ the sheet and get a worktree with a random name.
 **From an issue or a pull request:** right-click an issue ▸ Implement in New Worktree, or a pull
 request ▸ Review in New Worktree. Steward makes the worktree in the background and sends its Claude
 `/implement <id>` or `/code-review <number>`. Change both commands in Steward ▸ Settings….
+
+## Tasks
+
+The **Tasks** button in the sidebar opens a todo list. Each task has an id (`s-12`), a project (a
+workspace), a name, a description and a status: `todo`, `in-progress` or `done`. Click a task to
+edit it. Right-click a task for the same start actions an issue has: Open in New Worktree, Open in
+New Worktree in Background, and Implement in New Worktree, which sends Claude `/implement s-12`.
+
+Agents use the `steward` command line tool. Steward installs it at `bin/steward` in the tasks
+folder on each launch. That folder is not on your `PATH`: add it, or call the tool by its full
+path. It needs `node` 24 or later.
+
+```sh
+steward task list [--project <name>] [--status <status>] [--json]
+steward task show s-12 [--json]
+steward task add [--project <name>] --name <text> [--description <text>] [--json]
+steward task update s-12 [--project <name>] [--name <text>] [--description <text>] [--status <status>] [--json]
+```
+
+Without `--project`, `add` uses the workspace that holds the current folder. A start action on a
+`todo` task sets it to `in-progress`.
+
+The tasks folder holds `tasks.db`, a SQLite database, and the tool. It is `~/.config/steward/`
+unless you set **Tasks Folder** in Steward ▸ Settings…. Set a shared folder, for example
+`/Users/Shared/steward/`, when your agents run as another account. Use a full path. The tool works
+when Steward is closed.
+
+Steward does not change file permissions. The shared folder must give the other account, and no
+account you do not trust, write access to the folder and to each file made in it. That needs an
+inherited ACL: group write access on the folder is not enough, because SQLite makes the database
+writable by its owner only. Make the folder and set the ACL **before** you set Tasks Folder:
+
+```sh
+mkdir -p <folder>
+chmod +a "<account> allow read,write,execute,append,delete,add_file,delete_child,file_inherit,directory_inherit" <folder>
+```
+
+Only files made after that command get the access. Tasks do not move when you change the folder.
+To bring an old `tasks.db` along, copy it in with `cp`: a copy is a new file and gets the access,
+and a file moved in with `mv` does not.
+
+Do not put a shared folder's `bin` on your own `PATH`: the other account can replace the tool
+there.
+
+Any agent can add a task to any project, and Implement gives the task's text to Claude. Read a task
+before you start it.
 
 ## The Claude command
 

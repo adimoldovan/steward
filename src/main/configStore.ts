@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { DEFAULT_CLAUDE_COMMAND } from '../shared/claudeCommand.ts'
 import { parseConfig, serializeConfig, type ConfigDocument } from '../shared/configFile.ts'
 import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
@@ -32,6 +32,7 @@ const SIDEBAR_VISIBLE_FILE = 'sidebar-visible.json'
 const WORKTREES_FOLDER_FILE = 'worktrees-folder.json'
 const CLAUDE_COMMAND_FILE = 'claude-command.json'
 const START_COMMANDS_FILE = 'start-commands.json'
+const TASKS_FOLDER_FILE = 'tasks-folder.json'
 const LAYOUT_FILE = 'layout.json'
 const OPEN_FILES_FILE = 'open-files.json'
 
@@ -376,6 +377,40 @@ export async function writeDefaultClaudeCommand(command: string): Promise<void> 
     try {
       await writeFile(tempPath, JSON.stringify(command.trim()), 'utf8')
       await rename(tempPath, join(dir, CLAUDE_COMMAND_FILE))
+    } finally {
+      await rm(tempPath, { force: true })
+    }
+  })
+}
+
+/** The Tasks Folder setting as it was typed: blank when unset. A missing or broken file reads as blank. */
+export function readTasksFolderSetting(): string {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(configDir(), TASKS_FOLDER_FILE), 'utf8'))
+    return typeof parsed === 'string' ? parsed.trim() : ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * The folder that holds `tasks.db` and the `steward` tool: the setting, or the config directory when
+ * it is blank. Read on every call, synchronously like the store it serves, so a change applies at once.
+ */
+export function tasksFolder(): string {
+  const setting = readTasksFolderSetting()
+  return setting === '' ? configDir() : resolve(expandTilde(setting, homedir()))
+}
+
+/** Blank clears the setting. Temp file then rename, on `flagQueue`, like the other one-value files. */
+export async function writeTasksFolder(folder: string): Promise<void> {
+  await flagQueue.run(async () => {
+    const dir = configDir()
+    const tempPath = join(dir, `.${TASKS_FOLDER_FILE}.${process.pid}.${randomUUID()}.tmp`)
+    await mkdir(dir, { recursive: true })
+    try {
+      await writeFile(tempPath, JSON.stringify(folder.trim()), 'utf8')
+      await rename(tempPath, join(dir, TASKS_FOLDER_FILE))
     } finally {
       await rm(tempPath, { force: true })
     }

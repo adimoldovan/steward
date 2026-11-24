@@ -65,7 +65,7 @@ test('Home shows while nothing is selected, and the settings button opens the se
   }
 })
 
-test('Home and Pull Requests are two tiles side by side, stacked on the rail', async () => {
+test('Home, Pull Requests and Tasks are three tiles side by side, stacked on the rail', async () => {
   const { window, close } = await launchApp()
   try {
     const box = async (locator: Locator) => (await locator.boundingBox())!
@@ -77,7 +77,12 @@ test('Home and Pull Requests are two tiles side by side, stacked on the rail', a
     const pulls = await box(pullsTile)
     const row = await box(workspaceRow(window, 'frontend'))
     expect(pulls.y).toBe(home.y)
-    expect(pulls.width).toBe(home.width)
+    // The short labels get equal tiles. The long one is never narrower, and never cut.
+    expect(pulls.width).toBeGreaterThanOrEqual(home.width)
+    const tasks = await box(window.locator('.sidebar-nav [title="Tasks"]'))
+    expect(tasks.y).toBe(home.y)
+    expect(tasks.width).toBeCloseTo(home.width, 1)
+    expect(tasks.x - (pulls.x + pulls.width)).toBeGreaterThan(0)
     expect(pulls.x - (home.x + home.width)).toBeGreaterThan(0)
     expect(home.height).toBeGreaterThanOrEqual(row.height)
     expect((await box(window.locator('.sidebar-footer [aria-label="Settings"]'))).height, 'the footer keeps its small buttons').toBe(28)

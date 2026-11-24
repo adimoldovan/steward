@@ -1,6 +1,7 @@
 import { h } from './dom.ts'
 import { HomeView } from './home.ts'
 import { MyPullRequestsView } from './myPullRequests.ts'
+import { TasksPageView } from './tasksPage.ts'
 import { openCommandPalette } from './commandPalette.ts'
 import { openWorkspaceSwitcher } from './workspaceSwitcher.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
@@ -142,19 +143,32 @@ const pullsButton = h(
   h('i', { class: 'codicon codicon-git-pull-request' }),
   h('span', { class: 'sidebar-nav-item__label' }, 'Pull Requests'),
 )
+const tasksButton = h(
+  'button',
+  {
+    type: 'button',
+    class: 'sidebar-nav-item',
+    title: 'Tasks',
+    onClick: () => showPage('tasks'),
+  },
+  h('i', { class: 'codicon codicon-checklist' }),
+  h('span', { class: 'sidebar-nav-item__label' }, 'Tasks'),
+)
 // Never disposed, like `sidebar` and `columns`: they live as long as the window.
 const home = new HomeView(
   () => window.steward.workspaces.add(),
   () => void sidebar.load(),
+  () => tasks.reset(),
 )
 const pulls = new MyPullRequestsView(
   (message) => sidebar.showWorktreeRefusal(message),
   pullRequestStore(),
   (id) => sidebar.open(id),
 )
+const tasks = new TasksPageView((message) => sidebar.showWorktreeRefusal(message))
 
 /** What the main area shows while no workspace is selected. */
-type Page = 'home' | 'pulls'
+type Page = 'home' | 'pulls' | 'tasks'
 let page: Page = 'home'
 let pageSwitching = false
 
@@ -162,8 +176,10 @@ function renderPage(): void {
   const none = selectedWorkspace === null
   home.el.hidden = !none || page !== 'home'
   pulls.el.hidden = !none || page !== 'pulls'
+  tasks.el.hidden = !none || page !== 'tasks'
   homeButton.setAttribute('aria-current', String(none && page === 'home'))
   pullsButton.setAttribute('aria-current', String(none && page === 'pulls'))
+  tasksButton.setAttribute('aria-current', String(none && page === 'tasks'))
 }
 
 /** `load: false` for a caller that loads Home itself, as Settings and Show Archived do. */
@@ -178,10 +194,14 @@ function showPage(next: Page, load = true): void {
     pageSwitching = false
   }
   renderPage()
-  if (!load) return
   // Again when the page was already up: `showHome` reports nothing then.
+  if (load) loadPage()
+}
+
+function loadPage(): void {
   if (page === 'home') home.show()
-  else pulls.show()
+  else if (page === 'pulls') pulls.show()
+  else tasks.show()
 }
 
 let selectedWorkspace: Workspace | null = null
@@ -193,10 +213,7 @@ const sidebar = new SidebarView((workspace) => {
   if (workspace !== null) home.commitEdits()
   renderPage()
   // An archived or removed workspace also lands here: the page that comes back reloads.
-  if (workspace === null && !pageSwitching) {
-    if (page === 'home') home.show()
-    else pulls.show()
-  }
+  if (workspace === null && !pageSwitching) loadPage()
   columns.show(workspace)
   // Selecting a workspace makes it active: auto-pull's selection trigger (f-103). Main keeps the id
   // as the last activated one, so its foreground trigger has something to replay.
@@ -330,7 +347,7 @@ void window.steward.uiState
 const sidebarShell = h(
   'div',
   { class: 'sidebar-shell' },
-  h('nav', { class: 'sidebar-nav' }, homeButton, pullsButton),
+  h('nav', { class: 'sidebar-nav' }, homeButton, pullsButton, tasksButton),
   sidebar.el,
   h(
     'div',
@@ -340,7 +357,7 @@ const sidebarShell = h(
     settingsButton,
   ),
 )
-layout.append(titleBar, sidebarShell, resizer.el, columns.el, home.el, pulls.el)
+layout.append(titleBar, sidebarShell, resizer.el, columns.el, home.el, pulls.el, tasks.el)
 document.getElementById('root')!.append(layout)
 
 // ⌘K toggles the command palette — closed when open, otherwise opened for the selected

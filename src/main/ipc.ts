@@ -1,7 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron'
+import { realpathSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 import { toReferenceDate } from '../shared/configFile.ts'
 import { notARepositoryStatus } from '../shared/gitStatus.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
@@ -13,7 +14,7 @@ import { confirmRemoveWorkspace } from './confirmRemoveWorkspace.ts'
 import { FILE_TREE_MENU_ITEM_ID, SIDEBAR_MENU_ITEM_ID } from './menu.ts'
 import type { MenuChannel } from '../shared/menu.ts'
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
-import { expandTilde, isLiveGitWorktree, type Workspace } from '../shared/workspace.ts'
+import { expandTilde, isLiveGitWorktree, rootWorkspaces, type Workspace } from '../shared/workspace.ts'
 import {
   evictWorktreeState,
   mutateWorkspacesDetailed,
@@ -23,6 +24,9 @@ import {
   readColumnRatios,
   readDefaultClaudeCommand,
   readStartCommands,
+  readTasksFolderSetting,
+  tasksFolder,
+  writeTasksFolder,
   readFileTreeVisible,
   readSidebarVisible,
   readGitRepoIDs,
@@ -47,6 +51,8 @@ import {
   writeWordWrap,
 } from './configStore.ts'
 import type { ReadResult } from '../shared/configStore.ts'
+import { projectRows, validNewTask, validTaskChanges } from '../shared/tasks.ts'
+import { addTask, deleteTask, listTasks, prepareTasksFolder, updateTask } from './tasksStore.ts'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import type { FileContents, ListResult, PathKind, WatchSignal, WriteResult } from '../shared/fileSystem.ts'
 import type { WriteOptions } from './fileSystem.ts'
@@ -219,6 +225,41 @@ export const CASCADE_CHANGED =
 
 function sameIDs(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return a.size === b.size && [...a].every((id) => b.has(id))
+}
+
+let cliSource: string | null = null
+
+function realPathOrSame(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/** Where the built `steward` tool is. Unset under test, where nothing is installed. */
+export function setCliSource(path: string | null): void {
+  cliSource = path
+}
+
+/**
+ * Installs the tool into the tasks folder and copies the project list into the database. Runs at
+ * launch, after each change of the workspace list, and after a change of the folder. Returns the
+ * failure as a message: a folder that cannot be written is the user's to correct.
+ */
+export async function prepareTasks(): Promise<string | null> {
+  if (cliSource === null) return null
+  const result = await readWorkspaces()
+  // An unreadable list is not an empty one: the projects in the database stay.
+  if (!result.ok) return null
+  try {
+    // The tool matches its working directory, which is always a real path, so a link in a workspace's path is resolved here.
+    const rows = projectRows(result.workspaces, homedir()).map((row) => ({ ...row, path: realPathOrSame(row.path) }))
+    prepareTasksFolder(tasksFolder(), cliSource, rows)
+    return null
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
 }
 
 /**
@@ -562,6 +603,36 @@ export function registerHandlers(
     const { issue, pullRequest } = commands as Record<string, unknown>
     if (typeof issue === 'string' && typeof pullRequest === 'string') return writeStartCommands({ issue, pullRequest })
   })
+  void prepareTasks()
+  onConfigChanged(() => void prepareTasks())
+  ipcMain.handle('uiState:tasksFolder', () => readTasksFolderSetting())
+  // Answers with the reason when the new folder cannot be used. A full path is kept either way,
+  // so the field shows what was typed beside the reason.
+  ipcMain.handle('uiState:setTasksFolder', async (_event, folder: unknown) => {
+    if (typeof folder !== 'string') return null
+    // A relative path would resolve against the app's working directory, which is not the user's.
+    if (folder.trim() !== '' && !isAbsolute(expandTilde(folder.trim(), homedir()))) return 'Use a full path, such as /Users/Shared/steward.'
+    await writeTasksFolder(folder)
+    return prepareTasks()
+  })
+  ipcMain.handle('tasks:list', () => listTasks(tasksFolder()))
+  // A task's project is a top-level workspace: the worktree actions and the command line tool both look it up there.
+  const isProject = async (id: string): Promise<boolean> => {
+    const result = await readWorkspaces()
+    return result.ok && rootWorkspaces(result.workspaces).some((workspace) => workspace.id === id)
+  }
+  const isTaskID = (id: unknown): id is number => Number.isSafeInteger(id) && (id as number) > 0
+  ipcMain.handle('tasks:add', async (_event, task: unknown) => {
+    const valid = validNewTask(task)
+    return valid === null || !(await isProject(valid.project)) ? null : addTask(tasksFolder(), valid)
+  })
+  ipcMain.handle('tasks:update', async (_event, id: unknown, changes: unknown) => {
+    const valid = validTaskChanges(changes)
+    if (!isTaskID(id) || valid === null) return null
+    if (valid.project !== undefined && !(await isProject(valid.project))) return null
+    return updateTask(tasksFolder(), id, valid)
+  })
+  ipcMain.handle('tasks:delete', (_event, id: unknown) => isTaskID(id) && deleteTask(tasksFolder(), id))
   ipcMain.handle('uiState:fileTreeVisible', () => readFileTreeVisible())
   ipcMain.handle('uiState:sidebarVisible', () => readSidebarVisible())
   // The title bar's toggle button, routed through main so the View-menu checkbox, the file on disk

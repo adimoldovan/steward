@@ -5,6 +5,8 @@ describe('issueIDForWorktree', () => {
   it.each([
     ['issue-gh-34', 'g-34'],
     ['card-fz-113', 'f-113'],
+    ['task-s-12', 's-12'],
+    ['task-s-', null],
     ['pr-7', null],
     ['issue-gh-34; rm', null],
     ['issue-gh-', null],

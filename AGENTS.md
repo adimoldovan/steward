@@ -81,7 +81,8 @@ what it walks.
 - **No literal colour, radius, shadow or body type size outside `src/renderer/theme.css`.** Add a
   token instead. xterm, Monaco and the preview frame read tokens through `themeValue`.
   `cssBundle.test.ts` enforces the colour rule. The one exception is a glyph size on an icon.
-- **All config lives in `~/.config/steward/`, or `STEWARD_CONFIG_DIR`.**
+- **All config lives in `~/.config/steward/`, or `STEWARD_CONFIG_DIR`.** The one exception is the
+  tasks folder, when the user sets one (`docs/implementation-notes.md`, *Tasks*).
 - `contextIsolation: true`, `nodeIntegration: false`, a typed preload bridge. This app renders
   markdown from cloned repositories. No `node:*` import may reach the renderer.
 - No UI framework. A component owns its element and disposes what it made, through the `View`

@@ -24,7 +24,8 @@
    page would kill the file viewer's webviews. Both are placed explicitly so the grid overlaps them. */
 .app-layout > .workspace-columns,
 .app-layout > .home-view,
-.app-layout > .my-pulls {
+.app-layout > .my-pulls,
+.app-layout > .tasks-page {
   grid-column: 3;
   grid-row: 2;
 }
@@ -39,17 +40,88 @@
   display: none;
 }
 
-.my-pulls {
+.my-pulls,
+.tasks-page {
   z-index: 1;
   overflow-y: auto;
   background: var(--bg);
 }
 
-.my-pulls[hidden] {
+.my-pulls[hidden],
+.tasks-page[hidden] {
   display: none;
 }
 
-.my-pulls__content {
+.tasks-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tasks-form__line {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.tasks-form__description {
+  font: inherit;
+  resize: vertical;
+}
+
+.tasks-form__buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.tasks-page__rows {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.tasks-page__rows[hidden] {
+  display: none;
+}
+
+.tasks-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 200px auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.tasks-row + .tasks-row {
+  border-top: 1px solid var(--border);
+}
+
+.tasks-row:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.tasks-row:hover {
+  background: var(--fill-hover);
+}
+
+.tasks-row__icon {
+  color: var(--fg-muted);
+}
+
+.tasks-row--in-progress .tasks-row__icon {
+  color: var(--hue-green);
+}
+
+.tasks-row--done .my-pulls-row__title {
+  font-weight: normal;
+  color: var(--fg-muted);
+  text-decoration: line-through;
+}
+
+.my-pulls__content,
+.tasks-page__content {
   display: flex;
   flex-direction: column;
   gap: 24px;
