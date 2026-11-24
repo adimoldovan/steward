@@ -8,6 +8,8 @@ files:
   - out/**
   - assets/icon.png
   - package.json
+  - LICENSE
+  - THIRD_PARTY_NOTICES.md
 # `dlopen` cannot read a `.node` out of an asar archive, and node-pty is the one native module.
 asarUnpack:
   - node_modules/node-pty/**
@@ -36,10 +38,11 @@ mac:
   # no Team ID — and a self-signed or ad-hoc build's hash changes on every build, so the "Steward
   # Safe Storage" prompt came back after each install. TCC grants are keyed to the signature too.
   # Create one in Xcode ▸ Settings ▸ Accounts ▸ Manage Certificates ▸ Apple Development; a free
-  # team will do. It expires yearly (the last one did on 1 Sep 2026, `0971ca5`), and
+  # team will do. It expires yearly (the last one did on 1 Sep 2026), and
   # `forceCodeSigning` turns a missing or expired one from a warning and an ad-hoc build into a
   # failed build.
-  identity: "Apple Development: my-apple-id@example.com (24Z84ZSWJ5)"
+  # No `identity` here: electron-builder takes the one valid code-signing certificate in the
+  # keychain. With more than one, name it in the `CSC_NAME` environment variable.
   # No trusted timestamp. It needs Apple's timestamp server, and it is only worth having so a
   # signature outlives its certificate's expiry — which matters for a distributed, notarized app.
   # This one is neither. The certificate expires after a year; a renewed one in the same team

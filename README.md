@@ -2,7 +2,10 @@
 
 Steward is a command center for AI-assisted projects. Each project opens as a **workspace**: one
 window with the AI agent's terminal, a shell, a file browser and a code editor, all rooted at the
-project folder. macOS only, for personal use.
+project folder. macOS only.
+
+This is a personal project. I build it for my own use, and I may stop work on it at any time. Expect
+no support.
 
 Built with Electron, TypeScript, [Monaco](https://microsoft.github.io/monaco-editor/) and
 [xterm.js](https://xtermjs.org).
@@ -15,6 +18,14 @@ npm run install:app    # build a signed app and install it to /Applications
 ```
 
 `node-pty` compiles at install time, so you need the Xcode command line tools.
+
+`npm run install:app` signs the app, and fails without a code-signing certificate. A free Apple
+Development certificate will do: make one in Xcode ▸ Settings ▸ Accounts ▸ Manage Certificates. If
+your keychain holds more than one certificate, name the one to use:
+
+```sh
+CSC_NAME="Apple Development: you@example.com (TEAMID)" npm run install:app
+```
 
 ## Configuration
 
@@ -158,3 +169,8 @@ Push and pull from the VM shell instead.
 
 The Activity pane shows every git and CLI command Steward ran for the workspace, with its output.
 The log is in `~/.config/steward/activity/`.
+
+## License
+
+[MIT](LICENSE). The licenses of the bundled icon font and libraries are in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

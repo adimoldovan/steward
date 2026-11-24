@@ -13,7 +13,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: 'ws-1',
     name: 'steward',
-    path: '/Users/adi/code/steward',
+    path: '/Users/me/code/steward',
     parentID: null,
     group: null,
     archivedAt: null,
@@ -318,7 +318,7 @@ describe('openCommandPalette', () => {
 
     // The point of hover-to-select, not just hover-to-highlight: Enter must run the hovered row.
     press('Enter')
-    expect(harness.writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: '( cd \'/Users/adi/code/steward\' && echo b )\n' }])
+    expect(harness.writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: '( cd \'/Users/me/code/steward\' && echo b )\n' }])
   })
 
   it('resets the highlight to row 0 on every keystroke, not just when the palette opens', async () => {
@@ -340,7 +340,7 @@ describe('openCommandPalette', () => {
 
   it('runs the highlighted command in the shell pane as a cd-scoped line, then closes', async () => {
     vi.stubGlobal('steward', stubApi())
-    const ws = workspace({ id: 'ws-9', path: "/Users/adi/o'brien", commands: [command('build', 'make build')] })
+    const ws = workspace({ id: 'ws-9', path: "/Users/me/o'brien", commands: [command('build', 'make build')] })
     const onClose = vi.fn()
 
     openCommandPalette(ws, { onOpenFile: () => {}, onClose })
@@ -348,7 +348,7 @@ describe('openCommandPalette', () => {
     press('Enter')
 
     expect(harness.writes).toEqual([
-      { key: sessionKey('ws-9', 'shell'), data: "( cd '/Users/adi/o'\\''brien' && make build )\n" },
+      { key: sessionKey('ws-9', 'shell'), data: "( cd '/Users/me/o'\\''brien' && make build )\n" },
     ])
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(document.querySelector('.command-palette')).toBeNull()
@@ -358,7 +358,7 @@ describe('openCommandPalette', () => {
     vi.stubGlobal('steward', stubApi())
     const ws = workspace({
       remoteCommand: 'orb -m dev-vm',
-      path: '/Users/adi/OrbStack/dev-vm/srv/app',
+      path: '/Users/me/OrbStack/dev-vm/srv/app',
       commands: [command('build', 'make build')],
     })
 

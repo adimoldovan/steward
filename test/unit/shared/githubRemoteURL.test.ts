@@ -116,8 +116,8 @@ describe('toWebURL', () => {
   // The positive control: an ordinary name passes through unchanged, so the line above is encoding
   // the character and not mangling every URL.
   it('leaves an ordinary owner and repo untouched', () => {
-    expect(toWebURL({ host: 'github.com', owner: 'automattic', repo: 'steward' })).toBe(
-      'https://github.com/automattic/steward',
+    expect(toWebURL({ host: 'github.com', owner: 'acme', repo: 'steward' })).toBe(
+      'https://github.com/acme/steward',
     )
   })
 })

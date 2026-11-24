@@ -3,7 +3,7 @@ import { bridgeRoot, rooted, script, vmCommand, vmWorkspaceRoot } from '../../..
 
 describe('vmWorkspaceRoot', () => {
   it('translates a bridge path to its VM-side path', () => {
-    expect(vmWorkspaceRoot('/Users/adi/OrbStack/dev-vm/srv/app')).toBe('/srv/app')
+    expect(vmWorkspaceRoot('/Users/me/OrbStack/dev-vm/srv/app')).toBe('/srv/app')
   })
 
   it('translates a bridge path with a different user and machine', () => {
@@ -11,17 +11,17 @@ describe('vmWorkspaceRoot', () => {
   })
 
   it('translates the bridge root itself to /', () => {
-    expect(vmWorkspaceRoot('/Users/adi/OrbStack/dev-vm')).toBe('/')
+    expect(vmWorkspaceRoot('/Users/me/OrbStack/dev-vm')).toBe('/')
   })
 
   it('returns null for a path that is not a bridge path', () => {
-    expect(vmWorkspaceRoot('/Users/adi/code/thing')).toBeNull()
+    expect(vmWorkspaceRoot('/Users/me/code/thing')).toBeNull()
   })
 })
 
 describe('bridgeRoot', () => {
   it('extracts the bridge prefix, dropping everything past the machine name', () => {
-    expect(bridgeRoot('/Users/adi/OrbStack/dev-vm/srv/app')).toBe('/Users/adi/OrbStack/dev-vm')
+    expect(bridgeRoot('/Users/me/OrbStack/dev-vm/srv/app')).toBe('/Users/me/OrbStack/dev-vm')
   })
 
   it('extracts the bridge prefix for a different user and machine', () => {
@@ -29,13 +29,13 @@ describe('bridgeRoot', () => {
   })
 
   it('returns the bridge root itself unchanged when the path names no deeper VM path', () => {
-    expect(bridgeRoot('/Users/adi/OrbStack/dev-vm')).toBe('/Users/adi/OrbStack/dev-vm')
+    expect(bridgeRoot('/Users/me/OrbStack/dev-vm')).toBe('/Users/me/OrbStack/dev-vm')
   })
 
   // MUTATION: returning the input path instead of null here is indistinguishable from the "not a
   // bridge path" case reading as "ready" downstream — the whole reason this function exists.
   it('returns null for a path that is not a bridge path', () => {
-    expect(bridgeRoot('/Users/adi/code/thing')).toBeNull()
+    expect(bridgeRoot('/Users/me/code/thing')).toBeNull()
   })
 })
 

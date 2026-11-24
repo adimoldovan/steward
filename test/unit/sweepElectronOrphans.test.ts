@@ -57,7 +57,7 @@ describe('selectOwnE2EOrphans', () => {
     const worker = {
       pid: 500,
       ppid: 450,
-      command: `/Users/adi/.local/share/mise/installs/node/22.22.3/bin/node ${PLAYWRIGHT_PREFIX}lib/worker/workerProcessEntry.js`,
+      command: `/Users/me/.local/share/mise/installs/node/22.22.3/bin/node ${PLAYWRIGHT_PREFIX}lib/worker/workerProcessEntry.js`,
     }
     const main = { pid: 501, ppid: 500, command: `${ELECTRON_PREFIX}Contents/MacOS/Electron -r .../playwright-core/lib/server/electron/loader.js` }
     const helper = { pid: 502, ppid: 501, command: `${ELECTRON_PREFIX}Contents/Frameworks/Electron Helper.app/Contents/MacOS/Electron Helper --type=gpu-process` }

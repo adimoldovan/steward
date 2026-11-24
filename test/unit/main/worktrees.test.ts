@@ -154,14 +154,14 @@ function fakeSessions(): SessionManager {
 
 describe('composeRemoteBridgeRefusal', () => {
   const parentName = 'work-vm'
-  const bridgePath = '/Users/adi/OrbStack/dev-vm/srv/app'
+  const bridgePath = '/Users/me/OrbStack/dev-vm/srv/app'
   const remote = 'orb -m dev-vm'
 
   it('is not a bridge path at all: refused before the probe ever runs', async () => {
     const probe = vi.fn()
     const refusal = composeRemoteBridgeRefusal(probe)
 
-    const message = await refusal(parentName, '/Users/adi/code/not-a-bridge', remote)
+    const message = await refusal(parentName, '/Users/me/code/not-a-bridge', remote)
 
     expect(message).not.toBeNull()
     expect(message).toContain("isn't an OrbStack bridge path")

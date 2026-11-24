@@ -127,15 +127,15 @@ describe('resolveClaudeCommand', () => {
 
 describe('encodeProjectPath', () => {
   it('maps every non-alphanumeric ASCII character to a dash, with no run collapsing', () => {
-    expect(encodeProjectPath('/Users/adi/.claude')).toBe('-Users-adi--claude')
+    expect(encodeProjectPath('/Users/me/.claude')).toBe('-Users-me--claude')
   })
 
   it('encodes a path with a space', () => {
-    expect(encodeProjectPath('/Users/adi/My Project')).toBe('-Users-adi-My-Project')
+    expect(encodeProjectPath('/Users/me/My Project')).toBe('-Users-me-My-Project')
   })
 
   it('encodes a path with an underscore', () => {
-    expect(encodeProjectPath('/Users/adi/my_project')).toBe('-Users-adi-my-project')
+    expect(encodeProjectPath('/Users/me/my_project')).toBe('-Users-me-my-project')
   })
 
   it('does not collapse consecutive separators', () => {

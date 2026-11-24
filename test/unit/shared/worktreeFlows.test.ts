@@ -290,27 +290,27 @@ const blank = (name: string): NewWorktreeSource => ({ kind: 'blank', name })
 // MARK: - Containment
 
 describe('subpath', () => {
-  const parent = '/Users/me/a8c'
+  const parent = '/Users/me/acme'
 
   it('reads an empty or blank field as the parent folder itself', () => {
     expect(subpath('', parent, HOME)).toBe('')
     expect(subpath('   ', parent, HOME)).toBe('')
-    expect(subpath('/Users/me/a8c', parent, HOME)).toBe('')
-    expect(subpath('/Users/me/a8c/', parent, HOME)).toBe('')
+    expect(subpath('/Users/me/acme', parent, HOME)).toBe('')
+    expect(subpath('/Users/me/acme/', parent, HOME)).toBe('')
   })
 
   it('answers with a path relative to the parent', () => {
     expect(subpath('projects/dash', parent, HOME)).toBe('projects/dash')
     expect(subpath('projects/dash/', parent, HOME)).toBe('projects/dash')
     expect(subpath('./projects//dash', parent, HOME)).toBe('projects/dash')
-    expect(subpath('/Users/me/a8c/projects/dash', parent, HOME)).toBe('projects/dash')
-    expect(subpath('~/a8c/projects/dash', parent, HOME)).toBe('projects/dash')
+    expect(subpath('/Users/me/acme/projects/dash', parent, HOME)).toBe('projects/dash')
+    expect(subpath('~/acme/projects/dash', parent, HOME)).toBe('projects/dash')
   })
 
   it('keeps a path that looks like an escape but normalizes back inside', () => {
     expect(subpath('sub/../other', parent, HOME)).toBe('other')
     expect(subpath('projects/../lib', parent, HOME)).toBe('lib')
-    expect(subpath('/Users/me/a8c/x/../y', parent, HOME)).toBe('y')
+    expect(subpath('/Users/me/acme/x/../y', parent, HOME)).toBe('y')
   })
 
   it('refuses every way out of the parent', () => {
@@ -320,7 +320,7 @@ describe('subpath', () => {
     expect(subpath('~/elsewhere', parent, HOME)).toBeNull()
     expect(subpath('/', parent, HOME)).toBeNull()
     // A sibling whose name merely starts with the parent's isn't inside it.
-    expect(subpath('/Users/me/a8c-old/x', parent, HOME)).toBeNull()
+    expect(subpath('/Users/me/acme-old/x', parent, HOME)).toBeNull()
   })
 
   it('refuses a bare or rooted ~ with no home to resolve it against, rather than reading it as the parent', () => {
@@ -338,7 +338,7 @@ describe('subpath', () => {
 // the one deliberate difference: an equal path answers `''` here (the New Worktree sheet's Folder
 // row for "the parent's own folder") where `relativeTo` answers `null`.
 describe('subpath agrees with relativeTo on containment', () => {
-  const parent = '/Users/me/a8c'
+  const parent = '/Users/me/acme'
   const normalize = (path: string): string => '/' + standardize(path).join('/')
 
   const candidates = [

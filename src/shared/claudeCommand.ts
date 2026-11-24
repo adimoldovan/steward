@@ -99,8 +99,8 @@ export function resolveClaudeCommand(base: string, space: Space | null, resoluti
 /**
  * Claude Code's project-directory encoding: replace every character that isn't an ASCII letter
  * or digit with `-`, one character at a time, with no run collapsing
- * (`Steward/Terminal/ClaudeSessionStore.swift:31-33`). `/Users/adi/.claude` becomes
- * `-Users-adi--claude`.
+ * (`Steward/Terminal/ClaudeSessionStore.swift:31-33`). `/Users/me/.claude` becomes
+ * `-Users-me--claude`.
  */
 export function encodeProjectPath(path: string): string {
   return path.replace(/[^A-Za-z0-9]/gu, '-')

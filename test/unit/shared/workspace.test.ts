@@ -116,15 +116,15 @@ describe('isArchived', () => {
 })
 
 describe('expandTilde', () => {
-  const home = '/Users/adi'
+  const home = '/Users/me'
 
   // TestTildeExpansion
   it('expands a ~/... path against the given home directory', () => {
-    expect(expandTilde('~/projects/w', home)).toBe('/Users/adi/projects/w')
+    expect(expandTilde('~/projects/w', home)).toBe('/Users/me/projects/w')
   })
 
   it('expands a bare ~ to the home directory', () => {
-    expect(expandTilde('~', home)).toBe('/Users/adi')
+    expect(expandTilde('~', home)).toBe('/Users/me')
   })
 
   it('leaves an absolute path untouched', () => {
@@ -134,26 +134,26 @@ describe('expandTilde', () => {
   // Workspace paths are expanded once at the renderer bridge and again by the main-side callers
   // that take a path back from it, so a second pass has to be a no-op.
   it('is idempotent, so expanding an already-expanded path changes nothing', () => {
-    expect(expandTilde(expandTilde('~/projects/w', home), home)).toBe('/Users/adi/projects/w')
-    expect(expandTilde(expandTilde('~', home), home)).toBe('/Users/adi')
+    expect(expandTilde(expandTilde('~/projects/w', home), home)).toBe('/Users/me/projects/w')
+    expect(expandTilde(expandTilde('~', home), home)).toBe('/Users/me')
   })
 })
 
 describe('abbreviateTilde', () => {
-  const home = '/Users/adi'
+  const home = '/Users/me'
 
   it('abbreviates the home directory itself', () => {
-    expect(abbreviateTilde('/Users/adi', home)).toBe('~')
+    expect(abbreviateTilde('/Users/me', home)).toBe('~')
   })
 
   it('abbreviates a path under the home directory', () => {
-    expect(abbreviateTilde('/Users/adi/code/steward', home)).toBe('~/code/steward')
+    expect(abbreviateTilde('/Users/me/code/steward', home)).toBe('~/code/steward')
   })
 
   // The `/` in the prefix test is the whole of this: another user whose name merely starts with
   // this one's would otherwise be written as a path inside this one's home.
   it('leaves a path that only shares the prefix absolute', () => {
-    expect(abbreviateTilde('/Users/adiX/y', home)).toBe('/Users/adiX/y')
+    expect(abbreviateTilde('/Users/meX/y', home)).toBe('/Users/meX/y')
   })
 
   it('leaves a path outside the home directory untouched', () => {
@@ -161,8 +161,8 @@ describe('abbreviateTilde', () => {
   })
 
   it('round-trips with expandTilde', () => {
-    expect(expandTilde(abbreviateTilde('/Users/adi/code/steward', home), home)).toBe('/Users/adi/code/steward')
-    expect(expandTilde(abbreviateTilde('/Users/adi', home), home)).toBe('/Users/adi')
+    expect(expandTilde(abbreviateTilde('/Users/me/code/steward', home), home)).toBe('/Users/me/code/steward')
+    expect(expandTilde(abbreviateTilde('/Users/me', home), home)).toBe('/Users/me')
   })
 })
 
@@ -373,16 +373,16 @@ describe('isLiveGitWorktree', () => {
 describe('a worktree of a parked parent', () => {
   it('starts unparked, from either builder', () => {
     const parent = workspace({ id: 'repo-id', parked: true })
-    expect(forWorktree('id-1', 'fix', '/x', '/Users/adi', parent).parked).toBe(false)
+    expect(forWorktree('id-1', 'fix', '/x', '/Users/me', parent).parked).toBe(false)
     expect(forPlainWorktree('id-2', 'fix', parent).parked).toBe(false)
   })
 })
 
 describe('forWorktree', () => {
-  const home = '/Users/adi'
+  const home = '/Users/me'
 
   it('stores the path tilde-abbreviated, links parentID, and is not a plain worktree', () => {
-    const w = forWorktree('id-1', 'fix-bug', '/Users/adi/code/steward-worktrees/fix-bug', home, workspace({ id: 'repo-id' }))
+    const w = forWorktree('id-1', 'fix-bug', '/Users/me/code/steward-worktrees/fix-bug', home, workspace({ id: 'repo-id' }))
     expect(w.id).toBe('id-1')
     expect(w.name).toBe('fix-bug')
     expect(w.path).toBe('~/code/steward-worktrees/fix-bug')

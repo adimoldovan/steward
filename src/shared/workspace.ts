@@ -326,7 +326,7 @@ export function expandTilde(path: string, home: string): string {
 /**
  * The inverse of `expandTilde`, and how a new workspace's `path` is stored (`Workspace.forFolder`).
  * Only `home` itself and what is genuinely under it abbreviate: the `/` in the prefix test is what
- * keeps `/Users/adiX/y` from becoming `~X/y`.
+ * keeps `/Users/meX/y` from becoming `~X/y`.
  */
 export function abbreviateTilde(path: string, home: string): string {
   if (home === '') return path

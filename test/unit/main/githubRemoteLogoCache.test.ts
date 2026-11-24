@@ -35,7 +35,7 @@ vi.mock('../../../src/main/git.ts', async (importOriginal) => ({
 
 const { readRepoWorkspaces, readWorkspaceLogos } = await import('../../../src/main/githubRemote.ts')
 
-const ORIGIN = gitResult({ stdout: Buffer.from('git@github.com:automattic/steward.git\n') })
+const ORIGIN = gitResult({ stdout: Buffer.from('git@github.com:acme/steward.git\n') })
 /** A spawn that never reported an exit code: `runGit` reports both this and a timeout kill as `null`. */
 const NO_EXIT = gitResult({ status: null })
 
@@ -69,7 +69,7 @@ describe('the avatar URL memo', () => {
     expect(await readWorkspaceLogos()).toEqual({})
 
     nextResults = [ORIGIN]
-    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/automattic.png' })
+    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/acme.png' })
     expect(runs).toEqual([path, path])
   })
 
@@ -77,9 +77,9 @@ describe('the avatar URL memo', () => {
   // spawns nothing. Without this, the test above would also pass with no cache at all.
   it('spawns nothing for a path it has already answered for', async () => {
     nextResults = [ORIGIN]
-    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/automattic.png' })
+    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/acme.png' })
 
-    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/automattic.png' })
+    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/acme.png' })
     expect(runs).toEqual([path])
   })
 

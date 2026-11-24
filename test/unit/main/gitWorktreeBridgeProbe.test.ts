@@ -21,8 +21,8 @@ import {
 
 describe('bridgeProbeCommand', () => {
   it('tests for the repo\'s .git, single-quoted, and echoes the two tokens on either branch', () => {
-    expect(bridgeProbeCommand('/Users/adi/OrbStack/dev-vm/srv/app')).toBe(
-      "if test -e '/Users/adi/OrbStack/dev-vm/srv/app/.git'; then echo steward-bridge-ok; else echo steward-bridge-absent; fi",
+    expect(bridgeProbeCommand('/Users/me/OrbStack/dev-vm/srv/app')).toBe(
+      "if test -e '/Users/me/OrbStack/dev-vm/srv/app/.git'; then echo steward-bridge-ok; else echo steward-bridge-absent; fi",
     )
   })
 
@@ -30,15 +30,15 @@ describe('bridgeProbeCommand', () => {
   // (a real, empty OrbStack/<machine>/... tree with no symlink) — the whole reason this probes the
   // repo's .git rather than a directory.
   it('probes for the .git directory, not a bare directory at macPath', () => {
-    expect(bridgeProbeCommand('/Users/adi/OrbStack/dev-vm')).toContain("'/Users/adi/OrbStack/dev-vm/.git'")
-    expect(bridgeProbeCommand('/Users/adi/OrbStack/dev-vm')).not.toContain("'/Users/adi/OrbStack/dev-vm'; then")
+    expect(bridgeProbeCommand('/Users/me/OrbStack/dev-vm')).toContain("'/Users/me/OrbStack/dev-vm/.git'")
+    expect(bridgeProbeCommand('/Users/me/OrbStack/dev-vm')).not.toContain("'/Users/me/OrbStack/dev-vm'; then")
   })
 
   // MUTATION: dropping the single-quote wrap lets a path with a space or a quote break the script
   // into extra words.
   it('single-quotes a macPath carrying a space and an apostrophe', () => {
-    expect(bridgeProbeCommand("/Users/adi/OrbStack/dev vm/o'clock")).toBe(
-      "if test -e '/Users/adi/OrbStack/dev vm/o'\\''clock/.git'; then echo steward-bridge-ok; else echo steward-bridge-absent; fi",
+    expect(bridgeProbeCommand("/Users/me/OrbStack/dev vm/o'clock")).toBe(
+      "if test -e '/Users/me/OrbStack/dev vm/o'\\''clock/.git'; then echo steward-bridge-ok; else echo steward-bridge-absent; fi",
     )
   })
 })
@@ -72,7 +72,7 @@ describe('bridgeProbeResult', () => {
   // MUTATION: matching with `stdout.includes(token)` instead of a whole-line comparison reads this
   // echoed command line as `missing` (the refusing token happens to appear in it too).
   it('treats the echoed command line as chatter, not an answer, since it only contains the tokens as substrings', () => {
-    const echoed = bridgeProbeCommand('/Users/adi/OrbStack/dev-vm/srv/app') + '\n'
+    const echoed = bridgeProbeCommand('/Users/me/OrbStack/dev-vm/srv/app') + '\n'
     expect(bridgeProbeResult(run(0, echoed))).toEqual({ type: 'unreachable', detail: null })
   })
 
@@ -109,33 +109,33 @@ describe('the three refusal messages', () => {
   })
 
   it('bridgeMissingMessage names both setup commands', () => {
-    expect(bridgeMissingMessage('api', '/Users/adi/OrbStack/dev-vm', 'orb -m dev-vm')).toBe(
-      "Can't create a worktree of api: /Users/adi/OrbStack/dev-vm doesn't resolve inside orb -m dev-vm, so git's worktree links — " +
+    expect(bridgeMissingMessage('api', '/Users/me/OrbStack/dev-vm', 'orb -m dev-vm')).toBe(
+      "Can't create a worktree of api: /Users/me/OrbStack/dev-vm doesn't resolve inside orb -m dev-vm, so git's worktree links — " +
         "written with this Mac's paths — would be dead there. Run this once in the VM, then " +
         'try again:\n' +
-        "sudo mkdir -p '/Users/adi/OrbStack'\n" +
-        "sudo ln -sfn / '/Users/adi/OrbStack/dev-vm'",
+        "sudo mkdir -p '/Users/me/OrbStack'\n" +
+        "sudo ln -sfn / '/Users/me/OrbStack/dev-vm'",
     )
   })
 
   // MUTATION: interpolating either path unquoted lets a space read as two shell words, so `ln`
   // would run against the wrong target (or an extra argument) when pasted into a root shell.
   it('single-quotes both sudo paths, pinned with a bridge path that has a space in the machine name', () => {
-    const message = bridgeMissingMessage('api', '/Users/adi/OrbStack/dev vm', 'orb -m dev-vm')
-    expect(message).toContain("sudo mkdir -p '/Users/adi/OrbStack'")
-    expect(message).toContain("sudo ln -sfn / '/Users/adi/OrbStack/dev vm'")
+    const message = bridgeMissingMessage('api', '/Users/me/OrbStack/dev vm', 'orb -m dev-vm')
+    expect(message).toContain("sudo mkdir -p '/Users/me/OrbStack'")
+    expect(message).toContain("sudo ln -sfn / '/Users/me/OrbStack/dev vm'")
   })
 
   it('bridgeUnreachableMessage carries the detail on its own line when there is one', () => {
-    expect(bridgeUnreachableMessage('api', '/Users/adi/OrbStack/dev-vm', 'orb -m dev-vm', 'orb: machine not found')).toBe(
-      "Can't create a worktree of api: couldn't check whether /Users/adi/OrbStack/dev-vm resolves inside orb -m dev-vm — the machine " +
+    expect(bridgeUnreachableMessage('api', '/Users/me/OrbStack/dev-vm', 'orb -m dev-vm', 'orb: machine not found')).toBe(
+      "Can't create a worktree of api: couldn't check whether /Users/me/OrbStack/dev-vm resolves inside orb -m dev-vm — the machine " +
         "didn't answer. Is it running, and is the remote command on your PATH?\norb: machine not found",
     )
   })
 
   it('bridgeUnreachableMessage omits the trailing line when there is no detail', () => {
-    expect(bridgeUnreachableMessage('api', '/Users/adi/OrbStack/dev-vm', 'orb -m dev-vm', null)).toBe(
-      "Can't create a worktree of api: couldn't check whether /Users/adi/OrbStack/dev-vm resolves inside orb -m dev-vm — the machine " +
+    expect(bridgeUnreachableMessage('api', '/Users/me/OrbStack/dev-vm', 'orb -m dev-vm', null)).toBe(
+      "Can't create a worktree of api: couldn't check whether /Users/me/OrbStack/dev-vm resolves inside orb -m dev-vm — the machine " +
         "didn't answer. Is it running, and is the remote command on your PATH?",
     )
   })
@@ -145,7 +145,7 @@ describe('the three refusal messages', () => {
   // this message exists to avoid (GitWorktreeService.swift's `.unreachable` doc comment).
   // MUTATION: reusing bridgeMissingMessage's wording (or any wording naming `ln -sfn`) here.
   it('never mentions ln -sfn, unlike the missing message', () => {
-    const message = bridgeUnreachableMessage('api', '/Users/adi/OrbStack/dev-vm', 'orb -m dev-vm', 'detail')
+    const message = bridgeUnreachableMessage('api', '/Users/me/OrbStack/dev-vm', 'orb -m dev-vm', 'detail')
     expect(message).not.toContain('ln -sfn')
   })
 })
@@ -182,7 +182,7 @@ describe('remoteBridgeProbe', () => {
   // ran, costing the refusal the far side's own explanation of why.
   it('runs the full remote script through a login-interactive shell, in the -l -i -c order, with no cwd', async () => {
     const { spawn, calls, child } = fakeSpawn()
-    const macPath = '/Users/adi/OrbStack/dev-vm/srv/app'
+    const macPath = '/Users/me/OrbStack/dev-vm/srv/app'
     const remote = 'orb -m dev-vm'
     const result = remoteBridgeProbe(macPath, remote, spawn)
     // The runner takes its concurrency slot before it spawns, so the shell exists one microtask
@@ -205,7 +205,7 @@ describe('remoteBridgeProbe', () => {
   it('reports unreachable and kills the shell after 30 seconds of silence', async () => {
     vi.useFakeTimers()
     const { spawn, child } = fakeSpawn()
-    const result = remoteBridgeProbe('/Users/adi/OrbStack/dev-vm', 'orb -m dev-vm', spawn)
+    const result = remoteBridgeProbe('/Users/me/OrbStack/dev-vm', 'orb -m dev-vm', spawn)
     await vi.advanceTimersByTimeAsync(30_000)
     expect(child.kill).toHaveBeenCalledWith('SIGTERM')
     // The shell answers neither the signal nor anything else — the shape a wedged `orb` actually

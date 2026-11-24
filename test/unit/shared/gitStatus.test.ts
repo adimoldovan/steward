@@ -372,11 +372,11 @@ describe('directory', () => {
 
 describe('absolutePath', () => {
   it('joins the repository root and the repo-relative path', () => {
-    expect(absolutePath(validFile, '/Users/adi/code/repo')).toBe('/Users/adi/code/repo/sub/file.txt')
+    expect(absolutePath(validFile, '/Users/me/code/repo')).toBe('/Users/me/code/repo/sub/file.txt')
   })
 
   it('joins a root-level file directly under the root', () => {
-    expect(absolutePath(rootFile, '/Users/adi/code/repo')).toBe('/Users/adi/code/repo/file.txt')
+    expect(absolutePath(rootFile, '/Users/me/code/repo')).toBe('/Users/me/code/repo/file.txt')
   })
 })
 

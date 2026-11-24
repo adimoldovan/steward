@@ -9,7 +9,7 @@ import {
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import { setWorkspaceSettings } from '../../../src/shared/workspaceMutations.ts'
 
-const path = '/Users/adi/.config/steward/workspaces.json'
+const path = '/Users/me/.config/steward/workspaces.json'
 
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
   return {

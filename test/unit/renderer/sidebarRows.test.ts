@@ -98,14 +98,14 @@ describe('workspaceRow', () => {
   it('shows displayPath, not the expanded path, when the bridge sends both', () => {
     const item: SidebarItem = {
       kind: 'workspace',
-      workspace: workspace({ path: '/Users/adi/code/steward', displayPath: '~/code/steward' }),
+      workspace: workspace({ path: '/Users/me/code/steward', displayPath: '~/code/steward' }),
       id: 'a',
       worktreeCount: 0,
       hiddenAttention: false,
     }
     const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     expect(row.el.textContent).toContain('~/code/steward')
-    expect(row.el.textContent).not.toContain('/Users/adi/code/steward')
+    expect(row.el.textContent).not.toContain('/Users/me/code/steward')
   })
 
   it('shows the git badge only when the workspace is a git repo', () => {
@@ -774,9 +774,9 @@ describe('the rail logo', () => {
   const options = { draggable: false, selected: false, isGitRepo: true, style: 'idle' as const, onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null }
 
   it('requests the owner avatar, and leaves the initial in place as the fallback', () => {
-    const row = workspaceRow(item, { ...options, logoURL: 'https://github.com/automattic.png' })
+    const row = workspaceRow(item, { ...options, logoURL: 'https://github.com/acme.png' })
     const img = row.el.querySelector('.sidebar-logo')
-    expect(img?.getAttribute('src')).toMatch(/^https:\/\/github\.com\/automattic\.png\?size=48&stamp=\d+$/)
+    expect(img?.getAttribute('src')).toMatch(/^https:\/\/github\.com\/acme\.png\?size=48&stamp=\d+$/)
     expect(row.el.getAttribute('data-initial')).toBe('S')
   })
 
@@ -836,7 +836,7 @@ describe('the rail logo', () => {
   })
 
   it('keeps the avatar host out of the referrer', () => {
-    const row = workspaceRow(item, { ...options, logoURL: 'https://github.com/automattic.png' })
+    const row = workspaceRow(item, { ...options, logoURL: 'https://github.com/acme.png' })
     expect(row.el.querySelector('.sidebar-logo')?.getAttribute('referrerpolicy')).toBe('no-referrer')
   })
 })

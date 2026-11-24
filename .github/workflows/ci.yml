@@ -1,7 +1,6 @@
 # The part of `npm run ci` a Linux runner can do. The three steps it leaves out — `test:live`,
 # `verify:pty` and `test:e2e` — need a real Mac (FSEvents, node-pty built for Electron's ABI, an Electron window and the
-# pasteboard) and runs from `githooks/pre-push` instead, because macOS minutes bill at ten times
-# the Linux rate on a private repository.
+# pasteboard) and run from `githooks/pre-push` instead.
 name: CI
 
 on:
@@ -23,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           cache: npm

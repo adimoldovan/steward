@@ -12,56 +12,56 @@ function gitResult(overrides: Partial<GitResult> = {}): GitResult {
 
 describe('parseRemote', () => {
   it('parses SCP-like SSH, stripping the user and the .git suffix', () => {
-    expect(parseRemote('git@github.com:a8c/steward.git')).toBe('https://github.com/a8c/steward')
+    expect(parseRemote('git@github.com:acme/steward.git')).toBe('https://github.com/acme/steward')
   })
 
   it('parses https, with no .git suffix to strip', () => {
-    expect(parseRemote('https://github.com/a8c/steward')).toBe('https://github.com/a8c/steward')
+    expect(parseRemote('https://github.com/acme/steward')).toBe('https://github.com/acme/steward')
   })
 
   it('parses ssh:// with an explicit port, dropping the port', () => {
-    expect(parseRemote('ssh://git@github.com:22/a8c/steward.git')).toBe('https://github.com/a8c/steward')
+    expect(parseRemote('ssh://git@github.com:22/acme/steward.git')).toBe('https://github.com/acme/steward')
   })
 
   it('parses git://, with no user to strip', () => {
-    expect(parseRemote('git://github.com/a8c/steward.git')).toBe('https://github.com/a8c/steward')
+    expect(parseRemote('git://github.com/acme/steward.git')).toBe('https://github.com/acme/steward')
   })
 
   // The host is kept as-is, not pinned to github.com, so a GitHub Enterprise remote resolves.
   it('keeps a non-github.com host as-is (GitHub Enterprise)', () => {
-    expect(parseRemote('git@github.example.com:a8c/steward.git')).toBe('https://github.example.com/a8c/steward')
+    expect(parseRemote('git@github.example.com:acme/steward.git')).toBe('https://github.example.com/acme/steward')
   })
 
   // A leading slash or a trailing slash alone is masked by the empty-component filter below
-  // (`https://github.com//a8c/steward/` parses the same with or without either strip), so neither
+  // (`https://github.com//acme/steward/` parses the same with or without either strip), so neither
   // pins anything on its own. The trailing-slash
   // strip *is* load-bearing when a `.git` suffix sits behind it: only the strip lets the following
   // `.endsWith('.git')` check see the suffix at all.
   it('strips a leading and a trailing slash where neither changes the result (parity, not a pinned rule)', () => {
-    expect(parseRemote('https://github.com//a8c/steward/')).toBe('https://github.com/a8c/steward')
+    expect(parseRemote('https://github.com//acme/steward/')).toBe('https://github.com/acme/steward')
   })
 
   // MUTATION: dropping the trailing-slash strip leaves `.git` invisible behind the slash, so the
   // suffix survives into the URL instead of being cut.
   it('strips a trailing slash that sits after .git, so the .git suffix is still seen and cut', () => {
-    expect(parseRemote('git@github.com:a8c/steward.git/')).toBe('https://github.com/a8c/steward')
+    expect(parseRemote('git@github.com:acme/steward.git/')).toBe('https://github.com/acme/steward')
   })
 
   // A truncated owner/repo names a different repository, so the browse link refuses it.
   it('refuses a path with more than two components rather than truncating it', () => {
-    expect(parseRemote('https://github.com/a8c/steward/extra/nesting')).toBeNull()
+    expect(parseRemote('https://github.com/acme/steward/extra/nesting')).toBeNull()
     expect(parseRemote('git@gitlab.com:group/subgroup/repo.git')).toBeNull()
   })
 
   // Refused, not cleaned — a sanitised name would still be a guess at the repository.
   it('refuses a host, owner or repo holding whitespace or a control character', () => {
-    expect(parseRemote('git@github.com:a8c/ste ward.git')).toBeNull()
+    expect(parseRemote('git@github.com:acme/ste ward.git')).toBeNull()
     expect(parseRemote('git@github.com:a\tc/steward.git')).toBeNull()
-    expect(parseRemote('https://git\u0001hub.com/a8c/steward')).toBeNull()
+    expect(parseRemote('https://git\u0001hub.com/acme/steward')).toBeNull()
   })
 
   it('builds https from an http remote', () => {
-    expect(parseRemote('http://github.com/a8c/steward.git')).toBe('https://github.com/a8c/steward')
+    expect(parseRemote('http://github.com/acme/steward.git')).toBe('https://github.com/acme/steward')
   })
 
   it('returns null for an empty string', () => {
@@ -73,18 +73,18 @@ describe('parseRemote', () => {
   })
 
   it('returns null when the path has fewer than two components', () => {
-    expect(parseRemote('git@github.com:a8c')).toBeNull()
+    expect(parseRemote('git@github.com:acme')).toBeNull()
   })
 
   it('returns null for an empty host', () => {
-    expect(parseRemote('https:///a8c/steward')).toBeNull()
+    expect(parseRemote('https:///acme/steward')).toBeNull()
   })
 })
 
 describe('resolveOrigin', () => {
   it('parses stdout on a clean exit', () => {
-    expect(resolveOrigin(gitResult({ status: 0, stdout: Buffer.from('git@github.com:a8c/steward.git\n') }))).toBe(
-      'https://github.com/a8c/steward',
+    expect(resolveOrigin(gitResult({ status: 0, stdout: Buffer.from('git@github.com:acme/steward.git\n') }))).toBe(
+      'https://github.com/acme/steward',
     )
   })
 
@@ -92,7 +92,7 @@ describe('resolveOrigin', () => {
   // the stdout here is a perfectly parseable remote, so only the status check can reject it.
   it('is null on a non-zero exit, even when stdout happens to hold a parseable remote', () => {
     expect(
-      resolveOrigin(gitResult({ status: 128, stdout: Buffer.from('git@github.com:a8c/steward.git\n') })),
+      resolveOrigin(gitResult({ status: 128, stdout: Buffer.from('git@github.com:acme/steward.git\n') })),
     ).toBeNull()
   })
 
@@ -117,8 +117,8 @@ afterEach(async () => {
 
 describe('repoURL', () => {
   it('resolves the parsed origin remote of a real repository', async () => {
-    execFileSync('/usr/bin/git', ['remote', 'add', 'origin', 'git@github.com:a8c/steward.git'], { cwd: repo })
-    expect(await repoURL(repo)).toBe('https://github.com/a8c/steward')
+    execFileSync('/usr/bin/git', ['remote', 'add', 'origin', 'git@github.com:acme/steward.git'], { cwd: repo })
+    expect(await repoURL(repo)).toBe('https://github.com/acme/steward')
   })
 
   it('is null when the repository has no origin remote', async () => {
@@ -164,9 +164,9 @@ describe('readWorkspaceLogos', () => {
   })
 
   it("builds the owner avatar URL from the remote's own host", async () => {
-    const path = await newRepo('git@github.com:automattic/steward.git')
+    const path = await newRepo('git@github.com:acme/steward.git')
     await writeConfig([{ id: 'a', name: 'steward', path }])
-    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/automattic.png' })
+    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/acme.png' })
   })
 
   // The host is the remote's, not github.com's, so a GitHub Enterprise workspace gets its own
@@ -205,26 +205,26 @@ describe('readWorkspaceLogos', () => {
 
   // The rail already gives a worktree an icon of its own, and a worktree shares its parent's remote.
   it('omits a worktree, remote and all', async () => {
-    const parent = await newRepo('git@github.com:automattic/steward.git')
-    const child = await newRepo('git@github.com:automattic/steward.git')
+    const parent = await newRepo('git@github.com:acme/steward.git')
+    const child = await newRepo('git@github.com:acme/steward.git')
     await writeConfig([
       { id: 'a', name: 'steward', path: parent },
       { id: 'a1', name: 'fix-thing', path: child, parentID: 'a' },
     ])
-    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/automattic.png' })
+    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/acme.png' })
   })
 
   // The sidebar's own rule (`rootWorkspaces`): a workspace whose `parentID` names nothing is drawn as
   // a root, so it gets a rail row. With a plain `parentID === null` test it was the one row that could
   // never have a logo.
   it('includes a workspace whose parentID resolves to nothing, which the sidebar draws as a root', async () => {
-    const path = await newRepo('git@github.com:automattic/steward.git')
+    const path = await newRepo('git@github.com:acme/steward.git')
     await writeConfig([{ id: 'orphan', name: 'steward', path, parentID: 'gone' }])
-    expect(await readWorkspaceLogos()).toEqual({ orphan: 'https://github.com/automattic.png' })
+    expect(await readWorkspaceLogos()).toEqual({ orphan: 'https://github.com/acme.png' })
   })
 
   it('omits an archived workspace', async () => {
-    const path = await newRepo('git@github.com:automattic/steward.git')
+    const path = await newRepo('git@github.com:acme/steward.git')
     await writeConfig([{ id: 'a', name: 'steward', path, archivedAt: 1 }])
     expect(await readWorkspaceLogos()).toEqual({})
   })
@@ -239,11 +239,11 @@ describe('readWorkspaceLogos', () => {
   // answer rather than a spy: the remote is deleted between the two reads, so only a cache can make
   // the second one still hold it.
   it('does not re-read a path it has already answered for', async () => {
-    const path = await newRepo('git@github.com:automattic/steward.git')
+    const path = await newRepo('git@github.com:acme/steward.git')
     await writeConfig([{ id: 'a', name: 'steward', path }])
-    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/automattic.png' })
+    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/acme.png' })
 
     execFileSync('/usr/bin/git', ['remote', 'remove', 'origin'], { cwd: path })
-    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/automattic.png' })
+    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/acme.png' })
   })
 })

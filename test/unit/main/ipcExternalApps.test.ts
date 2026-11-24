@@ -151,18 +151,18 @@ describe('external:openOnGitHub', () => {
   it('opens the resolved URL through shell.openExternal', async () => {
     await writeWorkspaces([{ id: 'w1', name: 'project', path: home }])
     execFileSync('/usr/bin/git', ['init', '--quiet'], { cwd: home })
-    execFileSync('/usr/bin/git', ['remote', 'add', 'origin', 'git@github.com:a8c/steward.git'], { cwd: home })
+    execFileSync('/usr/bin/git', ['remote', 'add', 'origin', 'git@github.com:acme/steward.git'], { cwd: home })
 
     handlers.get('external:openOnGitHub')!({}, 'w1')
     await waitUntil(() => shell.openExternal.mock.calls.length > 0)
 
-    expect(shell.openExternal).toHaveBeenCalledWith('https://github.com/a8c/steward')
+    expect(shell.openExternal).toHaveBeenCalledWith('https://github.com/acme/steward')
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
 
     // The IPC handler must go through `openWebURL`'s allowlist, not call
     // `shell.openExternal` directly — real behavior is identical for this always-https URL, so
     // only the spy on the real function tells the two apart.
-    expect(openWebURLSpy).toHaveBeenCalledWith('https://github.com/a8c/steward', expect.any(Function))
+    expect(openWebURLSpy).toHaveBeenCalledWith('https://github.com/acme/steward', expect.any(Function))
   })
 
   // Unlike the two launches, Open on GitHub runs through
@@ -172,7 +172,7 @@ describe('external:openOnGitHub', () => {
   it('files the git remote get-url origin run in the activity log', async () => {
     await writeWorkspaces([{ id: 'w1', name: 'project', path: home }])
     execFileSync('/usr/bin/git', ['init', '--quiet'], { cwd: home })
-    execFileSync('/usr/bin/git', ['remote', 'add', 'origin', 'git@github.com:a8c/steward.git'], { cwd: home })
+    execFileSync('/usr/bin/git', ['remote', 'add', 'origin', 'git@github.com:acme/steward.git'], { cwd: home })
 
     handlers.get('external:openOnGitHub')!({}, 'w1')
     await waitUntil(() => shell.openExternal.mock.calls.length > 0)

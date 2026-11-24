@@ -10,7 +10,7 @@ function workspace(commands: WorkspaceCommand[]): Workspace {
   return {
     id: 'ws-1',
     name: 'steward',
-    path: '/Users/adi/code/steward',
+    path: '/Users/me/code/steward',
     parentID: null,
     group: null,
     archivedAt: null,
@@ -79,7 +79,7 @@ describe('bindCommandShortcuts', () => {
 
     const event = dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
 
-    expect(writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: "( cd '/Users/adi/code/steward' && make build )\n" }])
+    expect(writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: "( cd '/Users/me/code/steward' && make build )\n" }])
     // MUTATION: dropping `event.preventDefault()` on a match leaves this red.
     expect(event.defaultPrevented).toBe(true)
   })
@@ -147,7 +147,7 @@ describe('bindCommandShortcuts', () => {
 
     dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
 
-    expect(writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: "( cd '/Users/adi/code/steward' && echo first )\n" }])
+    expect(writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: "( cd '/Users/me/code/steward' && echo first )\n" }])
   })
 
   it('does nothing with no workspace selected', () => {

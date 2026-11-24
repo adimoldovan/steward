@@ -2870,13 +2870,13 @@ describe('the rail logo read', () => {
       'steward',
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', name: 'steward' })] }),
-        logos: () => Promise.resolve({ a: 'https://github.com/automattic.png' }),
+        logos: () => Promise.resolve({ a: 'https://github.com/acme.png' }),
       }),
     )
     const sidebar = newSidebar()
     await sidebar.ready
     await until(() => sidebar.el.querySelector('.sidebar-logo') !== null)
-    expect(sidebar.el.querySelector('.sidebar-logo')?.getAttribute('src')).toContain('automattic.png')
+    expect(sidebar.el.querySelector('.sidebar-logo')?.getAttribute('src')).toContain('acme.png')
     sidebar.dispose()
     document.body.replaceChildren()
   })
