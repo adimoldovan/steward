@@ -8,7 +8,7 @@
   "scripts": {
     "build": "node esbuild.mjs",
     "build:icons": "node scripts/build-icons.mjs",
-    "package": "npm run build && electron-builder --mac --dir -c.buildVersion=$(git rev-list --count HEAD)",
+    "package": "npm run build && electron-builder --mac --dir -c.buildVersion=$(git rev-list --count HEAD) && npm run verify:signature",
     "install:app": "npm run package && rm -rf /Applications/Steward.app && cp -R dist/mac-arm64/Steward.app /Applications/ && open -a /Applications/Steward.app",
     "dev": "node esbuild.mjs --watch",
     "start": "npm run build && electron .",
@@ -21,7 +21,8 @@
     "ci": "npm i && npm run lint && npm run typecheck && npm run build && npm test && npm run test:live && npm run verify:pty && CI=1 npm run test:e2e",
     "postinstall": "electron-rebuild -f -w node-pty",
     "verify:pty": "electron scripts/verify-pty.mjs",
-    "verify:monaco": "electron scripts/verify-monaco.mjs"
+    "verify:monaco": "electron scripts/verify-monaco.mjs",
+    "verify:signature": "codesign -dv dist/mac-arm64/Steward.app 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$' || { echo 'Steward.app has no Team ID. Set CSC_NAME to an Apple-issued certificate.' >&2; exit 1; }"
   },
   "devDependencies": {
     "@electron/rebuild": "4.2.1",

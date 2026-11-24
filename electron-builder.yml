@@ -41,8 +41,9 @@ mac:
   # team will do. It expires yearly (the last one did on 1 Sep 2026), and
   # `forceCodeSigning` turns a missing or expired one from a warning and an ad-hoc build into a
   # failed build.
-  # No `identity` here: electron-builder takes the one valid code-signing certificate in the
-  # keychain. With more than one, name it in the `CSC_NAME` environment variable.
+  # No `identity` here: electron-builder takes the first valid code-signing certificate in the
+  # keychain, and that can be a self-signed one. Name the right one in the `CSC_NAME` environment
+  # variable. `npm run verify:signature` fails a package that has no Team ID.
   # No trusted timestamp. It needs Apple's timestamp server, and it is only worth having so a
   # signature outlives its certificate's expiry — which matters for a distributed, notarized app.
   # This one is neither. The certificate expires after a year; a renewed one in the same team

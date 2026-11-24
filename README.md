@@ -21,7 +21,8 @@ npm run install:app    # build a signed app and install it to /Applications
 
 `npm run install:app` signs the app, and fails without a code-signing certificate. A free Apple
 Development certificate will do: make one in Xcode ▸ Settings ▸ Accounts ▸ Manage Certificates. If
-your keychain holds more than one certificate, name the one to use:
+your keychain holds more than one certificate, name the one to use. The build fails if the app it
+made has no Team ID:
 
 ```sh
 CSC_NAME="Apple Development: you@example.com (TEAMID)" npm run install:app
