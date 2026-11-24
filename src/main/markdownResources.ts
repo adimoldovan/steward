@@ -33,8 +33,8 @@ export function markdownResourceHandler(
 const PREVIEW_LINK_SCHEMES = new Set(['http:', 'https:', 'mailto:'])
 
 /**
- * The one gate for a link the preview sends to the system. Wider than `httpsURL` by `http:` and `mailto:`, which a
- * README links to; nothing else in the app goes through it.
+ * The one gate for a link the preview or a terminal pane sends to the system. Wider than `httpsURL` by `http:` and
+ * `mailto:`, which a README links to.
  */
 export function previewLinkURL(url: unknown): string | null {
   if (typeof url !== 'string') return null

@@ -81,6 +81,18 @@ export class TerminalPaneView implements View {
       // xterm's own default is 15px. This matches the Monaco editor beside it.
       fontSize: 12,
       theme: terminalTheme(),
+      // xterm's default asks with `confirm()` and then calls `window.open`, which the main window
+      // denies. xterm passes only http and https links here. The tooltip shows the real target,
+      // because the program that printed the link chose its text.
+      linkHandler: {
+        // xterm activates on any button's mouseup over the link, a drag that selected text included.
+        activate: (event, uri) => {
+          if (event.button !== 0 || this.term.hasSelection()) return
+          window.steward.external.openPreviewLink(uri)
+        },
+        hover: (_event, uri) => (this.el.title = new URL(uri).href),
+        leave: () => this.el.removeAttribute('title'),
+      },
     })
     this.term.loadAddon(this.fit)
     this.term.onData(this.onInput)

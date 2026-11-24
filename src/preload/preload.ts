@@ -381,7 +381,7 @@ const api = {
     openPullRequest: (workspaceID: string): void => ipcRenderer.send('external:openPullRequest', workspaceID),
     /** A row's or a browse link's URL. Main opens only `https:`. */
     openURL: (url: string): void => ipcRenderer.send('external:openURL', url),
-    /** A link clicked in the markdown preview. Main opens only `http:`, `https:` and `mailto:`. */
+    /** A link clicked in the markdown preview or a terminal pane. Main opens only `http:`, `https:` and `mailto:`. */
     openPreviewLink: (url: string): void => ipcRenderer.send('external:openPreviewLink', url),
   },
   browser: {

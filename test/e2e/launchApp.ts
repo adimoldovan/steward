@@ -718,3 +718,21 @@ export async function tokenColor(window: Page, token: string): Promise<string> {
     return color
   }, token)
 }
+
+/** Main's `shell.openExternal`, replaced so a followed link is recorded instead of opening the system browser. */
+export async function stubOpenExternal(app: ElectronApplication): Promise<void> {
+  const replaced = await app.evaluate(({ shell }) => {
+    const store = globalThis as { __stewardOpened?: string[] }
+    store.__stewardOpened = []
+    const stub = async (url: string): Promise<void> => {
+      store.__stewardOpened!.push(url)
+    }
+    ;(shell as { openExternal: unknown }).openExternal = stub
+    return shell.openExternal === stub
+  })
+  expect(replaced, 'shell.openExternal could not be replaced, so following an external link would open a real browser').toBe(true)
+}
+
+export async function openedExternally(app: ElectronApplication): Promise<string[]> {
+  return await app.evaluate(() => (globalThis as { __stewardOpened?: string[] }).__stewardOpened ?? [])
+}
