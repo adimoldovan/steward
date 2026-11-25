@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeStartCommands, DEFAULT_START_COMMANDS, issueIDForWorktree, startCommand } from '../../../src/shared/startCommands.ts'
+import { decodeStartCommands, DEFAULT_START_COMMANDS, handoverCommand, issueIDForWorktree, startCommand } from '../../../src/shared/startCommands.ts'
 
 describe('issueIDForWorktree', () => {
   it.each([
@@ -17,14 +17,30 @@ describe('issueIDForWorktree', () => {
 
 describe('decodeStartCommands', () => {
   it('trims each field and reads a missing or non-string one as blank', () => {
-    expect(decodeStartCommands({ issue: ' /fix ', pullRequest: 3 })).toEqual({ issue: '/fix', pullRequest: '' })
-    expect(decodeStartCommands('nonsense')).toEqual({ issue: '', pullRequest: '' })
+    expect(decodeStartCommands({ issue: ' /fix ', pullRequest: 3, handover: ' /pickup ' })).toEqual({
+      issue: '/fix',
+      pullRequest: '',
+      handover: '/pickup',
+    })
+    expect(decodeStartCommands('nonsense')).toEqual({ issue: '', pullRequest: '', handover: '' })
   })
 })
 
 describe('startCommand', () => {
   it('sends the stored command, or the default for a blank one', () => {
-    expect(startCommand({ issue: '/fix', pullRequest: '' }, 'issue')).toBe('/fix')
-    expect(startCommand({ issue: '/fix', pullRequest: '' }, 'pullRequest')).toBe(DEFAULT_START_COMMANDS.pullRequest)
+    expect(startCommand({ issue: '/fix', pullRequest: '', handover: '' }, 'issue')).toBe('/fix')
+    expect(startCommand({ issue: '/fix', pullRequest: '', handover: '' }, 'pullRequest')).toBe(DEFAULT_START_COMMANDS.pullRequest)
+  })
+})
+
+describe('handoverCommand', () => {
+  it.each([
+    ['', DEFAULT_START_COMMANDS.handover],
+    ['/pickup', '/pickup'],
+    ['off', null],
+    ['OFF', null],
+    ['offload', 'offload'],
+  ])('reads %j as %j', (handover, command) => {
+    expect(handoverCommand({ issue: '', pullRequest: '', handover })).toBe(command)
   })
 })

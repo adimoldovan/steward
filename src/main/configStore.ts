@@ -13,7 +13,7 @@ import type { MutateOutcome, MutationResult } from '../shared/workspaceMutate.ts
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, isArchived } from '../shared/workspace.ts'
 import { standardize } from '../shared/filePath.ts'
-import { decodeStartCommands, type StartCommands } from '../shared/startCommands.ts'
+import { decodeStartCommands, handoverCommand, type StartCommands } from '../shared/startCommands.ts'
 import { configDir } from './paths.ts'
 import { SerialQueue } from './serialQueue.ts'
 
@@ -417,7 +417,7 @@ export async function writeTasksFolder(folder: string): Promise<void> {
   })
 }
 
-/** The commands an Implement or Review menu item sends, blank where unset; a missing or broken file reads as all blank. */
+/** The commands an Implement or Review menu item or a handover sends, blank where unset; a missing or broken file reads as all blank. */
 export async function readStartCommands(): Promise<StartCommands> {
   try {
     return decodeStartCommands(JSON.parse(await readFile(join(configDir(), START_COMMANDS_FILE), 'utf8')))
@@ -426,13 +426,18 @@ export async function readStartCommands(): Promise<StartCommands> {
   }
 }
 
+/** The command a handed-over worktree's Claude is sent, or `null` when the setting is `off`. */
+export async function readHandoverCommand(): Promise<string | null> {
+  return handoverCommand(await readStartCommands())
+}
+
 export async function writeStartCommands(commands: StartCommands): Promise<void> {
   await flagQueue.run(async () => {
     const dir = configDir()
     const tempPath = join(dir, `.${START_COMMANDS_FILE}.${process.pid}.${randomUUID()}.tmp`)
     await mkdir(dir, { recursive: true })
     try {
-      await writeFile(tempPath, JSON.stringify({ issue: commands.issue.trim(), pullRequest: commands.pullRequest.trim() }), 'utf8')
+      await writeFile(tempPath, JSON.stringify({ issue: commands.issue.trim(), pullRequest: commands.pullRequest.trim(), handover: commands.handover.trim() }), 'utf8')
       await rename(tempPath, join(dir, START_COMMANDS_FILE))
     } finally {
       await rm(tempPath, { force: true })

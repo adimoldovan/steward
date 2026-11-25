@@ -1,6 +1,6 @@
 import { h, type View } from './dom.ts'
 import { DEFAULT_CLAUDE_COMMAND } from '../shared/claudeCommand.ts'
-import { DEFAULT_START_COMMANDS } from '../shared/startCommands.ts'
+import { DEFAULT_START_COMMANDS, HANDOVER_OFF } from '../shared/startCommands.ts'
 
 const TASKS_FOLDER_NOTE =
   'Where the tasks database and the steward tool are. Set a shared folder so agents that run as another account can use them; give the folder an inherited ACL for that account first (see the README). Existing tasks do not move.'
@@ -14,6 +14,7 @@ export class AppSettingsView implements View {
   private readonly claudeInput: HTMLInputElement
   private readonly issueInput: HTMLInputElement
   private readonly pullRequestInput: HTMLInputElement
+  private readonly handoverInput: HTMLInputElement
   private readonly tasksFolderInput: HTMLInputElement
   private readonly tasksFolderNote: HTMLElement
   private loadGeneration = 0
@@ -34,7 +35,7 @@ export class AppSettingsView implements View {
         placeholder,
         'aria-label': label,
         // Until a read works: a blank start command saves as the default, so saving one field from
-        // empty inputs would reset the other.
+        // empty inputs would reset the others.
         disabled: true,
         onChange: () => {
           this.pendingSave = this.pendingSave.then(save).catch((error: unknown) => {
@@ -43,12 +44,17 @@ export class AppSettingsView implements View {
         },
       })
     const saveStart = (): Promise<void> =>
-      uiState.setStartCommands({ issue: this.issueInput.value, pullRequest: this.pullRequestInput.value })
+      uiState.setStartCommands({
+        issue: this.issueInput.value,
+        pullRequest: this.pullRequestInput.value,
+        handover: this.handoverInput.value,
+      })
     this.claudeInput = field(DEFAULT_CLAUDE_COMMAND, 'Default Claude Command', () =>
       uiState.setDefaultClaudeCommand(this.claudeInput.value).then(onClaudeCommandSaved),
     )
     this.issueInput = field(DEFAULT_START_COMMANDS.issue, 'Issue Command', saveStart)
     this.pullRequestInput = field(DEFAULT_START_COMMANDS.pullRequest, 'Pull Request Command', saveStart)
+    this.handoverInput = field(DEFAULT_START_COMMANDS.handover, 'Handover Command', saveStart)
     this.tasksFolderInput = field('~/.config/steward', 'Tasks Folder', async () => {
       const refusal = await uiState.setTasksFolder(this.tasksFolderInput.value)
       this.tasksFolderNote.textContent = refusal === null ? TASKS_FOLDER_NOTE : `Steward cannot use this folder: ${refusal}`
@@ -70,6 +76,9 @@ export class AppSettingsView implements View {
       label('Pull Request Command'),
       this.pullRequestInput,
       footer("Sent to Claude, with the pull request's number, by a pull request's Review in New Worktree."),
+      label('Handover Command'),
+      this.handoverInput,
+      footer(`Sent to Claude in a worktree that an agent made and left a handover.md in. Type the word "${HANDOVER_OFF}" to send nothing.`),
       label('Tasks Folder'),
       this.tasksFolderInput,
       this.tasksFolderNote,
@@ -95,6 +104,7 @@ export class AppSettingsView implements View {
       [this.claudeInput, claudeCommand],
       [this.issueInput, start.issue],
       [this.pullRequestInput, start.pullRequest],
+      [this.handoverInput, start.handover],
       [this.tasksFolderInput, tasksFolder],
     ] as const) {
       if (document.activeElement !== input) input.value = value

@@ -10,6 +10,7 @@ import {
   readDefaultClaudeCommand,
   readFoldedWorktrees,
   readGitRepoIDs,
+  readHandoverCommand,
   readIdleEviction,
   readMarkdownPreviewRatio,
   readSidebarWidth,
@@ -24,6 +25,7 @@ import {
   writeMarkdownPreviewRatio,
   writeSidebarWidth,
   writeSplitRatio,
+  writeStartCommands,
   writeSidebarVisible,
   writeWordWrap,
   writeWorktreesFolder,
@@ -622,6 +624,24 @@ describe('the default claude command setting', () => {
   it('leaves no temp file behind', async () => {
     await writeDefaultClaudeCommand('sv claude')
     expect(await readdir(configDir)).toEqual(['claude-command.json'])
+  })
+})
+
+describe('the handover command setting', () => {
+  it('is the default when nothing is stored, and in a file from before the setting', async () => {
+    expect(await readHandoverCommand()).toBe('/handover-pickup')
+
+    await mkdir(configDir, { recursive: true })
+    await writeFile(join(configDir, 'start-commands.json'), '{"issue":"/fix","pullRequest":""}')
+    expect(await readHandoverCommand()).toBe('/handover-pickup')
+  })
+
+  it('reads a stored command, and off as no command', async () => {
+    await writeStartCommands({ issue: '', pullRequest: '', handover: ' /pickup ' })
+    expect(await readHandoverCommand()).toBe('/pickup')
+
+    await writeStartCommands({ issue: '', pullRequest: '', handover: 'Off' })
+    expect(await readHandoverCommand()).toBeNull()
   })
 })
 

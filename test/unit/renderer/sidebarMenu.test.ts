@@ -157,7 +157,7 @@ function stubApi(
       markdownPreviewRatio: () => Promise.resolve(0.5),
       setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review' }),
+      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
       setStartCommands: () => Promise.resolve(),
       tasksFolder: () => Promise.resolve(''),
       setTasksFolder: () => Promise.resolve(null),

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DEFAULT_CLAUDE_COMMAND, isWrapped, resolveClaudeCommand } from '../shared/claudeCommand.ts'
 import { rooted, vmCommand, vmWorkspaceRoot } from '../shared/remoteShell.ts'
 import type { PaneKind, SessionKey, TerminalState } from '../shared/session.ts'
+import { DEFAULT_START_COMMANDS } from '../shared/startCommands.ts'
 import { parseSessionKey, sessionKey } from '../shared/session.ts'
 import type { Workspace } from '../shared/workspace.ts'
 import { expandTilde, hasFolderSharingChild } from '../shared/workspace.ts'
@@ -276,6 +277,8 @@ export class SessionManager {
     private readonly spawn: SpawnPty = defaultSpawn,
     private readonly publish: (state: TerminalState) => void,
     private readonly isUntrackedHandover: (cwd: string) => Promise<boolean> = isLocalHandover,
+    /** The command a handover's Claude is sent, or `null` for none: the Handover Command setting. */
+    private readonly handoverCommand: () => Promise<string | null> = () => Promise.resolve(DEFAULT_START_COMMANDS.handover),
   ) {}
 
   onData(listener: (key: SessionKey, data: string) => void): void {
@@ -379,7 +382,7 @@ export class SessionManager {
 
   /**
    * Arms the handover pickup for the worktree at `realPath`, which the app adopted rather than made.
-   * The first claude pane spawned there uses the arm up, and is sent `/handover-pickup` if the folder
+   * The first claude pane spawned there uses the arm up, and is sent the Handover Command if the folder
    * holds a `handover.md` that git does not track — so a file that turns up later, in a conversation
    * already under way, is never acted on. The file is a prompt, so only adopted worktrees are armed,
    * and a tracked one is refused: it came with the branch, from whoever wrote the branch.
@@ -603,9 +606,9 @@ export class SessionManager {
         // The seed waits for the TUI anyway, which takes longer than these git calls.
         const id = session.workspace.id
         this.pendingHandovers.add(id)
-        this.isUntrackedHandover(session.cwd).then(
-          (untracked) => {
-            if (this.pendingHandovers.delete(id) && untracked) this.seed(id, '/handover-pickup', true)
+        Promise.all([this.isUntrackedHandover(session.cwd), this.handoverCommand()]).then(
+          ([untracked, command]) => {
+            if (this.pendingHandovers.delete(id) && untracked && command !== null) this.seed(id, command, true)
           },
           () => this.pendingHandovers.delete(id),
         )

@@ -113,7 +113,7 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   [
     'uiState.setStartCommands',
     'uiState:setStartCommands',
-    () => api.uiState.setStartCommands({ issue: '/fix', pullRequest: '/review' }),
+    () => api.uiState.setStartCommands({ issue: '/fix', pullRequest: '/review', handover: '/pickup' }),
   ],
   ['uiState.wordWrap', 'uiState:wordWrap', () => api.uiState.wordWrap()],
   ['uiState.setWordWrap', 'uiState:setWordWrap', () => api.uiState.setWordWrap(true)],

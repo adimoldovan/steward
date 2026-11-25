@@ -349,7 +349,7 @@ export async function adoptNewWorktree(
  * An adopted worktree spawns nothing until it is selected, so its armed pickup would wait for a
  * click. The handover skill writes `handover.md` only after `git worktree add`, so this waits for
  * the file, asks `ready`, then opens the worktree's panes, and the claude spawn sends
- * `/handover-pickup`. A worktree that never gets the file, or that left the sidebar meanwhile, is
+ * the Handover Command. A worktree that never gets the file, or that left the sidebar meanwhile, is
  * left closed.
  */
 export async function startAdoptedHandover(

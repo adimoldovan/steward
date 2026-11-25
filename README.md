@@ -93,7 +93,8 @@ the sheet and get a worktree with a random name.
 
 **From an issue or a pull request:** right-click an issue ▸ Implement in New Worktree, or a pull
 request ▸ Review in New Worktree. Steward makes the worktree in the background and sends its Claude
-`/implement <id>` or `/code-review <number>`. Change both commands in Steward ▸ Settings….
+`/implement <id>` or `/code-review <number>`. Change both commands in Steward ▸ Settings…; see
+[Commands that Steward sends to Claude](#commands-that-steward-sends-to-claude).
 
 ## Tasks
 
@@ -146,6 +147,38 @@ before you start it.
 Each workspace runs the Claude command in its settings. If it names none, it runs the default from
 Steward ▸ Settings… (`claude` if unset). Set the default to a wrapper such as `sv claude` on a
 machine where your repositories are sandboxed.
+
+## Commands that Steward sends to Claude
+
+Three features type a command into Claude and submit it. Steward ships no skill or slash command:
+each command must exist in your Claude setup. Set your own in Steward ▸ Settings…. A blank field
+uses the default.
+
+| Setting | Default | Steward sends | When |
+|---|---|---|---|
+| Issue Command | `/implement` | the command, a space, and an id | Implement in New Worktree, on an issue, a Fizzy card or a task |
+| Pull Request Command | `/code-review` | the command, a space, and the pull request's number | Review in New Worktree |
+| Handover Command | `/handover-pickup` | the command only | Claude starts in a worktree that an agent handed over |
+
+**The id.** Your issue command must read these forms: `g-34` is GitHub issue 34, `f-113` is Fizzy
+card 113, and `s-12` is Steward task 12. To read a task, the command runs `steward task show s-12`.
+
+**A handover.** An agent hands work over when it does these two things, in this order, while
+Steward runs:
+
+1. It makes a worktree of a workspace's repository with `git worktree add`.
+2. It writes a file named `handover.md` in the root of that worktree. Git must not track the file.
+
+Steward adds the worktree to the sidebar and waits two minutes for the file. When the file comes,
+Steward starts Claude in the worktree and sends the Handover Command. Your command reads
+`handover.md` and does the work. Type `off` in the Handover Command field to send nothing; Steward
+still adds the worktree and starts Claude.
+
+If the file comes after the two minutes, Steward sends the command when you first select the
+worktree. If you select the worktree before the file is there, Steward sends nothing. Steward
+forgets a handover when it quits: after a restart it sends nothing.
+
+Steward does not hand over a worktree in a hidden folder or a worktree of a remote workspace.
 
 ## Remote workspaces (OrbStack VMs)
 

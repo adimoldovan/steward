@@ -8,7 +8,7 @@ import { launchApp, paneText, runInPane } from './launchApp.ts'
 /**
  * A worktree made outside the app — here by `git worktree add`, as the `handover` skill does — gets
  * a sidebar row of its own, and when it holds a `handover.md` its Claude pane is sent
- * `/handover-pickup` on open — unless git tracks that file, since then it came with the branch. The stand-in Claude prints a marker, turns on the two modes
+ * the Handover Command on open — unless git tracks that file, since then it came with the branch. The stand-in Claude prints a marker, turns on the two modes
  * `isTUIReady` waits for, and then echoes its input, so the pane shows what was typed into it.
  */
 test('a worktree made outside the app gets a row, and a handover in it is picked up on open', async () => {
@@ -45,6 +45,9 @@ test('a worktree made outside the app gets a row, and a handover in it is picked
       },
     ],
   })
+  // Not the default, so a pane that shows it proves the setting reached the send.
+  const pickup = '/custom-pickup'
+  writeFileSync(join(handle.configDir, 'start-commands.json'), JSON.stringify({ issue: '', pullRequest: '', handover: pickup }))
   try {
     const rows = handle.window.locator('.sidebar-row--worktree')
     const handed = rows.filter({ hasText: 'handed-off' })
@@ -69,7 +72,7 @@ test('a worktree made outside the app gets a row, and a handover in it is picked
     await expect(repoRow).toHaveClass(/sidebar-row--selected/)
 
     await handed.click()
-    await expect.poll(() => paneText(handle.window, 'claude')).toContain('/handover-pickup')
+    await expect.poll(() => paneText(handle.window, 'claude')).toContain(pickup)
 
     // A worktree with no handover.md is not sent it, and neither is one whose handover.md git
     // tracks. Each pane is first proved live and its own: the stand-in is up, it echoes a probe
@@ -86,7 +89,7 @@ test('a worktree made outside the app gets a row, and a handover in it is picked
       await expect.poll(() => paneText(handle.window, 'claude')).toContain(`${name}-probe`)
       const text = await paneText(handle.window, 'claude')
       expect(text).not.toContain(previous)
-      expect(text).not.toContain('/handover-pickup')
+      expect(text).not.toContain(pickup)
       previous = `${name}-probe`
     }
   } finally {

@@ -400,20 +400,21 @@ describe('files:enumerate', () => {
 })
 
 describe('uiState:startCommands', () => {
-  it('round-trips both commands, reads unset ones as blank, and ignores a malformed payload', async () => {
+  it('round-trips the commands, reads unset ones as blank, and ignores a malformed payload', async () => {
     const read = handlers.get('uiState:startCommands')!
     const write = handlers.get('uiState:setStartCommands')!
 
-    expect(await read({})).toEqual({ issue: '', pullRequest: '' })
+    expect(await read({})).toEqual({ issue: '', pullRequest: '', handover: '' })
 
-    await write({}, { issue: ' /fix ', pullRequest: '/review' })
-    expect(await read({})).toEqual({ issue: '/fix', pullRequest: '/review' })
+    await write({}, { issue: ' /fix ', pullRequest: '/review', handover: ' /pickup ' })
+    expect(await read({})).toEqual({ issue: '/fix', pullRequest: '/review', handover: '/pickup' })
 
-    await write({}, { issue: 42, pullRequest: '/other' })
-    expect(await read({})).toEqual({ issue: '/fix', pullRequest: '/review' })
+    await write({}, { issue: 42, pullRequest: '/other', handover: '/other' })
+    await write({}, { issue: '/other', pullRequest: '/other' })
+    expect(await read({})).toEqual({ issue: '/fix', pullRequest: '/review', handover: '/pickup' })
 
-    await write({}, { issue: '', pullRequest: ' ' })
-    expect(await read({})).toEqual({ issue: '', pullRequest: '' })
+    await write({}, { issue: '', pullRequest: ' ', handover: '' })
+    expect(await read({})).toEqual({ issue: '', pullRequest: '', handover: '' })
   })
 })
 

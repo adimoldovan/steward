@@ -1,16 +1,22 @@
 /**
- * The Claude commands sent to a worktree that an issue's or a pull request's "Implement" or "Review"
- * menu item creates. App-wide, set in Steward Settings, kept in `start-commands.json`.
+ * The Claude commands Steward types and submits by itself: `issue` and `pullRequest` in a worktree
+ * that an "Implement" or "Review" menu item creates, `handover` in a worktree an agent handed over.
+ * App-wide, set in Steward Settings, kept in `start-commands.json`.
  */
 export interface StartCommands {
   readonly issue: string
   readonly pullRequest: string
+  readonly handover: string
 }
 
 export const DEFAULT_START_COMMANDS: StartCommands = {
   issue: '/implement',
   pullRequest: '/code-review',
+  handover: '/handover-pickup',
 }
+
+/** What the handover field holds when a handed-over worktree's Claude is to be sent nothing. */
+export const HANDOVER_OFF = 'off'
 
 /** Trimmed, with a missing or non-string field read as blank — which `startCommand` reads as the default. */
 export function decodeStartCommands(value: unknown): StartCommands {
@@ -18,12 +24,17 @@ export function decodeStartCommands(value: unknown): StartCommands {
     const raw = typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined
     return typeof raw === 'string' ? raw.trim() : ''
   }
-  return { issue: field('issue'), pullRequest: field('pullRequest') }
+  return { issue: field('issue'), pullRequest: field('pullRequest'), handover: field('handover') }
 }
 
 /** The command to send: the stored one, or its default when blank. */
 export function startCommand(commands: StartCommands, key: keyof StartCommands): string {
   return commands[key] === '' ? DEFAULT_START_COMMANDS[key] : commands[key]
+}
+
+/** The command a handed-over worktree's Claude gets, or `null` when the setting turns the pickup off. */
+export function handoverCommand(commands: StartCommands): string | null {
+  return commands.handover.toLowerCase() === HANDOVER_OFF ? null : startCommand(commands, 'handover')
 }
 
 /**

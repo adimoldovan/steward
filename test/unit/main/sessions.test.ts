@@ -1313,6 +1313,20 @@ describe('seeding a prompt', () => {
   /** Lets the handover's git check settle; the fake answers at once. */
   const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
+  it.each([
+    ['/pickup', ['claude\n', `${pasted('/pickup')}\r`]],
+    [null, ['claude\n']],
+  ])('sends a handover the Handover Command %j, and nothing when it is off', async (command, writes) => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {}, () => Promise.resolve(true), () => Promise.resolve(command))
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.expectHandover(realpathSync(temp))
+    manager.open(workspace(), [])
+    await settle()
+    claudePty(recorded).emit(`% ${READY}`)
+    expect(claudePty(recorded).writes).toEqual(writes)
+  })
+
   it('submits /handover-pickup once in an adopted worktree holding a handover.md, and never in one it did not adopt', async () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {}, () => Promise.resolve(true))
@@ -1377,6 +1391,21 @@ describe('seeding a prompt', () => {
     manager.typed(sessionKey('a', 'shell'))
     manager.typed(sessionKey('a', 'claude'))
     answer(true)
+    await settle()
+    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+  })
+
+  it('calls off a pickup whose command read returns after the reader typed into the pane', async () => {
+    const recorded = spawns()
+    let answer: (command: string | null) => void = () => {}
+    const manager = new SessionManager(recorded.spawn, () => {}, () => Promise.resolve(true), () => new Promise((resolve) => (answer = resolve)))
+    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
+    manager.expectHandover(realpathSync(temp))
+    manager.open(workspace(), [])
+    claudePty(recorded).emit(`% ${READY}`)
+    await settle()
+    manager.typed(sessionKey('a', 'claude'))
+    answer('/pickup')
     await settle()
     expect(claudePty(recorded).writes).toEqual(['claude\n'])
   })

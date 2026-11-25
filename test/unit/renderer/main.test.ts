@@ -53,7 +53,7 @@ interface Harness {
   menu: Map<string, (checked: boolean) => void>
   /** Every command Steward Settings committed. */
   claudeCommands: string[]
-  startCommands: Array<{ issue: string; pullRequest: string }>
+  startCommands: Array<{ issue: string; pullRequest: string; handover: string }>
   /** The two lifecycle handlers main.ts registers, so a test can ask them what main would. */
   lifecycle: {
     /** How many lifecycle handlers were registered when the renderer said it was ready, or null before it did. */
@@ -131,7 +131,7 @@ function stubApi(ws: Workspace): StewardApi {
       setMarkdownPreviewRatio: () => Promise.resolve(),
       setSplitRatio: () => Promise.resolve(),
       // Not `DEFAULT_CLAUDE_COMMAND`: the seeding test would read green off the fallback.
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review' }),
+      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
       setStartCommands: (commands) => {
         harness.startCommands.push(commands)
         return Promise.resolve()
@@ -445,9 +445,10 @@ describe('main.ts wiring', () => {
     openSettings!(false)
     await tick()
     expect(home.hidden).toBe(false)
-    const [claude, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
+    const [claude, issue, pullRequest, handover] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
     expect(document.activeElement, 'the first field takes focus').toBe(claude)
-    expect([claude?.value, issue?.value, pullRequest?.value]).toEqual(['sv claude', '/implement', '/code-review'])
+    expect([claude?.value, issue?.value, pullRequest?.value, handover?.value]).toEqual(['sv claude', '/implement', '/code-review', '/handover-pickup'])
+    expect(handover?.getAttribute('aria-label')).toBe('Handover Command')
 
     claude!.value = 'sv claude --model opus'
     claude!.dispatchEvent(new Event('change', { bubbles: true }))
@@ -456,7 +457,7 @@ describe('main.ts wiring', () => {
     await tick()
 
     expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
-    expect(harness.startCommands).toEqual([{ issue: '/fix', pullRequest: '/code-review' }])
+    expect(harness.startCommands).toEqual([{ issue: '/fix', pullRequest: '/code-review', handover: '/handover-pickup' }])
   }, 20_000)
 
   // Main's read does not queue behind its writes, so a read sent during a save could return the old
@@ -468,7 +469,7 @@ describe('main.ts wiring', () => {
     const [, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
     const { uiState } = window.steward
     let finishSave = (): void => {}
-    let saved = { issue: '/implement', pullRequest: '/code-review' }
+    let saved = { issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }
     vi.spyOn(uiState, 'setStartCommands').mockImplementation(
       (commands) => new Promise<void>((resolve) => (finishSave = () => ((saved = commands), resolve()))),
     )
@@ -491,7 +492,7 @@ describe('main.ts wiring', () => {
 
     // Positive control: a field without focus does take the value from disk.
     pullRequest!.blur()
-    saved = { issue: '/from-disk', pullRequest: '/code-review' }
+    saved = { issue: '/from-disk', pullRequest: '/code-review', handover: '/handover-pickup' }
     homeButton.click()
     await tick()
     await tick()
@@ -508,7 +509,7 @@ describe('main.ts wiring', () => {
     vi.spyOn(window.steward.uiState, 'startCommands').mockImplementation(
       () =>
         new Promise((resolve) => {
-          answerRead = () => resolve({ issue: '/implement', pullRequest: '/code-review' })
+          answerRead = () => resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' })
         }),
     )
 
@@ -521,7 +522,7 @@ describe('main.ts wiring', () => {
     await tick()
 
     expect(issue.value).toBe('/fix')
-    expect(harness.startCommands.at(-1)).toEqual({ issue: '/fix', pullRequest: '/code-review' })
+    expect(harness.startCommands.at(-1)).toEqual({ issue: '/fix', pullRequest: '/code-review', handover: '/handover-pickup' })
     expect(answerRead, 'and reads again, after the save').not.toBe(stale)
   }, 20_000)
 
@@ -530,7 +531,7 @@ describe('main.ts wiring', () => {
     await boot(workspace([]))
     const inputs = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
     vi.spyOn(window.steward.uiState, 'startCommands').mockImplementation(() =>
-      failRead ? Promise.reject(new Error('no handler')) : Promise.resolve({ issue: '/i', pullRequest: '/custom' }),
+      failRead ? Promise.reject(new Error('no handler')) : Promise.resolve({ issue: '/i', pullRequest: '/custom', handover: '/pickup' }),
     )
     harness.menu.get('menu:appSettings')!(false)
     await tick()

@@ -23,6 +23,7 @@ import {
   readFoldedWorktrees,
   readColumnRatios,
   readDefaultClaudeCommand,
+  readHandoverCommand,
   readStartCommands,
   readTasksFolderSetting,
   tasksFolder,
@@ -280,7 +281,7 @@ export function registerHandlers(
       BrowserWindow.getAllWindows()[0],
       async (parent, options) => (await showMessageBoxIn(dialog, parent, options)).response,
     )
-  const sessions = new SessionManager(spawn, (state) => broadcast('terminals:state', state))
+  const sessions = new SessionManager(spawn, (state) => broadcast('terminals:state', state), isLocalHandover, readHandoverCommand)
   sessions.onData((key, data) => broadcast('terminals:data', key, data))
   sessions.onExit((key, exitCode) => broadcast('terminals:exit', key, exitCode))
   const idleSweep = new IdleSweep(sessions)
@@ -600,8 +601,10 @@ export function registerHandlers(
   ipcMain.handle('uiState:startCommands', () => readStartCommands())
   ipcMain.handle('uiState:setStartCommands', (_event, commands: unknown) => {
     if (typeof commands !== 'object' || commands === null) return
-    const { issue, pullRequest } = commands as Record<string, unknown>
-    if (typeof issue === 'string' && typeof pullRequest === 'string') return writeStartCommands({ issue, pullRequest })
+    const { issue, pullRequest, handover } = commands as Record<string, unknown>
+    if (typeof issue === 'string' && typeof pullRequest === 'string' && typeof handover === 'string') {
+      return writeStartCommands({ issue, pullRequest, handover })
+    }
   })
   void prepareTasks()
   onConfigChanged(() => void prepareTasks())
