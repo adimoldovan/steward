@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { changedFields, orderedTasks, TasksPageView } from '../../../src/renderer/tasksPage.ts'
+import { AUTOSAVE_DELAY, changedFields, orderedTasks, TasksPageView } from '../../../src/renderer/tasksPage.ts'
 import type { Task, TaskChanges } from '../../../src/shared/tasks.ts'
 
 const task = (overrides: Partial<Task> = {}): Task => ({ id: 1, project: 'w1', name: 'First', description: '', status: 'todo', ...overrides })
@@ -15,6 +15,7 @@ let tasks: Task[]
 let workspaces: ReturnType<typeof workspace>[]
 let listFails: boolean
 let updates: Array<[number, TaskChanges]>
+let updateFails: boolean
 let deletes: number[]
 let createAnswer: string | null
 let refusals: string[]
@@ -24,7 +25,7 @@ let view: TasksPageView | undefined
 
 /** Lets the page's reads and the writes behind them settle. */
 const settle = async (): Promise<void> => {
-  for (let i = 0; i < 10; i++) await Promise.resolve()
+  for (let i = 0; i < 30; i++) await Promise.resolve()
 }
 
 async function shown(): Promise<TasksPageView> {
@@ -46,6 +47,14 @@ const submit = async (): Promise<void> => {
   await settle()
 }
 
+/** What a field does when it loses focus after an edit. */
+const change = async (el: HTMLElement): Promise<void> => {
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+  await settle()
+}
+const nameField = (): HTMLInputElement => field<HTMLInputElement>('input[aria-label="Name"]')
+const savedNotice = (): HTMLElement => field('.tasks-detail__saved')
+
 async function menuItem(id: number, label: string): Promise<void> {
   row(id).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
   const item = [...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')].find((el) => el.textContent === label)!
@@ -58,6 +67,7 @@ beforeEach(() => {
   workspaces = [workspace('w1', 'project')]
   listFails = false
   updates = []
+  updateFails = false
   deletes = []
   createAnswer = null
   refusals = []
@@ -72,6 +82,7 @@ beforeEach(() => {
       },
       update: (id: number, changes: TaskChanges) => {
         updates.push([id, changes])
+        if (updateFails) return Promise.reject(new Error('database is locked'))
         const found = tasks.find((candidate) => candidate.id === id)
         if (found === undefined) return Promise.resolve(null)
         tasks = tasks.map((candidate) => (candidate.id === id ? { ...candidate, ...changes } : candidate))
@@ -88,6 +99,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   view?.dispose()
   view = undefined
   document.body.replaceChildren()
@@ -203,57 +215,124 @@ describe('TasksPageView', () => {
     expect(deletes).toEqual([1])
   })
 
-  it('opens a row for editing from the keyboard, and saves without the project when it did not change', async () => {
+  it('opens a row from the keyboard, and saves a changed field without the project when it did not change', async () => {
     tasks = [task({ project: 'gone' })]
     const view = await shown()
     expect(row(1).getAttribute('tabindex')).toBe('0')
     row(1).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    const name = view.el.querySelector<HTMLInputElement>('input[aria-label="Name"]')!
+    const name = nameField()
     expect(name.value).toBe('First')
     expect(view.el.querySelector<HTMLSelectElement>('select[aria-label="Project"]')!.value).toBe('gone')
+    expect(field('.tasks-detail__heading').textContent).toBe('s-1')
+    expect(field<HTMLButtonElement>('button[type="submit"]').hidden).toBe(true)
+    expect(row(1).getAttribute('aria-current')).toBe('true')
     name.value = 'Renamed'
-    await submit()
+    await change(name)
     expect(updates).toEqual([[1, { name: 'Renamed' }]])
+    expect(row(1).textContent).toContain('s-1 Renamed')
+    expect(row(1).getAttribute('aria-current')).toBe('true')
   })
 
-  it('sends only what the form changed, so what another program wrote during the edit stays', async () => {
+  it('saves a while after the last key, shows Saved for a short time, and saves nothing in the add form', async () => {
+    await shown()
+    vi.useFakeTimers()
+    const name = nameField()
+    const typed = (text: string): void => {
+      name.value = text
+      name.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    typed('New')
+    vi.advanceTimersByTime(AUTOSAVE_DELAY)
+    await settle()
+    expect(updates).toEqual([])
+
+    row(1).click()
+    typed('Firs')
+    vi.advanceTimersByTime(AUTOSAVE_DELAY - 1)
+    typed('First one')
+    vi.advanceTimersByTime(AUTOSAVE_DELAY - 1)
+    await settle()
+    expect(updates).toEqual([])
+    expect(savedNotice().hidden).toBe(true)
+    vi.advanceTimersByTime(1)
+    await settle()
+    expect(updates).toEqual([[1, { name: 'First one' }]])
+    expect(savedNotice().hidden).toBe(false)
+    expect(name.value).toBe('First one')
+    vi.advanceTimersByTime(2000)
+    expect(savedNotice().hidden).toBe(true)
+  })
+
+  it('does not send a blank name, and still sends the other fields', async () => {
+    await shown()
+    row(1).click()
+    nameField().value = '  '
+    field<HTMLTextAreaElement>('textarea').value = 'why'
+    await change(nameField())
+    expect(updates).toEqual([[1, { description: 'why' }]])
+  })
+
+  it('keeps the text of a save that failed, says so, and sends it again with the next save', async () => {
+    await shown()
+    row(1).click()
+    const name = nameField()
+    name.value = 'Renamed'
+    updateFails = true
+    await change(name)
+    expect(problem().textContent).toContain('database is locked')
+    expect(savedNotice().hidden).toBe(true)
+    expect(name.value).toBe('Renamed')
+    updateFails = false
+    await change(name)
+    expect(updates).toEqual([
+      [1, { name: 'Renamed' }],
+      [1, { name: 'Renamed' }],
+    ])
+    expect(problem().hidden).toBe(true)
+  })
+
+  it('takes what another program wrote into the fields the user did not change, and sends only the others', async () => {
     workspaces = [...workspaces, workspace('w2', 'other')]
     await shown()
     row(1).click()
-    tasks = [task({ project: 'w2', description: 'new plan' })]
+    const name = nameField()
+    name.value = 'Mine'
+    tasks = [task({ project: 'w2', name: 'Theirs', description: 'new plan' })]
     window.dispatchEvent(new Event('focus'))
     await settle()
-    await submit()
-    expect(updates).toEqual([[1, {}]])
-    // Positive control: a project the form changed is sent.
-    row(1).click()
-    field<HTMLSelectElement>('select[aria-label="Project"]').value = 'w1'
-    await submit()
-    expect(updates[1]).toEqual([1, { project: 'w1' }])
+    expect(name.value).toBe('Mine')
+    expect(field<HTMLSelectElement>('select[aria-label="Project"]').value).toBe('w2')
+    expect(field<HTMLTextAreaElement>('textarea').value).toBe('new plan')
+    await change(name)
+    expect(updates).toEqual([[1, { name: 'Mine' }]])
   })
 
-  it('leaves a row alone that was opened while a save ran', async () => {
+  it('saves what the form holds when another row is opened', async () => {
     tasks = [task(), task({ id: 2, name: 'Second' })]
     await shown()
-    const name = field<HTMLInputElement>('input[aria-label="Name"]')
+    const name = nameField()
     row(1).click()
     name.value = 'Renamed'
-    field('form').dispatchEvent(new Event('submit', { cancelable: true }))
     row(2).click()
-    await settle()
     expect(name.value).toBe('Second')
+    await settle()
+    expect(updates).toEqual([[1, { name: 'Renamed' }]])
+    expect(name.value).toBe('Second')
+    expect(savedNotice().hidden).toBe(true)
   })
 
-  it('adds one Unknown project option however often the task is opened, and Cancel takes it away', async () => {
+  it('adds one Unknown project option however often the task is opened, and New Task takes it away', async () => {
     tasks = [task({ project: 'gone' })]
     await shown()
     const options = (): string[] => [...field<HTMLSelectElement>('select[aria-label="Project"]').options].map((option) => option.value)
     row(1).click()
     row(1).click()
     expect(options()).toEqual(['w1', 'gone'])
-    field<HTMLButtonElement>('.tasks-form__buttons button[type="button"]').click()
+    field<HTMLButtonElement>('.tasks-page__header button').click()
     expect(options()).toEqual(['w1'])
     expect(field<HTMLSelectElement>('select[aria-label="Project"]').value).toBe('w1')
+    expect(field('.tasks-detail__heading').textContent).toBe('New task')
+    expect(row(1).getAttribute('aria-current')).toBe('false')
   })
 
   it('keeps the form and says so when a save is refused, and empties it when the save works', async () => {
@@ -308,7 +387,7 @@ describe('TasksPageView', () => {
     expect(name.value).toBe('')
     expect(view.el.querySelectorAll('[data-testid]')).toHaveLength(0)
     expect(emptyText().hidden).toBe(true)
-    expect(field('button[type="submit"]').textContent).toBe('Add Task')
+    expect(field<HTMLButtonElement>('button[type="submit"]').hidden).toBe(false)
   })
 
   it('says so when the task it changes is gone', async () => {

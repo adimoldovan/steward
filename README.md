@@ -100,7 +100,7 @@ request ▸ Review in New Worktree. Steward makes the worktree in the background
 
 The **Tasks** button in the sidebar opens a todo list. Each task has an id (`s-12`), a project (a
 workspace), a name, a description and a status: `todo`, `in-progress` or `done`. Click a task to
-edit it. Right-click a task for the same start actions an issue has: Open in New Worktree, Open in
+open it beside the list. Your edits there save by themselves. Right-click a task for the same start actions an issue has: Open in New Worktree, Open in
 New Worktree in Background, and Implement in New Worktree, which sends Claude `/implement s-12`.
 
 Agents use the `steward` command line tool. Steward installs it at `bin/steward` in the tasks

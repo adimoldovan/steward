@@ -25,9 +25,17 @@ test('a task added on the Tasks page is read by the steward tool and starts a wo
     await expect(row).toContainText('s-1 Fix the row')
     await expect(row).toContainText('scratch')
 
+    // A click opens the task on the right, and an edit there saves by itself.
+    await row.click()
+    await expect(page.locator('.tasks-detail__heading')).toHaveText('s-1')
+    await expect(page.locator('button[type="submit"]')).toBeHidden()
+    await page.locator('input[aria-label="Name"]').fill('Fix the row now')
+    await expect(page.locator('.tasks-detail__saved')).toBeVisible()
+    await expect(row).toContainText('s-1 Fix the row now')
+
     // The installed tool finds the database from its own path, with no help from the environment.
     const steward = (...args: string[]): string => execFileSync('node', [join(configDir, 'bin', 'steward'), ...args], { encoding: 'utf8', env: TOOL_ENV })
-    expect(steward('task', 'show', 's-1')).toBe('s-1  [todo]  Fix the row\nProject: scratch\n\nIt is wrong.\n')
+    expect(steward('task', 'show', 's-1')).toBe('s-1  [todo]  Fix the row now\nProject: scratch\n\nIt is wrong.\n')
 
     // A write by the tool shows after the window gets focus again.
     steward('task', 'update', '1', '--status', 'in-progress')
@@ -40,6 +48,7 @@ test('a task added on the Tasks page is read by the steward tool and starts a wo
     await expect(worktree).toBeVisible()
 
     // Work that starts from a todo task moves it to in progress.
+    await page.locator('.tasks-page__header button', { hasText: 'New Task' }).click()
     await page.locator('input[aria-label="Name"]').fill('Second')
     await page.locator('button[type="submit"]').click()
     const second = page.locator('[data-testid="task-2"]')
