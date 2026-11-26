@@ -605,6 +605,18 @@ describe('worktrees:create', () => {
     expect(seeds).toHaveLength(2)
   })
 
+  it('sends a prompt worktree its prompt with Enter, kept as a paste if a key comes first', async () => {
+    await writeWorkspaces([{ id: 'parent', name: 'repo', path: join(home, 'repo') }])
+    await mkdir(join(home, 'repo', '.git'), { recursive: true })
+    const seeds: unknown[][] = []
+    const sessions = { ...fakeSessions(), seed: (...args: unknown[]) => seeds.push(args) } as unknown as SessionManager
+    registerWorktreeHandlers(sessions, async () => {}, () => {}, unsaved)
+
+    await handlers.get('worktrees:create')!({}, 'parent', { kind: 'prompt', name: 'ember', contents: 'do the thing' }, '', true, false)
+
+    expect(seeds.map(([, ...rest]) => rest)).toEqual([['do the thing', true, 'paste']])
+  })
+
   it('refuses a name an archived worktree holds, and sends nothing', async () => {
     await writeWorkspaces([
       { id: 'parent', name: 'repo', path: join(home, 'repo') },

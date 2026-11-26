@@ -248,7 +248,7 @@ function realPath(path: string): string {
 export class SessionManager {
   private readonly sessions = new Map<string, Session>()
   /** Prompts waiting for their workspace's Claude TUI, keyed by workspace id — see `seed`. */
-  private readonly seeds = new Map<string, { text: string; submit: boolean }>()
+  private readonly seeds = new Map<string, { text: string; submit: boolean; onKey: 'drop' | 'paste' }>()
   /** Real paths of adopted worktrees whose `handover.md` is still to be picked up — see `expectHandover`. */
   private readonly handovers = new Set<string>()
   /** Workspaces whose handover check is still running; `forgetSeed` cancels one. */
@@ -362,20 +362,22 @@ export class SessionManager {
   }
 
   /**
-   * Pre-types `text`, unsubmitted, into the workspace's Claude pane once its TUI is up. A new
+   * Pre-types `text` into the workspace's Claude pane once its TUI is up. A new
    * worktree has no session yet — it opens when the renderer selects it — so the text waits here,
    * and a restart or an `evictWorkspace` before delivery delivers it to the next pane — a settings
-   * change evicts and respawns. Only `forgetSeed` drops it. It goes in as a bracketed paste, so the
-   * prompt's own newlines insert rather than submit, and its control characters are stripped so it
-   * cannot end that paste early and type keys of its own. `submit` presses Enter after it.
+   * change evicts and respawns. Only `forgetSeed` and a key typed first (`typed`) drop it. It goes
+   * in as a bracketed paste, so the prompt's own newlines insert rather than submit, and its control
+   * characters are stripped so it cannot end that paste early and type keys of its own. `submit` presses Enter after it. `onKey`
+   * is what a key typed first does to a submitted seed (`typed`): `drop` it, or `paste` it unsubmitted,
+   * for text the reader wrote and must not lose.
    */
-  seed(workspaceID: string, text: string, submit = false): void {
+  seed(workspaceID: string, text: string, submit = false, onKey: 'drop' | 'paste' = 'drop'): void {
     const cleaned = text
       .replace(/\r\n?/g, '\n')
       .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '')
       .replace(/\n+$/, '')
     if (cleaned.trim() === '') return
-    this.seeds.set(workspaceID, { text: cleaned, submit })
+    this.seeds.set(workspaceID, { text: cleaned, submit, onKey })
     const pane = this.sessions.get(workspaceID)?.panes.claude
     if (pane !== undefined) this.deliverSeed(workspaceID, pane)
   }
@@ -407,9 +409,9 @@ export class SessionManager {
    * also arrive through `write`. The first one after a wrapped or remote claude line ran is what marks the
    * launch, so a pane opened and left without a word does not make the next one `--continue`. A
    * dead pane's keys reach no process — its ⏎ is the restart — so they mark nothing, and call off
-   * nothing. A live claude pane's key also calls off a handover check still running, and a submitted
-   * seed not yet sent: the reader has started talking, and a submit would send their half-typed line
-   * with it. The one exception is a key that answers Claude's folder trust dialog — Enter, ↑, ↓ or
+   * nothing. A live claude pane's key also calls off a handover check still running, and the submit
+   * of a seed not yet sent: the reader has started talking, and a submit would send their
+   * half-typed line with it. The seed goes too, unless its `onKey` is `paste`. The one exception is a key that answers Claude's folder trust dialog — Enter, ↑, ↓ or
    * `1` — since that is how the reader lets the seed through. `data` is the key's text.
    */
   typed(key: SessionKey, data = ''): void {
@@ -420,7 +422,11 @@ export class SessionManager {
     if (parsed.pane === 'claude') {
       if (!TRUST_DIALOG_KEYS.has(data)) {
         this.pendingHandovers.delete(parsed.workspaceID)
-        if (this.seeds.get(parsed.workspaceID)?.submit === true) this.seeds.delete(parsed.workspaceID)
+        const seed = this.seeds.get(parsed.workspaceID)
+        if (seed?.submit === true) {
+          if (seed.onKey === 'paste') seed.submit = false
+          else this.seeds.delete(parsed.workspaceID)
+        }
       }
     }
     if (!pane.marksLaunch) return

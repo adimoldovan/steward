@@ -118,7 +118,7 @@ interface Harness {
     evictedSessions: string[]
     evictedState: string[]
     deletedLogs: string[]
-    seededInput: { id: string; contents: string }[]
+    seededInput: { id: string; contents: string; submit: boolean }[]
     ensured: { id: string; sessionID: string }[]
     seeded: { id: string; sessionID: string }[]
     removedSpaces: string[]
@@ -252,7 +252,7 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
       rec.evictedState.push(id)
       events.push('evictPersistedState')
     },
-    seedClaudeInput: (target, contents) => rec.seededInput.push({ id: target.id, contents }),
+    seedClaudeInput: (target, contents, submit) => rec.seededInput.push({ id: target.id, contents, submit }),
     async confirmPermanentDelete(id) {
       rec.confirms.push(id)
       events.push('confirm')
@@ -764,7 +764,7 @@ describe('blank creation', () => {
     await flows.openPromptInWorktree('alpha', 'do the thing', repo)
 
     const child = store.list[1] as Workspace
-    expect(rec.seededInput).toEqual([{ id: child.id, contents: 'do the thing' }])
+    expect(rec.seededInput).toEqual([{ id: child.id, contents: 'do the thing', submit: true }])
   })
 
   it('does not seed a prompt the creation never delivered', async () => {
@@ -911,7 +911,16 @@ describe('createWorktree', () => {
     expect(created).toEqual([store.list[1]?.id])
   })
 
-  it('seeds the prompt into a reused plain worktree rather than dropping what was typed', async () => {
+  it('submits the prompt to a new plain worktree', async () => {
+    const notes = workspace({ id: 'notes' })
+    const { flows, store, rec } = harness([notes])
+
+    await flows.createWorktree({ kind: 'prompt', name: 'outline', contents: 'Draft it' }, '', notes)
+
+    expect(rec.seededInput).toEqual([{ id: store.list[1]?.id, contents: 'Draft it', submit: true }])
+  })
+
+  it('pastes the prompt into a reused plain worktree, unsubmitted, rather than dropping what was typed', async () => {
     const notes = workspace({ id: 'notes' })
     const { flows, store, rec } = harness([notes])
 
@@ -920,7 +929,7 @@ describe('createWorktree', () => {
     await flows.createWorktree({ kind: 'prompt', name: 'outline', contents: 'Draft it' }, '', notes)
 
     expect(store.list).toHaveLength(2)
-    expect(rec.seededInput).toEqual([{ id: child.id, contents: 'Draft it' }])
+    expect(rec.seededInput).toEqual([{ id: child.id, contents: 'Draft it', submit: false }])
   })
 
   it('reports rather than dropping a PR or Existing source aimed at a non-git workspace', async () => {

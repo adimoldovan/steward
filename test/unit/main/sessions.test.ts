@@ -1461,6 +1461,17 @@ describe('seeding a prompt', () => {
     expect(claudePty(recorded).writes).toEqual(['claude\n'])
   })
 
+  it('pastes a submitted seed it must keep, unsubmitted, when a key is typed before the TUI is up', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    claudePty(recorded).emit('% \u001b[?2004h')
+    manager.seed('a', 'fix the bug', true, 'paste')
+    manager.typed(sessionKey('a', 'claude'), 'c')
+    claudePty(recorded).emit(READY)
+    expect(claudePty(recorded).writes).toEqual(['claude\n', pasted('fix the bug')])
+  })
+
   it('marks a wrapped launch when it submits a seed, so the next launch continues that conversation', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})

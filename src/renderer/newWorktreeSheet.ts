@@ -291,7 +291,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     h('label', { class: 'new-worktree-sheet__label' }, 'Name'),
     promptNameInput,
     promptNameLabelEl,
-    h('div', { class: 'new-worktree-sheet__hint' }, 'The prompt is pre-typed into Claude — press Enter to run it.'),
+    h('div', { class: 'new-worktree-sheet__hint' }, 'Steward sends the prompt to Claude when the worktree opens.'),
   )
 
   // ---- Existing tab ----

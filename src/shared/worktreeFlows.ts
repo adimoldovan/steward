@@ -148,8 +148,8 @@ export interface WorktreeFlowDeps {
   deleteActivityLog(path: string): Promise<void>
   /** Reclaim the persisted pane layout and open tabs — permanent delete only, never archive. */
   evictPersistedState(id: string): void
-  /** Pre-type the prompt, unsubmitted, into the worktree's Claude pane. */
-  seedClaudeInput(workspace: Workspace, contents: string): void
+  /** Paste the prompt into the worktree's Claude pane, and with `submit` press Enter after it. */
+  seedClaudeInput(workspace: Workspace, contents: string, submit: boolean): void
   /** The interactive permanent delete's confirmation, unsaved buffers included. The purge never calls it. */
   confirmPermanentDelete(id: string): Promise<boolean>
 
@@ -393,9 +393,9 @@ export class WorktreeFlows {
   /**
    * Every source a non-git workspace can offer becomes a named plain worktree. There is no branch to
    * make, so blank and prompt use the typed name and an issue uses its `worktreeName`; the prompt is
-   * pre-typed into the pane exactly as the git path does — including when the name resolves to a
-   * worktree that already exists, whose pane may well be running, since delivering the prompt into a
-   * live Claude beats dropping what the user typed.
+   * sent to the pane exactly as the git path does. When the name resolves to a worktree that already
+   * exists, the prompt is pasted there but not submitted: its pane may hold a conversation under
+   * way, and pasting beats dropping what the user typed.
    */
   private async createPlainWorktree(
     source: NewWorktreeSource,
@@ -425,8 +425,12 @@ export class WorktreeFlows {
         return unhandled
       }
     }
-    const child = await this.addPlainWorktree(name, folder, parent, background, source.kind === 'issue' ? onCreated : undefined)
-    if (child !== null && source.kind === 'prompt') this.deps.seedClaudeInput(child, source.contents)
+    let created = false
+    const child = await this.addPlainWorktree(name, folder, parent, background, (made) => {
+      created = true
+      if (source.kind === 'issue') onCreated?.(made)
+    })
+    if (child !== null && source.kind === 'prompt') this.deps.seedClaudeInput(child, source.contents, created)
   }
 
   /** The sheet's Blank tab, and the ⇧-click quick path with a generated name. A generated name is
@@ -442,9 +446,8 @@ export class WorktreeFlows {
   }
 
   /**
-   * The sheet's Prompt tab: create the worktree, then pre-type the prompt — unsubmitted — into its
-   * Claude pane, so the user reviews it and presses Enter. That seed is the sole delivery; no file
-   * is written into the worktree.
+   * The sheet's Prompt tab: create the worktree, then send the prompt to its Claude pane. That seed
+   * is the sole delivery; no file is written into the worktree.
    */
   async openPromptInWorktree(
     name: string,
@@ -454,7 +457,7 @@ export class WorktreeFlows {
   ): Promise<void> {
     await this.runWorktreeCreation(parent, async (parent) => {
       const child = await this.addGitWorktree(name, parent, true, background)
-      if (child !== null) this.deps.seedClaudeInput(child, contents)
+      if (child !== null) this.deps.seedClaudeInput(child, contents, true)
     })
   }
 

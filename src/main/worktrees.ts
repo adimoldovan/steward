@@ -433,7 +433,7 @@ export function registerWorktreeHandlers(
       // browser guests. Here rather than at the call site, so both delete routes get it.
       broadcast('workspaces:evicted', id)
     },
-    seedClaudeInput: (workspace, contents) => sessions.seed(workspace.id, contents),
+    seedClaudeInput: (workspace, contents, submit) => sessions.seed(workspace.id, contents, submit, 'paste'),
     // The fourth guard on the one gate: this prompt asks about the same buffers the quit
     // guard does, so the two must never stand open together. A held gate answers `false`, which the
     // flow reads as a decline and deletes nothing. The forced purge never gets here.
