@@ -26,4 +26,6 @@ export interface TerminalState {
   working: string[]
   /** Workspace ids whose Claude finished while the workspace was not in the foreground. */
   done: string[]
+  /** What Claude last said it asks or does, by workspace id. Only for a workspace in one of the three lists above. */
+  messages: Record<string, string>
 }

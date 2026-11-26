@@ -27,6 +27,7 @@ function pullRequest(overrides: Partial<WorktreePullRequest> = {}): WorktreePull
 function details(overrides: Partial<WorktreeHoverDetails> = {}): WorktreeHoverDetails {
   return {
     name: 'fix-thing',
+    claudeMessage: null,
     branch: 'fix/the-thing',
     pullRequest: pullRequest(),
     checkCounts: null,
@@ -52,6 +53,13 @@ describe('checkSummary', () => {
 })
 
 describe('worktreeHoverSheet', () => {
+  it('shows what Claude reported as text, and no Claude section without it', () => {
+    const el = worktreeHoverSheet(details({ claudeMessage: 'answer: <img src=x onerror=alert(1)> red or blue?' }))
+    expect(text(el, '.worktree-sheet__claude')).toBe('answer: <img src=x onerror=alert(1)> red or blue?')
+    expect(el.querySelector('img')).toBeNull()
+    expect(worktreeHoverSheet(details()).querySelector('.worktree-sheet__claude')).toBeNull()
+  })
+
   it('names the worktree, its branch and the pull request the issue asks for', () => {
     const el = worktreeHoverSheet(
       details({

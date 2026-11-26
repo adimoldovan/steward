@@ -118,6 +118,7 @@ export class SidebarView implements View {
   private attentionWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private workingWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private doneWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
+  private claudeMessages: Readonly<Record<string, string>> = {}
   /** Whether a `terminals:state` push has landed, which makes the catch-up read's answer stale. */
   private sawTerminalPush = false
   private selection: string | null = null
@@ -279,6 +280,7 @@ export class SidebarView implements View {
     this.attentionWorkspaceIDs = new Set(state.attention)
     this.workingWorkspaceIDs = new Set(state.working)
     this.doneWorkspaceIDs = new Set(state.done)
+    this.claudeMessages = state.messages
     this.rebuild()
   }
 
@@ -921,6 +923,7 @@ export class SidebarView implements View {
       anchor,
       details: {
         name: workspace.name,
+        claudeMessage: this.claudeMessages[id] ?? null,
         branch: this.branches[id] ?? null,
         pullRequest: this.shownPullRequestFor(id),
         checkCounts: poll?.checkCounts ?? null,

@@ -1106,6 +1106,7 @@
   font-weight: 600;
 }
 
+.worktree-sheet__claude,
 .worktree-sheet__pr-title {
   overflow-wrap: anywhere;
 }

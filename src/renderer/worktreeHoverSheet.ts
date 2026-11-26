@@ -5,7 +5,7 @@ import { PULL_REQUEST_STATE_LABEL, type WorktreePullRequest } from '../shared/wo
 
 /**
  * The details card a worktree row shows on a long hover (g-106): branch, pull request, author,
- * state, the check tally and the reviewers.
+ * state, the check tally and the reviewers. Above them, what Claude last reported (g-121).
  *
  * It reads only what the sidebar already holds — the branch cache, the discovered PR and the CI
  * poll — and asks for nothing of its own. Hovering a row therefore costs no `gh` call, however many
@@ -28,6 +28,8 @@ export interface WorktreeHoverDetails {
    *  would say nothing — the name is the one piece of identity that row never carries. A plain
    *  worktree's row does show it, since its folder is its parent's. */
   readonly name: string
+  /** What Claude last said it asks or does (g-121). It comes from terminal output: text only, never markup. */
+  readonly claudeMessage: string | null
   /** `null` before the branch cache answers, or for a worktree with no branch of its own. */
   readonly branch: string | null
   readonly pullRequest: WorktreePullRequest | null
@@ -133,6 +135,7 @@ export function worktreeHoverSheet(details: WorktreeHoverDetails): HTMLElement {
     'div',
     { class: 'worktree-sheet', role: 'tooltip' },
     h('div', { class: 'worktree-sheet__name' }, details.name),
+    details.claudeMessage === null ? null : section('Claude', h('div', { class: 'worktree-sheet__claude' }, details.claudeMessage)),
     section('Branch', h('div', { class: 'worktree-sheet__branch' }, details.branch ?? 'No branch')),
     details.pullRequest === null
       ? section('Pull request', h('div', { class: 'worktree-sheet__empty' }, 'None'))

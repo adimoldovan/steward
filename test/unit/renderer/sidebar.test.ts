@@ -240,7 +240,7 @@ function stubApi(overrides: {
       restart: () => Promise.resolve(true),
       setForeground: () => {},
       stop: () => {},
-      state: overrides.terminalState ?? (() => Promise.resolve({ running: [], attention: [], working: [], done: [] })),
+      state: overrides.terminalState ?? (() => Promise.resolve({ running: [], attention: [], working: [], done: [], messages: {} })),
       onData: () => () => {},
       onExit: () => () => {},
       onState: (cb) => {
@@ -478,11 +478,11 @@ describe('SidebarView', () => {
     await sidebar.ready
     expect(sidebar.el.querySelector('.sidebar-fold--attention')).toBeNull()
 
-    pushState({ running: [], attention: ['a1'], working: [], done: [] })
+    pushState({ running: [], attention: ['a1'], working: [], done: [], messages: {} })
     expect(sidebar.el.querySelector('.sidebar-fold--attention')).not.toBeNull()
 
     // The control: the mark goes when the bell does, rather than sticking on the reused row.
-    pushState({ running: [], attention: [], working: [], done: [] })
+    pushState({ running: [], attention: [], working: [], done: [], messages: {} })
     expect(sidebar.el.querySelector('.sidebar-fold--attention')).toBeNull()
     sidebar.dispose()
   })
@@ -495,24 +495,24 @@ describe('SidebarView', () => {
     vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
     const sidebar = newSidebar(() => {})
     await sidebar.ready
-    pushState({ running: ['a', 'a1'], attention: [], working: [], done: [] })
+    pushState({ running: ['a', 'a1'], attention: [], working: [], done: [], messages: {} })
     const top = sidebar.el.querySelector('.sidebar-row--workspace')!
     const worktree = sidebar.el.querySelector('.sidebar-row--worktree')!
     expect(top.classList.contains('sidebar-row--working')).toBe(false)
 
-    pushState({ running: ['a', 'a1'], attention: [], working: ['a', 'a1'], done: [] })
+    pushState({ running: ['a', 'a1'], attention: [], working: ['a', 'a1'], done: [], messages: {} })
     expect(sidebar.el.querySelector('.sidebar-row--workspace')).toBe(top)
     expect(sidebar.el.querySelector('.sidebar-row--worktree')).toBe(worktree)
     expect(top.classList.contains('sidebar-row--working')).toBe(true)
     expect(worktree.classList.contains('sidebar-row--working')).toBe(true)
     expect(worktree.querySelector('.sidebar-row-spinner')).toBeNull()
 
-    pushState({ running: ['a', 'a1'], attention: ['a'], working: ['a1'], done: [] })
+    pushState({ running: ['a', 'a1'], attention: ['a'], working: ['a1'], done: [], messages: {} })
     const rebuilt = sidebar.el.querySelector('.sidebar-row--workspace')!
     expect(rebuilt).not.toBe(top)
     expect(rebuilt.classList.contains('sidebar-row--working')).toBe(false)
 
-    pushState({ running: ['a', 'a1'], attention: [], working: ['a'], done: [] })
+    pushState({ running: ['a', 'a1'], attention: [], working: ['a'], done: [], messages: {} })
     expect(sidebar.el.querySelector('.sidebar-row--workspace')!.classList.contains('sidebar-row--working')).toBe(true)
     sidebar.dispose()
   })
@@ -850,7 +850,7 @@ describe('SidebarView', () => {
         'steward',
         stubApi({
           read: () => Promise.resolve({ ok: true, workspaces: fixture() }),
-          terminalState: () => Promise.resolve({ running: ['a'], attention: [], working: [], done: [] }),
+          terminalState: () => Promise.resolve({ running: ['a'], attention: [], working: [], done: [], messages: {} }),
         }),
       )
       const sidebar = newSidebar(() => {})
@@ -875,10 +875,10 @@ describe('SidebarView', () => {
       const sidebar = newSidebar(() => {})
       await sidebar.ready
 
-      pushState({ running: ['a'], attention: [], working: [], done: [] })
+      pushState({ running: ['a'], attention: [], working: [], done: [], messages: {} })
       expect(nameClass(sidebar, 0)).toContain('name-running')
 
-      answer({ running: [], attention: [], working: [], done: [] })
+      answer({ running: [], attention: [], working: [], done: [], messages: {} })
       await Promise.resolve()
       await Promise.resolve()
 
@@ -890,14 +890,14 @@ describe('SidebarView', () => {
       const sidebar = await loaded()
       expect(nameClass(sidebar, 0)).toContain('name-idle')
 
-      pushState({ running: ['a'], attention: [], working: [], done: [] })
+      pushState({ running: ['a'], attention: [], working: [], done: [], messages: {} })
       expect(nameClass(sidebar, 0)).toContain('name-running')
 
       // Attention wins over running, and the workspace is both at the end of a turn.
-      pushState({ running: ['a'], attention: ['a'], working: [], done: [] })
+      pushState({ running: ['a'], attention: ['a'], working: [], done: [], messages: {} })
       expect(nameClass(sidebar, 0)).toContain('name-attention')
 
-      pushState({ running: [], attention: [], working: [], done: [] })
+      pushState({ running: [], attention: [], working: [], done: [], messages: {} })
       expect(nameClass(sidebar, 0)).toContain('name-idle')
       sidebar.dispose()
     })
@@ -906,7 +906,7 @@ describe('SidebarView', () => {
       const sidebar = await loaded()
       expect(sidebar.el.querySelector('.sidebar-row--group .sidebar-row__label')!.className).toContain('name-idle')
 
-      pushState({ running: [], attention: ['a'], working: [], done: [] })
+      pushState({ running: [], attention: ['a'], working: [], done: [], messages: {} })
 
       expect(sidebar.el.querySelector('.sidebar-row--group .sidebar-row__label')!.className).toContain(
         'name-attention',
@@ -916,10 +916,10 @@ describe('SidebarView', () => {
 
     it('reuses the row elements when a state push changes nothing', async () => {
       const sidebar = await loaded()
-      pushState({ running: ['a'], attention: [], working: [], done: [] })
+      pushState({ running: ['a'], attention: [], working: [], done: [], messages: {} })
       const before = [...sidebar.el.querySelectorAll('.sidebar-row')]
 
-      pushState({ running: ['a'], attention: [], working: [], done: [] })
+      pushState({ running: ['a'], attention: [], working: [], done: [], messages: {} })
 
       const after = [...sidebar.el.querySelectorAll('.sidebar-row')]
       expect(after).toHaveLength(before.length)
@@ -931,7 +931,7 @@ describe('SidebarView', () => {
       const sidebar = await loaded()
       const before = [...sidebar.el.querySelectorAll('.sidebar-row')]
 
-      pushState({ running: ['a1'], attention: [], working: [], done: [] })
+      pushState({ running: ['a1'], attention: [], working: [], done: [], messages: {} })
 
       const after = [...sidebar.el.querySelectorAll('.sidebar-row')]
       expect(after[0]).toBe(before[0])
@@ -944,7 +944,7 @@ describe('SidebarView', () => {
     it('keeps the rows in the exact expected order after a reconcile', async () => {
       const sidebar = await loaded()
 
-      pushState({ running: ['b'], attention: ['a1'], working: [], done: [] })
+      pushState({ running: ['b'], attention: ['a1'], working: [], done: [], messages: {} })
 
       expect(rowLabels(sidebar)).toEqual(['Work (1)', 'alpha', 'fix', 'beta'])
       expect([...sidebar.el.querySelectorAll('.sidebar-row')].map((row) => row.className)).toEqual([
@@ -960,7 +960,7 @@ describe('SidebarView', () => {
       const sidebar = await loaded()
       sidebar.dispose()
 
-      pushState({ running: ['a'], attention: [], working: [], done: [] })
+      pushState({ running: ['a'], attention: [], working: [], done: [], messages: {} })
 
       expect(sidebar.el.querySelectorAll('.sidebar-row')).toHaveLength(0)
     })
@@ -1168,7 +1168,7 @@ describe('SidebarView state filter', () => {
 
   it('shows active and idle at launch and hides parked, and each pick toggles one state', async () => {
     const sidebar = await sidebarWith(three(), [], () => {}, null)
-    pushState({ running: ['a'], attention: [], working: [], done: [] })
+    pushState({ running: ['a'], attention: [], working: [], done: [], messages: {} })
     const button = sidebar.el.querySelector('.sidebar-filter') as HTMLElement
 
     // `aria-pressed` is asserted both ways because the stylesheet's lit chip hangs off it too.
@@ -1189,7 +1189,7 @@ describe('SidebarView state filter', () => {
 
   it('says why the sidebar is blank when the filter hides every row, and offers the way out', async () => {
     const sidebar = await sidebarWith(three(), [], () => {}, ['active'])
-    pushState({ running: [], attention: [], working: [], done: [] })
+    pushState({ running: [], attention: [], working: [], done: [], messages: {} })
     expect(rowLabels(sidebar)).toEqual([])
     const empty = sidebar.el.querySelector('.sidebar-empty')
     expect(empty).not.toBeNull()
@@ -1205,12 +1205,12 @@ describe('SidebarView state filter', () => {
 
   it('leaves the panel out while some row survives the filter', async () => {
     const sidebar = await sidebarWith(three(), [], () => {}, ['active'])
-    pushState({ running: ['a'], attention: [], working: [], done: [] })
+    pushState({ running: ['a'], attention: [], working: [], done: [], messages: {} })
     expect(rowLabels(sidebar)).toEqual(['a'])
     expect(sidebar.el.querySelector('.sidebar-empty')).toBeNull()
 
     // The last running workspace exits: the panel appears without the filter being touched.
-    pushState({ running: [], attention: [], working: [], done: [] })
+    pushState({ running: [], attention: [], working: [], done: [], messages: {} })
     expect(sidebar.el.querySelector('.sidebar-empty')).not.toBeNull()
     sidebar.dispose()
   })
@@ -1321,7 +1321,7 @@ describe('SidebarView reordering', () => {
 
     // Running, so the filter keeps every row on screen: the refusal is the draggability, not the
     // rows disappearing.
-    pushState({ running: ['a', 'b', 'c'], attention: [], working: [], done: [] })
+    pushState({ running: ['a', 'b', 'c'], attention: [], working: [], done: [], messages: {} })
     sidebar.setShownStates(["active"])
     stubRects(sidebar)
     expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, null, null, null])
@@ -2702,6 +2702,20 @@ describe('the worktree hover sheet', () => {
     expect([...sheet()!.querySelectorAll('.worktree-sheet__badge')].map((badge) => badge.textContent)).toEqual(['Open', 'Draft'])
     expect(sheet()?.querySelector('.worktree-sheet__checks')?.textContent).toBe('6/6 checks')
     expect([...sheet()!.querySelectorAll('.worktree-sheet__reviewer')].map((chip) => chip.textContent)).toEqual(['bobapproved', 'carolpending'])
+    sidebar.dispose()
+  })
+
+  it('shows what Claude reported, and follows a new report while the card is open', async () => {
+    const sidebar = await open()
+    vi.useFakeTimers()
+    pushState({ running: ['a1'], attention: ['a1'], working: [], done: [], messages: { a1: 'answer: red or blue?' } })
+    hover(sidebar, '.sidebar-row--worktree')
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()?.querySelector('.worktree-sheet__claude')?.textContent).toBe('answer: red or blue?')
+
+    pushState({ running: ['a1'], attention: [], working: [], done: [], messages: {} })
+    expect(sheet()).not.toBeNull()
+    expect(sheet()?.querySelector('.worktree-sheet__claude')).toBeNull()
     sidebar.dispose()
   })
 

@@ -18,6 +18,17 @@ export interface StatusScan {
   queried: boolean
   /** The last state in the chunk, or `null` when it has none. */
   state: AgentState | null
+  /** The text that came with `state`: Claude's question, or a note on what it does. */
+  message: string | null
+}
+
+/** Claude Code's own limit for `msg=`. */
+const MAX_MESSAGE_LENGTH = 2048
+
+/** Terminal output is not trusted: no escape sequence, text-direction override or megabyte of base64 may reach the UI. */
+function decodeMessage(encoded: string): string | null {
+  const text = Buffer.from(encoded, 'base64').toString('utf8').replace(/[\p{Cc}‪-‮⁦-⁩]+/gu, ' ').trim()
+  return text === '' ? null : [...text].slice(0, MAX_MESSAGE_LENGTH).join('')
 }
 
 /**
@@ -25,21 +36,25 @@ export interface StatusScan {
  * background task, and says nothing about the session. A session state this does not show (`clear`
  * when Claude quits, `error` when a turn fails, any future one) must still replace the old mark.
  */
-function sessionState(payload: string): AgentState | null {
+function sessionReport(payload: string): Pick<StatusScan, 'state' | 'message'> | null {
   const fields = payload.split(':')
   const state = fields[0]?.startsWith('state=') === true ? fields[0].slice('state='.length) : null
   if (state === null || fields.some((field) => field.startsWith('id='))) return null
-  return state === 'working' || state === 'blocked' || state === 'done' ? state : 'idle'
+  const encoded = fields.find((field) => field.startsWith('msg='))?.slice('msg='.length)
+  return {
+    state: state === 'working' || state === 'blocked' || state === 'done' ? state : 'idle',
+    message: encoded === undefined ? null : decodeMessage(encoded),
+  }
 }
 
 export function scanProgramStatus(carry: string, data: string): StatusScan {
   const text = carry + data
   let queried = false
-  let state: AgentState | null = null
+  let report: Pick<StatusScan, 'state' | 'message'> = { state: null, message: null }
   for (const [, payload = ''] of text.matchAll(STATUS_SEQUENCE)) {
     if (payload.startsWith('?')) queried = true
-    state = sessionState(payload) ?? state
+    report = sessionReport(payload) ?? report
   }
   const partial = PARTIAL_OSC.exec(text)?.[0] ?? ''
-  return { carry: partial.length > MAX_CARRY ? '' : partial, queried, state }
+  return { carry: partial.length > MAX_CARRY ? '' : partial, queried, ...report }
 }

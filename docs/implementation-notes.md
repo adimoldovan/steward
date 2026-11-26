@@ -94,8 +94,12 @@ ESC ] 7501 ; state=working:app=claude-code BEL          or blocked, done, idle
 ```
 
 Claude reports nothing until it gets the answer. `SessionManager` answers from the main process, so
-a pane that no view shows still gets it. A report can also carry `kind=`, `progress=`, and base64
-`title=` and `msg=`, which Steward does not read. It treats every `blocked` as a need for attention.
+a pane that no view shows still gets it. A report can also carry `kind=`, `progress=` and base64
+`title=`, which Steward does not read. It treats every `blocked` as a need for attention.
+
+A report can carry base64 `msg=`: the question Claude asks, or a note on what it does. The worktree
+hover card shows it while the row has a mark. It is terminal output, so `programStatus.ts` removes
+control characters and text-direction overrides and cuts it at 2048 characters, and the card draws it as text.
 
 A report with `id=` is about one background task, not the session, so Steward ignores it. Any other
 session state, such as `clear` when Claude quits or `error` when a turn fails, removes the mark.

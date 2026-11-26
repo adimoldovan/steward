@@ -49,7 +49,7 @@ function stubApi(): StewardApi {
       stop: () => {},
       onData: () => () => {},
       onExit: () => () => {},
-      state: () => Promise.resolve({ running: [], attention: [], working: [], done: [] }),
+      state: () => Promise.resolve({ running: [], attention: [], working: [], done: [], messages: {} }),
       onState: () => () => {},
     },
     worktrees: {

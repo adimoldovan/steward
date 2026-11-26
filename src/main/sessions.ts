@@ -140,6 +140,8 @@ interface Pane {
   marksLaunch: boolean
   /** What this pane's Claude last reported. `null` when it has reported nothing that needs showing. */
   agentState: Exclude<AgentState, 'idle'> | null
+  /** The text of the report that set `agentState`. Stale once `agentState` is `null`, so read it only beside one. */
+  agentMessage: string | null
   statusCarry: string
   lastStatusReplyAt: number
 }
@@ -162,6 +164,7 @@ function newPane(): Pane {
     carry: '',
     marksLaunch: false,
     agentState: null,
+    agentMessage: null,
     statusCarry: '',
     lastStatusReplyAt: 0,
   }
@@ -260,7 +263,7 @@ export class SessionManager {
    */
   private readonly attached = new Set<SessionKey>()
   private foreground: string | null = null
-  private published: TerminalState = { running: [], attention: [], working: [], done: [] }
+  private published: TerminalState = { running: [], attention: [], working: [], done: [], messages: {} }
   private dataListener: ((key: SessionKey, data: string) => void) | null = null
   private exitListener: ((key: SessionKey, exitCode: number) => void) | null = null
   private openedListener: ((workspaceID: string) => void) | null = null
@@ -530,12 +533,14 @@ export class SessionManager {
   }
 
   state(): TerminalState {
-    const state: TerminalState = { running: [], attention: [], working: [], done: [] }
+    const state: TerminalState = { running: [], attention: [], working: [], done: [], messages: {} }
     for (const [id, session] of this.sessions) {
       if (this.isRunning(id)) state.running.push(id)
       const agentState = session.panes.claude.agentState
-      if (agentState === 'blocked') state.attention.push(id)
-      else if (agentState !== null) state[agentState].push(id)
+      if (agentState === null) continue
+      state[agentState === 'blocked' ? 'attention' : agentState].push(id)
+      const message = session.panes.claude.agentMessage
+      if (message !== null) state.messages[id] = message
     }
     return state
   }
@@ -682,7 +687,7 @@ export class SessionManager {
   }
 
   private trackStatus(workspaceID: string, pane: Pane, pty: PtyLike, data: string): void {
-    const { carry, queried, state } = scanProgramStatus(pane.statusCarry, data)
+    const { carry, queried, state, message } = scanProgramStatus(pane.statusCarry, data)
     pane.statusCarry = carry
     if (queried && Date.now() - pane.lastStatusReplyAt >= STATUS_REPLY_INTERVAL_MS) {
       pane.lastStatusReplyAt = Date.now()
@@ -691,6 +696,7 @@ export class SessionManager {
     if (state === null) return
     const seen = state === 'idle' || (state === 'done' && workspaceID === this.foreground)
     pane.agentState = seen ? null : state
+    pane.agentMessage = message
     this.publishIfChanged()
   }
 
@@ -701,7 +707,8 @@ export class SessionManager {
       sameSet(state.running, published.running) &&
       sameSet(state.attention, published.attention) &&
       sameSet(state.working, published.working) &&
-      sameSet(state.done, published.done)
+      sameSet(state.done, published.done) &&
+      JSON.stringify(state.messages) === JSON.stringify(published.messages)
     ) {
       return
     }

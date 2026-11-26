@@ -608,20 +608,41 @@ describe('Claude status reports', () => {
     const { manager, recorded } = opened()
     const claude = claudePty(recorded)
     claude.emit(report('working'))
-    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: ['a'], done: [] })
+    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: ['a'], done: [], messages: {} })
     claude.emit(report('blocked:kind=question:msg=YWJj'))
-    expect(manager.state()).toEqual({ running: ['a'], attention: ['a'], working: [], done: [] })
+    expect(manager.state()).toEqual({ running: ['a'], attention: ['a'], working: [], done: [], messages: { a: 'abc' } })
     claude.emit(report('done'))
-    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: ['a'] })
+    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: ['a'], messages: {} })
     claude.emit(report('idle'))
-    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: [] })
+    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: [], messages: {} })
+  })
+
+  it('publishes a new message for an unchanged state, and drops it with the mark', () => {
+    const { manager, recorded, published } = opened()
+    const claude = claudePty(recorded)
+    claude.emit(report('working:msg=b25l'))
+    claude.emit(report('working:msg=b25l'))
+    claude.emit(report('working:msg=dHdv'))
+    expect(published.map((state) => state.messages)).toEqual([{}, { a: 'one' }, { a: 'two' }])
+    claude.emit(report('idle:msg=dHdv'))
+    expect(manager.state().messages).toEqual({})
+    claude.emit(report('working'))
+    expect(manager.state().messages).toEqual({})
+  })
+
+  it('drops the message when the pane stops', () => {
+    const { manager, recorded } = opened()
+    claudePty(recorded).emit(report('blocked:msg=b25l'))
+    expect(manager.state().messages).toEqual({ a: 'one' })
+    manager.stop('a')
+    expect(manager.state().messages).toEqual({})
   })
 
   it('does not read a title update or a real bell as attention', () => {
     const { manager, recorded } = opened()
     claudePty(recorded).emit('\u001b]0;✳ Claude Code\u0007')
     claudePty(recorded).emit('\u0007')
-    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: [] })
+    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: [], messages: {} })
   })
 
   it('ignores a report from the shell pane', () => {
@@ -640,14 +661,14 @@ describe('Claude status reports', () => {
   it('takes the last report in a chunk', () => {
     const { manager, recorded } = opened()
     claudePty(recorded).emit(report('working') + report('blocked'))
-    expect(manager.state()).toMatchObject({ attention: ['a'], working: [], done: [] })
+    expect(manager.state()).toMatchObject({ attention: ['a'], working: [], done: [], messages: {} })
   })
 
   it.each(['clear', 'error:app=claude-code', 'hovering'])('removes the mark on %s', (state) => {
     const { manager, recorded } = opened()
     claudePty(recorded).emit(report('blocked'))
     claudePty(recorded).emit(`\u001b]7501;state=${state}\u0007`)
-    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: [] })
+    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: [], messages: {} })
   })
 
   it('does not read a background task report as the session state', () => {
@@ -725,7 +746,7 @@ describe('Claude status reports', () => {
     expect(published).toHaveLength(2)
     claudePty(recorded).emit(report('working'))
     expect(published).toHaveLength(3)
-    expect(published[2]).toEqual({ running: ['a'], attention: [], working: ['a'], done: [] })
+    expect(published[2]).toEqual({ running: ['a'], attention: [], working: ['a'], done: [], messages: {} })
   })
 })
 
@@ -792,7 +813,7 @@ describe('evictWorkspace', () => {
     manager.evictWorkspace('a')
 
     expect(published).toHaveLength(2)
-    expect(published[1]).toEqual({ running: [], attention: [], working: [], done: [] })
+    expect(published[1]).toEqual({ running: [], attention: [], working: [], done: [], messages: {} })
   })
 })
 
@@ -1018,8 +1039,8 @@ describe('stop', () => {
     manager.stop('a')
 
     expect(published).toEqual([
-      { running: ['a'], attention: [], working: [], done: [] },
-      { running: [], attention: [], working: [], done: [] },
+      { running: ['a'], attention: [], working: [], done: [], messages: {} },
+      { running: [], attention: [], working: [], done: [], messages: {} },
     ])
   })
 
