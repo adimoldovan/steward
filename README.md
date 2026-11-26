@@ -74,8 +74,9 @@ or hides each state; parked workspaces are hidden by default.
 
 ### Claude status
 
-A row's icon, logo or letter grows and shrinks while Claude works. Its name turns yellow when
-Claude needs an answer from you, and stays yellow until Claude moves on.
+A row's icon, logo or letter grows and shrinks while Claude works. If macOS Reduce Motion is on, it
+has an outline instead. Its name turns yellow when Claude needs an answer from you, and stays yellow
+until Claude moves on.
 
 ## Worktrees
 

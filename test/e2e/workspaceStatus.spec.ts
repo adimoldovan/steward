@@ -36,6 +36,11 @@ test('a worktree shows working, blocked and done from the status reports of its 
     await expect(row).toHaveClass(/sidebar-row--working/)
     await expect.poll(() => icon.evaluate((el) => el.getAnimations().length)).toBeGreaterThan(0)
     await expect(row.locator('.sidebar-row-spinner')).toHaveCount(0)
+    await expect(icon).toHaveCSS('outline-style', 'none')
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(icon).toHaveCSS('outline-style', 'solid')
+    await window.emulateMedia({ reducedMotion: 'no-preference' })
+    await expect(icon).toHaveCSS('outline-style', 'none')
 
     await window.keyboard.press('t')
     await expectPaneText(window, 'claude', 'TASK-SENT')
@@ -126,9 +131,21 @@ test('a top-level workspace pulses its letter box or its logo while Claude works
       el.prepend(logo)
     })
     await expect.poll(() => pulses('.sidebar-logo')).toBe(true)
+    await expect(row.locator('.sidebar-logo')).toHaveCSS('outline-style', 'none')
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(row.locator('.sidebar-logo')).toHaveCSS('outline-style', 'solid')
+    await window.emulateMedia({ reducedMotion: 'no-preference' })
     await row.evaluate((el) => el.querySelector('.sidebar-logo')?.remove())
 
+    await expect(row).toHaveCSS('outline-style', 'none', { pseudo: 'before' })
+    await window.emulateMedia({ reducedMotion: 'reduce' })
+    await expect.poll(() => pulses(null)).toBe(false)
+    await expect(row).toHaveCSS('outline-style', 'solid', { pseudo: 'before' })
+
+    // Still under Reduce Motion: the mark must go when the work ends.
     await window.keyboard.press('d')
+    await expect(row).toHaveCSS('outline-style', 'none', { pseudo: 'before' })
+    await window.emulateMedia({ reducedMotion: 'no-preference' })
     await expect.poll(() => pulses(null)).toBe(false)
   } finally {
     await close()

@@ -485,6 +485,11 @@
   .sidebar-row--workspace.sidebar-row--working::before,
   .sidebar-row--working .sidebar-logo {
     animation: none;
+    /* An outline takes no room, so the row does not shift. */
+    outline: 1px solid var(--accent);
+    outline-offset: 2px;
+    /* The worktree icon has no radius of its own; the letter box and the logo already have this one. */
+    border-radius: var(--radius-sm);
   }
 }
 
