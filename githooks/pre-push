@@ -11,5 +11,8 @@ if [ -n "$SKIP_CI" ]; then
 fi
 
 cd "$(git rev-parse --show-toplevel)"
+# In a linked worktree git exports GIT_DIR to this hook. The unit tests run `git init` and
+# `git config` in temporary folders, and with GIT_DIR set those commands change this repository.
+unset $(git rev-parse --local-env-vars)
 echo "pre-push: npm run ci"
 exec npm run ci
