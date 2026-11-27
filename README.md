@@ -63,6 +63,8 @@ A workspace command can have its own shortcut. Set it in the workspace settings.
   onto a group. Drag a group's header to move the whole group.
 - **Details.** Rest the pointer on a worktree row for one second to see what Claude asks or does,
   its branch, pull request, checks and reviewers.
+- **Pull request.** A workspace with a pull request opens on its Pull Request tab the first time
+  you select it. After that, it opens on the view you left.
 
 ### Active, idle and parked
 

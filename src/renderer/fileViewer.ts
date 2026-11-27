@@ -245,6 +245,12 @@ export class FileViewerView implements View {
   private readonly browserSessions = new Map<string, BrowserSession>()
   /** Which view each workspace was last on. A workspace with no entry is on its files. */
   private readonly specials = new Map<string, SpecialTab>()
+  /**
+   * The workspaces on a first visit that has shown no PR yet. One detected during the visit takes the
+   * view, unless the reader chose a view first. Kept apart from `specials`, so a wait is never read
+   * as a remembered view.
+   */
+  private readonly awaitsPullRequest = new Set<string>()
   /** The current workspace's PR URL as last seen, so only a change reaches `syncPullRequestBrowser`. */
   private pullRequestURL: string | null = null
   private readonly tabBar: TabBarView
@@ -383,6 +389,8 @@ export class FileViewerView implements View {
       if (workspace !== null) this.browserSession(workspace.id).browser.controller.updateDefaultURLIfUnloaded(resolvedBrowserURL(workspace))
       return
     }
+    // The wait ends with the visit, so only the workspace on screen is ever in the set.
+    if (this.workspace !== null) this.awaitsPullRequest.delete(this.workspace.id)
     this.answerConflict?.('cancel')
     // Before the store is let go of: the editor stashes the outgoing tab's view state into its
     // document, and should not be left pointing at a model in a store this view is no longer
@@ -408,6 +416,11 @@ export class FileViewerView implements View {
       this.pullRequestURL = this.options.pullRequests?.value[workspace.id]?.url ?? null
       if (this.pullRequestURL !== null) session.pullRequest.controller.updateDefaultURLIfUnloaded(this.pullRequestURL)
       const existing = this.stores.get(workspace.id)
+      // No store yet means a first show, which opens on the PR.
+      if (existing === undefined) {
+        if (this.pullRequestURL === null) this.awaitsPullRequest.add(workspace.id)
+        else this.specials.set(workspace.id, 'pullRequest')
+      }
       // Only the workspace on screen is watched, so a returning one's buffers missed every edit made
       // while it was away. Clean ones re-read; dirty ones are left alone, as on any signal.
       existing?.reconcile({ paths: null, treeChanged: false, statusChanged: false, refsChanged: false })
@@ -647,6 +660,7 @@ export class FileViewerView implements View {
   private setSpecial(tab: SpecialTab | null): void {
     const id = this.workspace?.id
     if (id === undefined) return
+    this.awaitsPullRequest.delete(id)
     if (tab === null) this.specials.delete(id)
     else this.specials.set(id, tab)
   }
@@ -697,6 +711,10 @@ export class FileViewerView implements View {
     if (workspace === null) return
     const next = map[workspace.id]?.url ?? null
     const previous = this.pullRequestURL
+    // The PR view hides the editor and takes ⌘S, so a PR that arrives over unsaved edits stays a chip.
+    if (next !== null && this.awaitsPullRequest.delete(workspace.id) && !this.store?.dirtyPaths().length) {
+      this.specials.set(workspace.id, 'pullRequest')
+    }
     this.pullRequestURL = next
     syncPullRequestBrowser(this.browserSession(workspace.id).pullRequest.controller, previous, next)
     this.render()

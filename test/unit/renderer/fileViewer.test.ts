@@ -2024,6 +2024,8 @@ describe('FileViewerView Browser and Pull Request views', () => {
       'pullRequest',
       'browser',
     ])
+    chip(h.view, 'browser')!.click()
+    expect(h.view.specialTab).toBe('browser')
     chip(h.view, 'pullRequest')!.click()
     expect(h.view.specialTab).toBe('pullRequest')
     chip(h.view, 'browser')!.click()
@@ -2047,13 +2049,91 @@ describe('FileViewerView Browser and Pull Request views', () => {
 
   it('refuses the Pull Request view with no PR, and does not leave it pending either', async () => {
     const feed = pullRequestFeed()
-    const { h } = withBrowser({ pullRequests: feed })
+    const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } }, pullRequests: feed })
     h.view.show(workspace())
+    h.view.open('/root/a.ts')
     h.view.showSpecial('pullRequest')
     expect(h.view.specialTab).toBeNull()
-    // Arming one is `showPullRequestWhenDetected`'s job: a refused chip must not do it by the back door.
     feed.push({ w1: PR1 })
     expect(h.view.specialTab).toBeNull()
+  })
+
+  it('keeps the Browser the reader chose before the PR was detected', async () => {
+    const feed = pullRequestFeed()
+    const { h } = withBrowser({ pullRequests: feed })
+    h.view.show(workspace())
+    h.view.showSpecial('browser')
+    feed.push({ w1: PR1 })
+    expect(h.view.specialTab).toBe('browser')
+  })
+
+  it('comes back to the files of a workspace left on them, and a PR detected after the first visit stays a chip', async () => {
+    const feed = pullRequestFeed({ w1: PR1 })
+    const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } }, pullRequests: feed })
+    h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    h.view.show(workspace('w2'))
+    h.view.show(workspace())
+    expect(h.view.specialTab).toBeNull()
+
+    h.view.show(workspace('w2'))
+    feed.push({ w1: PR1, w2: PR2 })
+    expect(h.view.specialTab).toBeNull()
+    expect(chip(h.view, 'pullRequest')).not.toBeNull()
+  })
+
+  it('leaves the editor showing when the PR is detected over unsaved edits', async () => {
+    const feed = pullRequestFeed()
+    const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } }, pullRequests: feed })
+    h.view.show(workspace())
+    h.view.restore('w1', { openFiles: [{ url: '/root/a.ts', isPreview: false }], activeURL: '/root/a.ts' })
+    await tick()
+    edit(h, 'one\n')
+    await tick()
+    feed.push({ w1: PR1 })
+    expect(h.view.specialTab).toBeNull()
+    expect(chip(h.view, 'pullRequest')).not.toBeNull()
+  })
+
+  it('keeps a PR view the reader was on through unsaved edits, a detection blip and a switch away', async () => {
+    const feed = pullRequestFeed({ w1: PR1 })
+    const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } }, pullRequests: feed })
+    h.view.show(workspace())
+    h.view.openPinned('/root/a.ts')
+    await tick()
+    edit(h, 'one\n')
+    await tick()
+    h.view.showSpecial('pullRequest')
+    feed.push({})
+    feed.push({ w1: PR1 })
+    expect(h.view.specialTab).toBe('pullRequest')
+
+    feed.push({})
+    h.view.show(workspace('w2'))
+    feed.value = pullRequestFeed({ w1: PR1 }).value
+    h.view.show(workspace())
+    expect(h.view.specialTab).toBe('pullRequest')
+  })
+
+  it('opens a workspace on its PR view, at once or when the URL is detected', async () => {
+    const feed = pullRequestFeed({ w1: PR1 })
+    const { h } = withBrowser({ pullRequests: feed })
+    h.view.show(workspace())
+    expect(h.view.specialTab).toBe('pullRequest')
+
+    h.view.show(workspace('w2'))
+    expect(h.view.specialTab).toBeNull()
+    feed.push({ w1: PR1, w2: PR2 })
+    expect(h.view.specialTab).toBe('pullRequest')
+  })
+
+  it('opens a workspace on its PR view the first time only, then on the view it was left on', async () => {
+    const { h } = withBrowser({ pullRequests: pullRequestFeed({ w1: PR1 }) })
+    h.view.show(workspace())
+    h.view.showSpecial('browser')
+    h.view.show(workspace('w2'))
+    h.view.show(workspace())
+    expect(h.view.specialTab).toBe('browser')
   })
 
   it('gives the browser pane the device pickers and the PR pane none', () => {
@@ -2065,9 +2145,11 @@ describe('FileViewerView Browser and Pull Request views', () => {
   })
 
   it('seeds the PR view before its first load, navigates after it, and ignores an unchanged push', async () => {
-    const feed = pullRequestFeed({ w1: PR1 })
-    const { h, guests } = withBrowser({ pullRequests: feed })
+    const feed = pullRequestFeed()
+    const { h, guests } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } }, pullRequests: feed })
     h.view.show(workspace())
+    h.view.open('/root/a.ts')
+    feed.push({ w1: PR1 })
     feed.push({ w1: PR2 })
     expect(guests).toHaveLength(0)
     expect(h.view.browserSession('w1').pullRequest.controller.urlString).toBe(PR2)
@@ -2101,12 +2183,10 @@ describe('FileViewerView Browser and Pull Request views', () => {
   })
 
   it('comes back to the view each workspace was left on, and forgets it with the workspace', async () => {
-    const feed = pullRequestFeed({ w1: PR1, w2: PR1 })
+    const feed = pullRequestFeed({ w1: PR1 })
     const { h } = withBrowser({ pullRequests: feed })
     h.view.show(workspace())
-    h.view.showSpecial('pullRequest')
     h.view.show(workspace('w2'))
-    expect(h.view.specialTab).toBeNull()
     h.view.showSpecial('browser')
 
     h.view.show(workspace())
