@@ -442,7 +442,7 @@ export function registerWorktreeHandlers(
     seedSpace: (id, sessionID) => seedSpace(id, sessionID),
     removeSpace: (id) => removeSpace(id),
     mostRecentClaudeSessionID: (cwd) => mostRecentSessionID(cwd),
-    onSelect: (id, opensPullRequest) => broadcast('workspaces:select', id, opensPullRequest === true),
+    onSelect: (id) => broadcast('workspaces:select', id),
     onBranchRenamed: () => void refreshBranches(),
   }
 

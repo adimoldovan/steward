@@ -162,9 +162,8 @@ export interface WorktreeFlowDeps {
   /** The conversation `claude --continue` would resume in `cwd` today, or null. */
   mostRecentClaudeSessionID(cwd: string): string | null
 
-  /** Select the row that was created, adopted or reused, so the user drops straight into it.
-   *  `opensPullRequest` marks the one that came from a pull request, which opens on its PR view (#103). */
-  onSelect(id: string, opensPullRequest?: boolean): void
+  /** Select the row that was created, adopted or reused, so the user drops straight into it. */
+  onSelect(id: string): void
   /** Nudge the branch cache after a rename, so the label catches up without waiting for the watcher. */
   onBranchRenamed(): void
 }
@@ -514,7 +513,7 @@ export class WorktreeFlows {
         resolvedGhCommand(parent),
         resolveCommand(parent.remoteCommand),
       )
-      const child = await this.insertWorktree(result, name, parent, worktreePath, true, background)
+      const child = await this.insertWorktree(result, name, parent, worktreePath, background)
       if (child !== null) onCreated?.(child)
     })
   }
@@ -809,7 +808,7 @@ export class WorktreeFlows {
     const repo = this.expanded(parent)
     const worktreePath = `${containerFor(parent, repo, await this.deps.worktreesFolder())}/${name}`
     const result = await this.deps.git.addWorktree(name, worktreePath, repo, newBranch)
-    return this.insertWorktree(result, name, parent, worktreePath, false, background)
+    return this.insertWorktree(result, name, parent, worktreePath, background)
   }
 
   /**
@@ -824,7 +823,6 @@ export class WorktreeFlows {
     name: string,
     parent: Workspace,
     worktreePath: string,
-    opensPullRequest = false,
     background = false,
   ): Promise<Workspace | null> {
     if (!result.ok) {
@@ -844,7 +842,7 @@ export class WorktreeFlows {
       )
       return null
     }
-    if (!background) this.deps.onSelect(child.id, opensPullRequest)
+    if (!background) this.deps.onSelect(child.id)
     return child
   }
 

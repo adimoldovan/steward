@@ -114,7 +114,6 @@ interface Harness {
     bridgeChecks: { name: string; path: string; remote: string }[]
     selected: string[]
     /** Only the selections marked as coming from a pull request — the ones that open the PR view. */
-    selectedOnPullRequest: string[]
     evictedSessions: string[]
     evictedState: string[]
     deletedLogs: string[]
@@ -164,7 +163,6 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
     dirtyChecks: [],
     bridgeChecks: [],
     selected: [],
-    selectedOnPullRequest: [],
     evictedSessions: [],
     evictedState: [],
     deletedLogs: [],
@@ -272,9 +270,8 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
       events.push('removeSpace')
     },
     mostRecentClaudeSessionID: () => options.mostRecentSession ?? null,
-    onSelect: (id, opensPullRequest) => {
+    onSelect: (id) => {
       rec.selected.push(id)
-      if (opensPullRequest === true) rec.selectedOnPullRequest.push(id)
     },
     onBranchRenamed: () => {
       rec.branchRenamed += 1
@@ -1856,23 +1853,8 @@ describe('openPullRequestInWorktree', () => {
     await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
 
     expect(rec.selected).toEqual(['wt'])
-    // Not flagged: this worktree already existed, so nothing here knows it still has a PR.
-    expect(rec.selectedOnPullRequest).toEqual([])
     expect(flows.errors).toEqual([])
     expect(rec.addPullRequestWorktree).toEqual([])
-  })
-
-  // #103: the flag that opens the new worktree on its PR view, and which no other source sets.
-  it('marks the fresh child as a pull request selection, where a blank worktree is not', async () => {
-    const { flows, rec, store } = harness([repo])
-
-    await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
-    const child = store.list.find((candidate) => candidate.name === 'pr-12')
-    expect(rec.selectedOnPullRequest).toEqual([child?.id])
-
-    await flows.createBlankWorktree('plain', repo)
-    expect(rec.selected).toHaveLength(2)
-    expect(rec.selectedOnPullRequest).toHaveLength(1)
   })
 
   it('checks out under the worktrees folder when one is set', async () => {

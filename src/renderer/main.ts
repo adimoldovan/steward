@@ -220,13 +220,6 @@ const sidebar = new SidebarView((workspace) => {
   if (workspace !== null) window.steward.workspaces.activated(workspace.id)
 }, gitRepoIDs)
 
-// A worktree created from a pull request opens on its PR view (#103). Read off the same push the
-// sidebar selects from, rather than through it: the flag is the viewer's business, and the viewer
-// keys it by id, so nothing here depends on which of the two listeners runs first.
-window.steward.workspaces.onSelect((id, opensPullRequest) => {
-  if (opensPullRequest) columns.viewer.showPullRequestWhenDetected(id)
-})
-
 /** The gear's menu. Both settings handlers close it first: they refuse while any overlay is up, and
  * a File-menu pick sends no click that would close it on its own. */
 let closeSettingsMenu: (() => void) | null = null

@@ -2199,10 +2199,9 @@ describe('FileViewerView Browser and Pull Request views', () => {
     expect(h.view.specialTab).toBeNull()
   })
 
-  it('opens a worktree created from a pull request on its PR view, once the URL is detected', async () => {
+  it('shows the files on a first visit until the PR is detected, then the PR view', async () => {
     const feed = pullRequestFeed()
     const { h } = withBrowser({ pullRequests: feed })
-    h.view.showPullRequestWhenDetected('w1')
     h.view.show(workspace())
     // Nothing detected yet: the chip isn't even there, so the files show rather than an empty pane.
     expect(h.view.specialTab).toBeNull()
@@ -2216,7 +2215,6 @@ describe('FileViewerView Browser and Pull Request views', () => {
   it('drops the pending PR view when the reader opens a file first', async () => {
     const feed = pullRequestFeed()
     const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } }, pullRequests: feed })
-    h.view.showPullRequestWhenDetected('w1')
     h.view.show(workspace())
     h.view.open('/root/a.ts')
     feed.push({ w1: PR1 })

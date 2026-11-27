@@ -646,9 +646,9 @@ export class FileViewerView implements View {
 
   /**
    * The current workspace's remembered view, gated on the Pull Request one having a PR to show. The
-   * gate is what lets the remembered value outlive a moment with no PR: a worktree just created from
-   * one has no detected URL yet, and a detection that blips must not forget which view the reader
-   * was on. Off the gate it reads as the files, and the view appears when the URL does.
+   * gate is what lets the remembered value outlive a moment with no PR: a detection that blips must
+   * not forget which view the reader was on. Off the gate it reads as the files, and the view comes
+   * back when the URL does.
    */
   private get special(): SpecialTab | null {
     const id = this.workspace?.id
@@ -685,16 +685,6 @@ export class FileViewerView implements View {
     // The chip for a PR that isn't there is never rendered, so this only refuses a programmatic call.
     if (tab === 'pullRequest' && this.pullRequestURL === null) return
     this.setSpecial(tab)
-    this.render()
-  }
-
-  /**
-   * A worktree created from a pull request opens on that PR (#103). It is set before the detection
-   * that finds the URL, which is why this does not go through `showSpecial`: until the URL lands the
-   * gate in `special` keeps the files showing, and the PR view appears with the URL.
-   */
-  showPullRequestWhenDetected(workspaceID: string): void {
-    this.specials.set(workspaceID, 'pullRequest')
     this.render()
   }
 
