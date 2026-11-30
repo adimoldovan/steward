@@ -10,6 +10,7 @@ import {
   type IssueRowActions,
 } from '../../../src/renderer/issuesPane.ts'
 import { RemoteListCache } from '../../../src/renderer/remoteListPane.ts'
+import { getByRole, getByText, queryByRole } from '../helpers/query.ts'
 import type { NewWorktreeSource } from '../../../src/shared/worktreeFlows.ts'
 import type { RemoteIssue } from '../../../src/shared/remoteList.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
@@ -193,20 +194,20 @@ describe('the row', () => {
   it('shows the number and title as one line, a state icon, and a stable test id', () => {
     const row = githubIssuesSource({ ...base, actions: actions() }).row(issue())
     expect(row.dataset.testid).toBe('github-issue-34')
-    expect(row.querySelector('.remote-list-row__title')?.textContent).toBe('#34 Crash on launch')
-    expect(row.querySelector('.remote-list-row__state')?.className).toContain('codicon-issues')
-    expect(row.querySelector('.remote-list-row__labels')).toBeNull()
+    expect(getByText(row, '#34 Crash on launch')).not.toBeNull()
+    expect(getByRole(row, 'img').className).toContain('codicon-issues')
+    expect(queryByRole(row, 'group')).toBeNull()
     expect(fizzyCardsSource({ ...base, boardID: 'b1', actions: actions() }).row(issue({ number: 113 })).dataset.testid).toBe('fizzy-card-113')
   })
 
   it('marks a closed item with the closed icon', () => {
     const row = githubIssuesSource({ ...base, actions: actions() }).row(issue({ isOpen: false }))
-    expect(row.querySelector('.remote-list-row__state')?.className).toContain('codicon-issue-closed')
+    expect(getByRole(row, 'img').className).toContain('codicon-issue-closed')
   })
 
   it('colours the state icon open or closed', () => {
     const state = (isOpen: boolean): string =>
-      githubIssuesSource({ ...base, actions: actions() }).row(issue({ isOpen })).querySelector('.remote-list-row__state')!.className
+      getByRole(githubIssuesSource({ ...base, actions: actions() }).row(issue({ isOpen })), 'img').className
     expect(state(true)).toContain('remote-list-row__state--open')
     expect(state(true)).not.toContain('remote-list-row__state--closed')
     expect(state(false)).toContain('remote-list-row__state--closed')
@@ -217,7 +218,7 @@ describe('the row', () => {
     const row = githubIssuesSource({ ...base, actions: actions() }).row(
       issue({ labels: [{ name: 'bug', color: 'ff8000' }, { name: 'odd', color: 'fff' }] }),
     )
-    const chips = [...row.querySelectorAll<HTMLElement>('.remote-list-chip')]
+    const chips = [...getByRole(row, 'group').children] as HTMLElement[]
     expect(chips.map((chip) => chip.textContent)).toEqual(['bug', 'odd'])
     expect(chips[0]!.getAttribute('style')).toContain('rgba(255, 128, 0, 0.22)')
     expect(chips[0]!.getAttribute('style')).toContain('rgba(255, 128, 0, 0.5)')
@@ -244,7 +245,7 @@ describe('the row', () => {
     const row = built.row(item)
     document.body.append(row)
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
-    return [...document.querySelectorAll<HTMLElement>('.file-tree-menu > *')]
+    return [...getByRole(document.body, 'menu').children] as HTMLElement[]
   }
 
   it('offers the five menu items, grouped by separators', () => {
@@ -304,9 +305,7 @@ describe('IssuesPaneView', () => {
     bridge.issues = [issue()]
     const { pane } = await paneWithRow(workspace())
     pane.el.querySelector<HTMLElement>('[data-testid="github-issue-34"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
-      .find((el) => el.textContent === label)!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    getByRole(document.body, 'menuitem', { name: label }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(bridge.creates).toEqual([['w1', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', background, start]])
     pane.dispose()
   })
@@ -316,9 +315,7 @@ describe('IssuesPaneView', () => {
     bridge.refusal = "Can't create a worktree: unknown workspace."
     const { pane, refusals } = await paneWithRow(workspace())
     pane.el.querySelector<HTMLElement>('[data-testid="github-issue-34"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
-      .find((el) => el.textContent === 'Open in New Worktree')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    getByRole(document.body, 'menuitem', { name: 'Open in New Worktree' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await tick()
     expect(refusals).toEqual(["Can't create a worktree: unknown workspace."])
     pane.dispose()
@@ -334,7 +331,7 @@ describe('IssuesPaneView', () => {
 
   it('shows the Fizzy prompt for a workspace with no board, reading nothing', async () => {
     const { pane } = await paneWithRow(workspace({ issueSource: 'fizzy' }))
-    expect(pane.el.querySelector('.remote-list__message-title')?.textContent).toBe('No Fizzy Board')
+    expect(getByText(pane.el, 'No Fizzy Board')).not.toBeNull()
     expect(bridge.issuesCalls).toEqual([])
     pane.dispose()
   })

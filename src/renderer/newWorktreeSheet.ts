@@ -177,7 +177,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
   }
   const folderRowEl = h(
     'div',
-    { class: 'new-worktree-sheet__folder-row' },
+    { class: 'new-worktree-sheet__folder-row', role: 'group', 'aria-label': 'Folder' },
     h('label', { class: 'new-worktree-sheet__label' }, 'Folder'),
     h('div', { class: 'new-worktree-sheet__field-row' }, folderInput, chooseFolderButton),
     folderErrorEl,
@@ -190,6 +190,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     class: 'new-worktree-sheet__field',
     type: 'text',
     placeholder: 'Worktree name',
+    'aria-label': 'Name',
     value: blankName,
     onInput: (event: Event) => {
       blankName = (event.target as HTMLInputElement).value
@@ -206,6 +207,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
       class: 'new-worktree-sheet__suggest',
       type: 'button',
       title: 'Suggest another name',
+      'aria-label': 'Suggest another name',
       onClick: () => {
         blankName = nextSuggestedWorktreeName(usedNames, blankName)
         blankNameInput.value = blankName
@@ -220,7 +222,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
   }
   const blankTabEl = h(
     'div',
-    { class: 'new-worktree-sheet__tab-content' },
+    { class: 'new-worktree-sheet__tab-content', role: 'tabpanel', 'aria-label': 'Blank' },
     h('label', { class: 'new-worktree-sheet__label' }, 'Name'),
     h('div', { class: 'new-worktree-sheet__field-row' }, blankNameInput, suggestButton),
     blankLabelEl,
@@ -232,6 +234,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
   const promptTextarea = h('textarea', {
     class: 'new-worktree-sheet__textarea',
     placeholder: 'Type or paste a prompt…',
+    'aria-label': 'Prompt',
     onInput: (event: Event) => {
       promptContents = (event.target as HTMLTextAreaElement).value
       promptError = null
@@ -271,6 +274,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     class: 'new-worktree-sheet__field',
     type: 'text',
     placeholder: 'Worktree name',
+    'aria-label': 'Name',
     onInput: (event: Event) => {
       promptName = (event.target as HTMLInputElement).value
       refreshPrompt()
@@ -284,7 +288,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
   }
   const promptTabEl = h(
     'div',
-    { class: 'new-worktree-sheet__tab-content' },
+    { class: 'new-worktree-sheet__tab-content', role: 'tabpanel', 'aria-label': 'Prompt' },
     h('label', { class: 'new-worktree-sheet__label' }, 'Prompt'),
     promptTextarea,
     h('div', { class: 'new-worktree-sheet__prompt-actions' }, chooseFileButton, promptFileErrorEl),
@@ -366,18 +370,23 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
 
   const existingTabEl = h(
     'div',
-    { class: 'new-worktree-sheet__tab-content' },
+    { class: 'new-worktree-sheet__tab-content', role: 'tabpanel', 'aria-label': 'Existing' },
     existingListEl,
     h('div', { class: 'new-worktree-sheet__hint' }, 'Adds an existing worktree to the sidebar. Nothing is created or checked out.'),
   )
 
   // ---- Issue tab ----
 
-  const issueTabEl = h('div', { class: 'new-worktree-sheet__tab-content' })
-  const issueListEl = h('div', { class: 'new-worktree-sheet__list' })
+  const issueTabEl = h('div', {
+    class: 'new-worktree-sheet__tab-content',
+    role: 'tabpanel',
+    'aria-label': options.issueSource.presentation.title,
+  })
+  const issueListEl = h('div', { class: 'new-worktree-sheet__list', role: 'listbox' })
   const issueSearchInput = h('input', {
     class: 'new-worktree-sheet__field new-worktree-sheet__search',
     type: 'text',
+    role: 'searchbox',
     placeholder: `Search ${options.issueSource.presentation.refreshNoun}`,
     onInput: (event: Event) => {
       issueSearch = (event.target as HTMLInputElement).value
@@ -443,11 +452,12 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
 
   // ---- Pull Request tab ----
 
-  const pullRequestTabEl = h('div', { class: 'new-worktree-sheet__tab-content' })
-  const pullRequestResultsEl = h('div', { class: 'new-worktree-sheet__list' })
+  const pullRequestTabEl = h('div', { class: 'new-worktree-sheet__tab-content', role: 'tabpanel', 'aria-label': 'Pull Request' })
+  const pullRequestResultsEl = h('div', { class: 'new-worktree-sheet__list', role: 'listbox' })
   const pullRequestSearchInput = h('input', {
     class: 'new-worktree-sheet__field new-worktree-sheet__search',
     type: 'text',
+    role: 'searchbox',
     placeholder: 'Search all pull requests',
     onInput: (event: Event) => {
       pullRequestSearch = (event.target as HTMLInputElement).value
@@ -566,12 +576,13 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
 
   // ---- Linear tab ----
 
-  const linearTabEl = h('div', { class: 'new-worktree-sheet__tab-content' })
+  const linearTabEl = h('div', { class: 'new-worktree-sheet__tab-content', role: 'tabpanel', 'aria-label': 'Linear' })
 
   const linearKeyInput = h('input', {
     class: 'new-worktree-sheet__field',
     type: 'password',
     placeholder: 'lin_api_…',
+    'aria-label': 'Linear API Key',
     onInput: () => {
       linearKeySaveError = false
       renderLinearKeyEntry()
@@ -582,13 +593,13 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
   })
   const linearDeniedEl = h(
     'div',
-    { class: 'new-worktree-sheet__warning' },
+    { class: 'new-worktree-sheet__warning', role: 'alert' },
     h('i', { class: 'codicon codicon-lock' }),
     " macOS denied access to the stored Linear key. It's still saved, but this build can't decrypt it — re-enter it below to store it again for this build.",
   )
   const linearSaveErrorEl = h(
     'div',
-    { class: 'new-worktree-sheet__warning' },
+    { class: 'new-worktree-sheet__warning', role: 'alert' },
     h('i', { class: 'codicon codicon-warning' }),
     " Couldn't save the key — macOS denied access to encryption, or the key file couldn't be written, so it wasn't stored. Try again.",
   )
@@ -621,6 +632,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     class: 'new-worktree-sheet__field',
     type: 'text',
     placeholder: 'ENG-123',
+    'aria-label': 'Issue ID',
     onInput: (event: Event) => {
       linearIdentifier = (event.target as HTMLInputElement).value
       linearResult = null
@@ -754,7 +766,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
       )
     } else if (linearResult?.status === 'unavailable') {
       linearStatusEl.replaceChildren(
-        h('div', { class: 'new-worktree-sheet__warning' }, h('i', { class: 'codicon codicon-warning' }), ` ${linearResult.message}`),
+        h('div', { class: 'new-worktree-sheet__warning', role: 'alert' }, h('i', { class: 'codicon codicon-warning' }), ` ${linearResult.message}`),
       )
     } else {
       linearStatusEl.replaceChildren(
@@ -829,7 +841,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
   // ---- Tab strip ----
 
   const tabButton = (key: Tab, label: string): HTMLButtonElement =>
-    h('button', { class: 'new-worktree-sheet__tab', type: 'button', onClick: () => setTab(key) }, label)
+    h('button', { class: 'new-worktree-sheet__tab', type: 'button', role: 'tab', onClick: () => setTab(key) }, label)
   const tabButtons: Record<Tab, HTMLButtonElement> = {
     blank: tabButton('blank', 'Blank'),
     existing: tabButton('existing', 'Existing'),
@@ -853,6 +865,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     loadGeneration += 1
     for (const key of tabs) {
       tabButtons[key].classList.toggle('new-worktree-sheet__tab--active', key === tab)
+      tabButtons[key].setAttribute('aria-selected', String(key === tab))
       tabContents[key].hidden = key !== tab
     }
     if (tab === 'existing') void loadExisting()

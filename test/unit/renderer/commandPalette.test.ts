@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openCommandPalette } from '../../../src/renderer/commandPalette.ts'
 import type { PaletteFileMatch } from '../../../src/shared/commandPalette.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
+import { getByRole, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { sessionKey } from '../../../src/shared/session.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
@@ -65,23 +66,23 @@ function stubApi(): StewardApi {
 }
 
 function rowTitles(): string[] {
-  return [...document.querySelectorAll('.command-palette__row-title')].map((el) => el.textContent ?? '')
+  return paletteRows().map((el) => nameOf(el))
 }
 
 function headers(): string[] {
-  return [...document.querySelectorAll('.command-palette__header')].map((el) => el.textContent ?? '')
+  return queryAllByRole(getByRole(document, 'listbox', { name: 'Results' }), 'group').map((el) => el.querySelector('[aria-hidden="true"]')?.textContent ?? '')
 }
 
 function paletteRows(): HTMLElement[] {
-  return [...document.querySelectorAll('.command-palette__row')] as HTMLElement[]
+  return queryAllByRole(document, 'option')
 }
 
 function selectedIndex(): number {
-  return paletteRows().findIndex((el) => el.classList.contains('command-palette__row--selected'))
+  return paletteRows().findIndex((el) => el.getAttribute('aria-selected') === 'true')
 }
 
 function field(): HTMLInputElement {
-  return document.querySelector('.command-palette__field')!
+  return getByRole(document, 'textbox', { name: 'Search commands & files' }) as HTMLInputElement
 }
 
 function press(key: string): void {
@@ -218,7 +219,7 @@ describe('openCommandPalette', () => {
       { key: sessionKey('ws-9', 'shell'), data: "( cd '/Users/me/o'\\''brien' && make build )\n" },
     ])
     expect(onClose).toHaveBeenCalledTimes(1)
-    expect(document.querySelector('.command-palette')).toBeNull()
+    expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).toBeNull()
   })
 
   it('routes a remote workspace command to its translated VM root', async () => {
@@ -268,7 +269,7 @@ describe('openCommandPalette', () => {
     expect(onOpenFile).not.toHaveBeenCalled()
     expect(harness.writes).toEqual([])
     expect(onClose).not.toHaveBeenCalled()
-    expect(document.querySelector('.command-palette')).not.toBeNull()
+    expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).not.toBeNull()
   })
 
   it('closes on Escape and on an outside click, telling its owner each time', async () => {
@@ -279,13 +280,13 @@ describe('openCommandPalette', () => {
 
     press('Escape')
     expect(onClose).toHaveBeenCalledTimes(1)
-    expect(document.querySelector('.command-palette')).toBeNull()
+    expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).toBeNull()
 
     openCommandPalette(workspace({ commands: [] }), { onOpenFile: () => {}, onClose })
     await tick()
-    document.querySelector('.command-palette')!.dispatchEvent(new Event('mousedown', { bubbles: true }))
+    getByRole(document, 'dialog', { name: 'Command Palette' }).dispatchEvent(new Event('mousedown', { bubbles: true }))
     expect(onClose).toHaveBeenCalledTimes(2)
-    expect(document.querySelector('.command-palette')).toBeNull()
+    expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).toBeNull()
   })
 
   // MUTATION: binding Escape to the search field alone (as this used to) instead of the document
@@ -300,7 +301,7 @@ describe('openCommandPalette', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
     expect(onClose).toHaveBeenCalledTimes(1)
-    expect(document.querySelector('.command-palette')).toBeNull()
+    expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).toBeNull()
   })
 
   it('shows a command row its parsed shortcut', async () => {
@@ -310,7 +311,7 @@ describe('openCommandPalette', () => {
     openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
     await tick()
 
-    expect(document.querySelector('.command-palette__row-shortcut')?.textContent).toBe('⇧⌘B')
+    expect(queryByText(getByRole(document, 'option', { name: 'build' }), '⇧⌘B')).not.toBeNull()
   })
 
   it('the returned closer is idempotent and callable directly, as the ⌘K toggle uses it', async () => {
@@ -323,6 +324,6 @@ describe('openCommandPalette', () => {
     close()
 
     expect(onClose).toHaveBeenCalledTimes(1)
-    expect(document.querySelector('.command-palette')).toBeNull()
+    expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).toBeNull()
   })
 })

@@ -1,17 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { CommandBarView } from '../../../src/renderer/commandBar.ts'
 import type { WorkspaceCommand } from '../../../src/shared/workspace.ts'
+import { getByRole, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 
 function command(name: string, body: string, shortcut: string | null = null): WorkspaceCommand {
   return { name, command: body, shortcut }
 }
 
 function buttons(): HTMLButtonElement[] {
-  return [...document.querySelectorAll('.command-bar__command')] as HTMLButtonElement[]
+  return queryAllByRole(getByRole(document, 'group', { name: 'Commands' }), 'button') as HTMLButtonElement[]
 }
 
 function addButton(): HTMLButtonElement {
-  return document.querySelector('.command-bar__add') as HTMLButtonElement
+  return getByRole(document, 'button', { name: 'Manage commands' }) as HTMLButtonElement
 }
 
 let writeText: Mock<(text: string) => Promise<void>>
@@ -39,7 +40,7 @@ describe('CommandBarView', () => {
     document.body.append(bar.el)
 
     expect(buttons().map((el) => el.textContent)).toEqual(['test', 'build'])
-    expect(document.querySelector('.command-bar__empty')).toBeNull()
+    expect(queryByText(document, 'No commands — add one with +')).toBeNull()
     bar.dispose()
   })
 
@@ -108,7 +109,7 @@ describe('CommandBarView', () => {
     buttons()[0]!.dispatchEvent(
       new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
     )
-    document.querySelector('.file-tree-menu__item')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    getByRole(document, 'menuitem', { name: 'Copy command' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
     expect(writeText).toHaveBeenCalledTimes(1)
     expect(writeText).toHaveBeenCalledWith('make build')
@@ -121,12 +122,12 @@ describe('CommandBarView', () => {
   it('update() from zero commands to one replaces the empty state with a button', () => {
     const bar = new CommandBarView([], { onRun: () => {}, onOpenSettings: () => {} })
     document.body.append(bar.el)
-    expect(document.querySelector('.command-bar__empty')).not.toBeNull()
+    expect(queryByText(document, 'No commands — add one with +')).not.toBeNull()
     expect(buttons()).toHaveLength(0)
 
     bar.update([command('build', 'make build')])
 
-    expect(document.querySelector('.command-bar__empty')).toBeNull()
+    expect(queryByText(document, 'No commands — add one with +')).toBeNull()
     expect(buttons().map((el) => el.textContent)).toEqual(['build'])
     bar.dispose()
   })
@@ -139,7 +140,7 @@ describe('CommandBarView', () => {
     bar.update([])
 
     expect(buttons()).toHaveLength(0)
-    expect(document.querySelector('.command-bar__empty')?.textContent).toBe('No commands — add one with +')
+    expect(queryByText(document, 'No commands — add one with +')?.textContent).toBe('No commands — add one with +')
     bar.dispose()
   })
 
@@ -149,6 +150,6 @@ describe('CommandBarView', () => {
 
     bar.dispose()
 
-    expect(document.querySelector('.command-bar')).toBeNull()
+    expect(queryByRole(document, 'group', { name: 'Commands' })).toBeNull()
   })
 })

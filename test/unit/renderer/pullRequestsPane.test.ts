@@ -7,6 +7,7 @@ import {
   type PullRequestRowActions,
 } from '../../../src/renderer/pullRequestsPane.ts'
 import { RemoteListCache } from '../../../src/renderer/remoteListPane.ts'
+import { getByRole, getByText, queryAllByRole, queryByRole } from '../helpers/query.ts'
 import type { GitHubPullRequest, PullRequestFilter } from '../../../src/shared/githubPullRequest.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { NewWorktreeSource, WorktreePullRequest } from '../../../src/shared/worktreeFlows.ts'
@@ -141,20 +142,20 @@ describe('the row', () => {
   it('shows the number and title as one line, the branch icon, and a stable test id', () => {
     const el = row(pull())
     expect(el.dataset.testid).toBe('github-pr-76')
-    expect(el.querySelector('.remote-list-row__title')?.textContent).toBe('#76 Fix the crash')
-    expect(el.querySelector('.remote-list-row__state')?.className).toContain('codicon-git-pull-request')
-    expect(el.querySelector('.remote-list-row__state')?.className).toContain('remote-list-row__state--open')
+    expect(getByText(el, '#76 Fix the crash')).not.toBeNull()
+    expect(getByRole(el, 'img').className).toContain('codicon-git-pull-request')
+    expect(getByRole(el, 'img').className).toContain('remote-list-row__state--open')
   })
 
   it('dims the icon for a draft without changing its shape', () => {
-    const state = row(pull({ isDraft: true })).querySelector('.remote-list-row__state')!
+    const state = getByRole(row(pull({ isDraft: true })), 'img')
     expect(state.className).toContain('codicon-git-pull-request')
     expect(state.className).toContain('remote-list-row__state--draft')
     expect(state.className).not.toContain('remote-list-row__state--open')
   })
 
   it('has no second line with no author, no draft and no review request', () => {
-    expect(row(pull()).querySelector('.remote-list-row__labels')).toBeNull()
+    expect(queryByRole(row(pull()), 'group')).toBeNull()
   })
 
   it.each([
@@ -163,12 +164,12 @@ describe('the row', () => {
     ['a review request alone', { reviewRequested: true }, ['Review']],
     ['all three, in order', { author: { login: 'adi' }, isDraft: true, reviewRequested: true }, ['adi', 'Draft', 'Review']],
   ] as const)('builds the second line from %s', (_name, overrides, expected) => {
-    const line = row(pull(overrides)).querySelector('.remote-list-row__labels')!
+    const line = getByRole(row(pull(overrides)), 'group')
     expect([...line.children].map((child) => child.textContent)).toEqual(expected)
   })
 
   it('styles the author as text and the two badges with their own tints', () => {
-    const line = row(pull({ author: { login: 'adi' }, isDraft: true, reviewRequested: true })).querySelector('.remote-list-row__labels')!
+    const line = getByRole(row(pull({ author: { login: 'adi' }, isDraft: true, reviewRequested: true })), 'group')
     const [author, draft, review] = [...line.children]
     expect(author!.className).toBe('remote-list-row__author')
     expect(draft!.className).toBe('remote-list-chip remote-list-chip--neutral')
@@ -189,7 +190,7 @@ describe('the row', () => {
     const el = row(item, rowActions)
     document.body.append(el)
     el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
-    return [...document.querySelectorAll<HTMLElement>('.file-tree-menu > *')]
+    return [...getByRole(document.body, 'menu').children] as HTMLElement[]
   }
 
   it('offers the five menu items, grouped by separators', () => {
@@ -230,9 +231,7 @@ describe('PullRequestsPaneView', () => {
 
   function openInNewWorktree(pane: PullRequestsPaneView, label = 'Open in New Worktree'): void {
     pane.el.querySelector<HTMLElement>('[data-testid="github-pr-76"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
-      .find((el) => el.textContent === label)!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    getByRole(document.body, 'menuitem', { name: label }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
   }
 
   it.each([
@@ -268,7 +267,7 @@ describe('PullRequestsPaneView', () => {
   it('shows the count, 100+ once the list reaches the limit', async () => {
     bridge.pulls = Array.from({ length: 100 }, (_, index) => pull({ number: index + 1, url: `https://github.com/o/r/pull/${index + 1}` }))
     const { pane } = await shown(workspace())
-    expect(pane.el.querySelector('.remote-list__count')?.textContent).toBe('100+')
+    expect(getByRole(pane.el, 'status').textContent).toBe('100+')
     pane.dispose()
   })
 
@@ -277,8 +276,8 @@ describe('PullRequestsPaneView', () => {
     ['mine', "You're not involved in any open pull requests on this repository."],
   ] as const)('reads the filter %s from the workspace for its empty state', async (filter, message) => {
     const { pane } = await shown(workspace({ pullRequestsFilter: filter }))
-    expect(pane.el.querySelector('.remote-list__message-title')?.textContent).toBe('No Pull Requests')
-    expect(pane.el.querySelector('.remote-list__message-body')?.textContent).toBe(message)
+    expect(getByText(pane.el, 'No Pull Requests')).not.toBeNull()
+    expect(getByText(pane.el, message)).not.toBeNull()
     pane.dispose()
   })
 
@@ -291,9 +290,7 @@ describe('PullRequestsPaneView', () => {
     expect(pane.el.querySelector('[data-testid="github-pr-76"]')).toBeNull()
     await tick()
     expect(bridge.pullCalls).toEqual([['w1'], ['w1']])
-    expect(pane.el.querySelector('.remote-list__message-body')?.textContent).toBe(
-      "You're not involved in any open pull requests on this repository.",
-    )
+    expect(getByText(pane.el, "You're not involved in any open pull requests on this repository.")).not.toBeNull()
     pane.dispose()
   })
 
@@ -311,7 +308,7 @@ describe('PullRequestsPaneView', () => {
 
   it('shows the header browse link to the pulls page', async () => {
     const { pane } = await shown(workspace())
-    const browse = pane.el.querySelector<HTMLButtonElement>('.remote-list__browse')!
+    const browse = getByRole(pane.el, 'button', { name: 'Open pull requests on GitHub' })
     expect(browse.title).toBe('Open pull requests on GitHub')
     browse.click()
     expect(bridge.opened).toEqual(['https://github.com/o/r/pulls'])
@@ -336,11 +333,11 @@ describe('PullRequestsPaneView', () => {
     pane.show(workspace())
     await tick()
     const rows = (): string[] =>
-      [...pane.el.querySelectorAll<HTMLElement>('.remote-list-row')].map(
+      queryAllByRole(pane.el, 'listitem').map(
         (row) => `${row.dataset.testid}${row.classList.contains('remote-list-row--muted') ? ' muted' : ''}`,
       )
     expect(rows()).toEqual(['github-pr-2', 'github-pr-1', 'github-pr-3 muted'])
-    expect(pane.el.querySelector('[data-testid="github-pr-3"] .remote-list-chip')?.textContent).toBe('Worktree')
+    expect(getByText(pane.el.querySelector<HTMLElement>('[data-testid="github-pr-3"]')!, 'Worktree').className).toContain('remote-list-chip')
 
     store.value = { wt: worktreePull(1), other: { ...worktreePull(2), url: 'https://github.com/x/y/pull/2' } }
     for (const listener of listeners) listener(store.value)

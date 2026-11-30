@@ -22,7 +22,7 @@ export interface NamePromptOptions {
  * outside click cancel. This is the smallest thing that can take a name.
  */
 export function openNamePrompt(options: NamePromptOptions): () => void {
-  const errorEl = h('div', { class: 'name-prompt__error', hidden: true })
+  const errorEl = h('div', { class: 'name-prompt__error', role: 'alert', hidden: true })
   const refreshError = (): void => {
     const message = options.validate?.(input.value) ?? null
     errorEl.textContent = message ?? ''

@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { clickMenuItem, launchApp, narrowViewerToMinimum, workspaceRow, type FixtureWorkspace } from './launchApp.ts'
 
 /** The fixture workspace every test here opens. Its directory starts empty, so it holds only seeds. */
@@ -29,9 +29,21 @@ function fixtureWorkspace(workspaces: readonly FixtureWorkspace[]): FixtureWorks
   return found
 }
 
-/** The tree row's click target — the handler that opens a file lives on `.file-row__main`. */
+function fileRow(window: Page, path: string): Locator {
+  return window.locator(`[role="treeitem"][data-path="${path}"]`)
+}
+
+/** The tree row's name, inside the click target that opens a file. */
 function treeRow(window: Page, path: string): Locator {
-  return window.locator(`.file-row[data-path="${path}"] .file-row__main`)
+  return fileRow(window, path).getByText(basename(path), { exact: true })
+}
+
+function tabs(window: Page): Locator {
+  return window.getByRole('tablist').getByRole('tab')
+}
+
+function dirtyDot(window: Page): Locator {
+  return tabs(window).getByRole('img', { name: 'Unsaved changes' })
 }
 
 function viewLines(window: Page): Locator {
@@ -266,7 +278,7 @@ test('⌘F opens the find widget, and ⌥⌘F replaces every match', async () =>
     await expect
       .poll(() => editorText(window), { message: 'replace all never changed the text' })
       .toBe('new one\nnew two\nkeep')
-    await expect(window.locator('.tab .tab__dot'), 'the replace did not dirty the tab').toHaveCount(1)
+    await expect(dirtyDot(window), 'the replace did not dirty the tab').toHaveCount(1)
   } finally {
     await close()
   }
@@ -285,37 +297,37 @@ test('a click previews, a double click pins, and the preview slot is reused in p
     'gamma.txt': 'gamma',
     'delta.txt': 'delta',
   })
-  const tabs = window.locator('.tab')
+  const openTabs = tabs(window)
   const openPaths = async (): Promise<readonly string[]> =>
-    await tabs.evaluateAll((elements) => elements.map((element) => element.getAttribute('data-path') ?? ''))
+    await openTabs.evaluateAll((elements) => elements.map((element) => element.getAttribute('data-path') ?? ''))
 
   try {
     await workspaceRow(window, WORKSPACE.name).click()
 
     await treeRow(window, file('alpha.txt')).click()
-    await expect(tabs).toHaveCount(1)
+    await expect(openTabs).toHaveCount(1)
     expect(await openPaths()).toEqual([file('alpha.txt')])
-    await expect(tabs.first()).toHaveClass(/tab--preview/)
+    await expect(openTabs.first()).toHaveClass(/tab--preview/)
 
     // Double click: the same open-then-promote sequence the tree's rows fire, so the file lands in
     // the preview slot and is pinned in place.
     await treeRow(window, file('beta.txt')).dblclick()
-    await expect(tabs).toHaveCount(1)
+    await expect(openTabs).toHaveCount(1)
     expect(await openPaths()).toEqual([file('beta.txt')])
-    await expect(tabs.first(), 'the double-clicked tab is still a preview').not.toHaveClass(/tab--preview/)
+    await expect(openTabs.first(), 'the double-clicked tab is still a preview').not.toHaveClass(/tab--preview/)
 
     // With no preview slot left, a click has to open one — this is the append case, and it is what
     // makes the replacement below mean something.
     await treeRow(window, file('gamma.txt')).click()
-    await expect(tabs).toHaveCount(2)
+    await expect(openTabs).toHaveCount(2)
     expect(await openPaths()).toEqual([file('beta.txt'), file('gamma.txt')])
 
     await treeRow(window, file('delta.txt')).click()
-    await expect(tabs, 'the preview was appended instead of reused').toHaveCount(2)
+    await expect(openTabs, 'the preview was appended instead of reused').toHaveCount(2)
     // In place: delta took gamma's index, and did not go to the end behind the pinned tab.
     expect(await openPaths()).toEqual([file('beta.txt'), file('delta.txt')])
-    await expect(tabs.nth(1)).toHaveClass(/tab--preview/)
-    await expect(tabs.nth(0), 'the pinned tab lost its pin').not.toHaveClass(/tab--preview/)
+    await expect(openTabs.nth(1)).toHaveClass(/tab--preview/)
+    await expect(openTabs.nth(0), 'the pinned tab lost its pin').not.toHaveClass(/tab--preview/)
   } finally {
     await close()
   }
@@ -328,24 +340,24 @@ test('Reveal in File Browser shows a hidden tree, opens the folders above the fi
   const inner = join(outer, 'inner')
   mkdirSync(inner, { recursive: true })
   const leaf = seed(workspace, { 'outer/inner/leaf.txt': 'leaf' })('outer/inner/leaf.txt')
-  const twisty = (path: string): Locator => window.locator(`.file-row[data-path="${path}"] .file-row__twisty`)
+  const twisty = (path: string): Locator => fileRow(window, path).locator('.file-row__twisty')
 
   try {
     await workspaceRow(window, WORKSPACE.name).click()
     await twisty(outer).click()
     await twisty(inner).click()
     await treeRow(window, leaf).click()
-    await expect(window.locator('.tab')).toHaveCount(1)
+    await expect(tabs(window)).toHaveCount(1)
     await twisty(outer).click()
     await expect(treeRow(window, leaf)).toHaveCount(0)
     expect(await clickMenuItem(app, ['View', 'Show File Tree']), 'the menu item did not untick').toBe(false)
-    await expect(window.locator('.file-tree')).toHaveCount(0)
+    await expect(window.locator('[role="tree"]')).toHaveCount(0)
 
-    await window.locator('.tab').click({ button: 'right' })
-    await window.locator('.file-tree-menu__item', { hasText: 'Reveal in File Browser' }).click()
+    await tabs(window).click({ button: 'right' })
+    await window.getByRole('menuitem', { name: 'Reveal in File Browser' }).click()
 
-    await expect(window.locator(`.file-row[data-path="${leaf}"]`)).toHaveClass(/file-row--selected/)
-    await expect(window.locator('.file-row--selected')).toHaveCount(1)
+    await expect(fileRow(window, leaf)).toHaveAttribute('aria-selected', 'true')
+    await expect(window.locator('[role="treeitem"][aria-selected="true"]')).toHaveCount(1)
     const checked = await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('view-show-file-tree')?.checked)
     expect(checked, 'the View menu still says the tree is hidden').toBe(true)
   } finally {
@@ -361,7 +373,7 @@ test('an edit raises the dirty dot, and ⌘S clears it and writes the bytes', as
   try {
     await openFile(window, path)
     await expect.poll(() => editorText(window)).toBe('original')
-    const dot = window.locator('.tab .tab__dot')
+    const dot = dirtyDot(window)
     await expect(dot, 'the tab was dirty before anything was typed').toHaveCount(0)
 
     await viewLines(window).click()
@@ -392,7 +404,7 @@ test('a clean open tab takes up an edit made to its file on disk', async () => {
       .poll(() => editorText(window), { message: 'the editor never picked up the change on disk' })
       .toBe('after')
     // Taking up the disk's text is not the same as being edited: the tab has to stay clean.
-    await expect(window.locator('.tab .tab__dot')).toHaveCount(0)
+    await expect(dirtyDot(window)).toHaveCount(0)
   } finally {
     await close()
   }
@@ -412,7 +424,7 @@ test('the alert keeps its buttons inside the viewer at the column’s minimum wi
     await openFile(window, path)
     await viewLines(window).click()
     await window.keyboard.type('!')
-    await expect(window.locator('.tab .tab__dot')).toHaveCount(1)
+    await expect(dirtyDot(window)).toHaveCount(1)
 
     await narrowViewerToMinimum(window)
 
@@ -422,8 +434,8 @@ test('the alert keeps its buttons inside the viewer at the column’s minimum wi
     // MIN_VIEWER_PX. A drag that stopped short of it would make the check below far too easy.
     expect(column.width).toBeCloseTo(240, 0)
 
-    await window.locator('.tab .tab__close').click()
-    const buttons = window.locator('.viewer-alert__button')
+    await tabs(window).getByRole('button', { name: /^Close / }).click()
+    const buttons = window.getByRole('alertdialog').getByRole('button')
     await expect(buttons).toHaveCount(3)
 
     const labels: string[] = []

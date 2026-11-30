@@ -551,7 +551,7 @@ export async function withClipboard<T>(body: () => Promise<T>): Promise<T> {
 
 /** The row for a fixture workspace, found by the name it renders. */
 export function workspaceRow(window: Page, name: string): Locator {
-  return window.locator('.sidebar-row--workspace').filter({ hasText: name })
+  return window.locator('[data-kind="workspace"]').filter({ hasText: name })
 }
 
 export function pane(window: Page, kind: PaneKind): Locator {

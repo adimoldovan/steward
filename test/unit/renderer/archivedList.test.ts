@@ -3,6 +3,7 @@ import { ArchivedWorktreesView, retentionCaption } from '../../../src/renderer/a
 import { isOverlayOpen } from '../../../src/renderer/overlay.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
+import { getAllByRole, getByRole, getByText, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { WorktreeFlowsState } from '../../../src/shared/worktreeFlows.ts'
@@ -94,14 +95,11 @@ async function openList(workspaces: Workspace[]): Promise<ArchivedWorktreesView>
 }
 
 function rowNames(view: ArchivedWorktreesView): string[] {
-  return [...view.el.querySelectorAll('.archived-row__name')].map((el) => el.textContent ?? '')
+  return queryAllByRole(view.el, 'group').map(nameOf)
 }
 
 function buttonIn(view: ArchivedWorktreesView, index: number, label: string): HTMLElement {
-  const row = view.el.querySelectorAll('.archived-row')[index]!
-  const button = [...row.querySelectorAll('button')].find((candidate) => candidate.textContent === label)
-  expect(button, `expected a "${label}" button on row ${index}`).toBeDefined()
-  return button!
+  return getByRole(getAllByRole(view.el, 'group')[index]!, 'button', { name: label })
 }
 
 function fireConfigChanged(): void {
@@ -141,7 +139,7 @@ describe('ArchivedWorktreesView', () => {
     expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
     expect(view.el.textContent).not.toContain('live-worktree')
     // Each row names its parent workspace.
-    expect(view.el.querySelector('.archived-row__parent')?.textContent).toBe('steward')
+    expect(getByText(getAllByRole(view.el, 'group')[0]!, 'steward')).not.toBeNull()
     view.dispose()
   })
 
@@ -150,7 +148,7 @@ describe('ArchivedWorktreesView', () => {
       workspace({ id: `w${i}`, name: `wt-${i}`, parentID: 'a', archivedAt: 1000 - i }),
     )
     const view = await openList([workspace({ id: 'a' }), ...archived])
-    const more = (): HTMLElement | null => view.el.querySelector('.archived-more')
+    const more = (): HTMLElement | null => queryByRole(view.el, 'button', { name: /^Load More/ })
 
     expect(rowNames(view)).toEqual(archived.slice(0, 10).map((w) => w.name))
     expect(more()?.textContent).toBe('Load More (15 left)')
@@ -175,9 +173,9 @@ describe('ArchivedWorktreesView', () => {
   it('renders the empty state when nothing is archived', async () => {
     const view = await openList([workspace({ id: 'a' }), workspace({ id: 'live', parentID: 'a' })])
 
-    expect(view.el.querySelectorAll('.archived-row')).toHaveLength(0)
-    expect(view.el.querySelector('.archived-empty__title')?.textContent).toBe('No Archived Worktrees')
-    expect(view.el.querySelector('.archived-empty__detail')?.textContent).toBe(
+    expect(queryAllByRole(view.el, 'group')).toHaveLength(0)
+    expect(getByText(view.el, 'No Archived Worktrees').textContent).toBe('No Archived Worktrees')
+    expect(getByText(view.el, /^Archive a worktree/).textContent).toBe(
       'Archive a worktree from the sidebar to keep it here.',
     )
     view.dispose()
@@ -222,7 +220,7 @@ describe('ArchivedWorktreesView', () => {
     buttonIn(view, 0, 'Delete…').dispatchEvent(new Event('click', { bubbles: true }))
     await tick()
 
-    const failure = view.el.querySelector('.archived-failure')
+    const failure = queryByRole(view.el, 'alert')
     expect(failure, 'expected the refusal to be shown').not.toBeNull()
     expect(failure!.textContent).toContain("Can't delete the worktree: unknown workspace.")
     expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
@@ -236,14 +234,15 @@ describe('ArchivedWorktreesView', () => {
 
     pushWorktreeState({ removingIDs: ['new'] })
 
-    expect(view.el.querySelectorAll('.archived-row')[0]!.querySelector('.archived-row__spinner')).not.toBeNull()
-    expect([...view.el.querySelectorAll('.archived-row')[0]!.querySelectorAll('button')]).toHaveLength(0)
+    const row = (name: string): HTMLElement => getByRole(view.el, 'group', { name })
+    expect(row('archived-last').querySelector('.archived-row__spinner')).not.toBeNull()
+    expect(queryAllByRole(row('archived-last'), 'button')).toHaveLength(0)
     // The other row is untouched: the spinner is keyed by id, not by "a delete is running".
-    expect(view.el.querySelectorAll('.archived-row')[1]!.querySelector('.archived-row__spinner')).toBeNull()
+    expect(row('archived-first').querySelector('.archived-row__spinner')).toBeNull()
 
     pushWorktreeState({ removingIDs: [] })
 
-    expect(view.el.querySelectorAll('.archived-row')[0]!.querySelector('.archived-row__spinner')).toBeNull()
+    expect(row('archived-last').querySelector('.archived-row__spinner')).toBeNull()
     expect(buttonIn(view, 0, 'Delete…')).toBeDefined()
     view.dispose()
   })
@@ -258,7 +257,7 @@ describe('ArchivedWorktreesView', () => {
       workspace({ id: 'old', name: 'archived', parentID: 'a', archivedAt: now - twoDays }),
     ])
 
-    expect(view.el.querySelector('.archived-row__retention')?.textContent).toBe(
+    expect(getByText(view.el, /^Archived \d/).textContent).toBe(
       'Archived 2 days ago · deletes in 5 days',
     )
     view.dispose()
@@ -270,7 +269,7 @@ describe('ArchivedWorktreesView', () => {
     const now = toReferenceDate(Date.now())
     const view = await openList([workspace({ id: 'root', name: 'orphaned', archivedAt: now - 2 * 24 * 60 * 60 })])
 
-    expect(view.el.querySelector('.archived-row__retention')?.textContent).toBe('Archived 2 days ago')
+    expect(getByText(view.el, /^Archived \d/).textContent).toBe('Archived 2 days ago')
     view.dispose()
   })
 
@@ -324,8 +323,8 @@ describe('ArchivedWorktreesView and a failed read', () => {
     await view.load()
 
     expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
-    expect(view.el.querySelector('.archived-empty')).toBeNull()
-    expect(view.el.querySelector('.archived-failure')).toBeNull()
+    expect(queryByText(view.el, 'No Archived Worktrees')).toBeNull()
+    expect(queryByRole(view.el, 'alert')).toBeNull()
     view.dispose()
   })
 
@@ -336,11 +335,11 @@ describe('ArchivedWorktreesView and a failed read', () => {
     document.body.append(view.el)
     await view.ready
 
-    expect(view.el.querySelector('.archived-failure')?.textContent).toContain(
+    expect(queryByRole(view.el, 'alert')?.textContent).toContain(
       'Could not read workspaces.json: boom',
     )
-    expect(view.el.querySelector('.archived-empty')).toBeNull()
-    expect(view.el.querySelectorAll('.archived-row')).toHaveLength(0)
+    expect(queryByText(view.el, 'No Archived Worktrees')).toBeNull()
+    expect(queryAllByRole(view.el, 'group')).toHaveLength(0)
     view.dispose()
   })
 
@@ -350,12 +349,12 @@ describe('ArchivedWorktreesView and a failed read', () => {
     const view = new ArchivedWorktreesView()
     document.body.append(view.el)
     await view.ready
-    expect(view.el.querySelector('.archived-failure')).not.toBeNull()
+    expect(queryByRole(view.el, 'alert')).not.toBeNull()
 
     harness.read = () => Promise.resolve({ ok: true as const, workspaces: harness.workspaces })
     await view.load()
 
-    expect(view.el.querySelector('.archived-failure')).toBeNull()
+    expect(queryByRole(view.el, 'alert')).toBeNull()
     expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
     view.dispose()
   })

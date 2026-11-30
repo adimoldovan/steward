@@ -92,7 +92,7 @@ export class FileTreeView implements View {
       if (this.selected !== null && isWithin(this.selected, path)) this.selected = null
       closeTabsUnder(path)
     }
-    this.listEl = h('div', { class: 'file-tree-list' })
+    this.listEl = h('div', { class: 'file-tree-list', role: 'tree' })
     this.el = h('div', { class: 'file-tree' }, this.listEl)
     this.el.addEventListener('contextmenu', this.onBackgroundContextMenu)
     // The root drop zone: a row's own dragover/drop stop propagation before reaching here
@@ -351,7 +351,7 @@ export class FileTreeView implements View {
     this.messageEl = h(
       'div',
       { class: 'file-tree-message' },
-      h('div', { class: 'file-tree-message__title' }, message.title),
+      h('div', { class: 'file-tree-message__title', role: 'heading', 'aria-level': '2' }, message.title),
       message.detail !== undefined ? h('div', { class: 'file-tree-message__detail' }, message.detail) : null,
     )
     this.el.append(this.messageEl)
@@ -359,7 +359,10 @@ export class FileTreeView implements View {
 
   /** A class toggle rather than part of `rowKey`, so selecting a row never rebuilds it under a double-click. */
   private applySelection(): void {
-    for (const [path, row] of this.rows) row.view.el.classList.toggle('file-row--selected', path === this.selected)
+    for (const [path, row] of this.rows) {
+      row.view.el.classList.toggle('file-row--selected', path === this.selected)
+      row.view.el.setAttribute('aria-selected', String(path === this.selected))
+    }
     const target = this.scrollTo === null ? undefined : this.rows.get(this.scrollTo)
     if (target === undefined) {
       // Nothing left to load means the row is not coming (an ignored folder, a deleted file), and a

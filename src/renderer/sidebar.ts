@@ -380,7 +380,7 @@ export class SidebarView implements View {
     // glyph alone, and this banner is the only surface a config error ever reaches.
     this.bannerEl = h(
       'div',
-      { class: 'sidebar-banner', title: hint ? `${message}\n\n${CONFIG_ERROR_HINT}` : message },
+      { class: 'sidebar-banner', role: 'alert', title: hint ? `${message}\n\n${CONFIG_ERROR_HINT}` : message },
       h('i', { class: 'codicon codicon-warning' }),
       h('span', { class: 'sidebar-banner__message' }, message),
       hint ? h('span', { class: 'sidebar-banner__hint' }, CONFIG_ERROR_HINT) : null,

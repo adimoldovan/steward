@@ -65,7 +65,7 @@ export class AppSettingsView implements View {
     this.tasksFolderNote = footer(TASKS_FOLDER_NOTE)
     this.el = h(
       'section',
-      { class: 'app-settings', 'aria-label': 'Steward Settings' },
+      { class: 'app-settings', role: 'region', 'aria-label': 'Steward Settings' },
       h('h2', { class: 'home-view__heading' }, 'Steward Settings'),
       label('Default Claude Command'),
       this.claudeInput,

@@ -69,6 +69,7 @@ export class TabBarView implements View {
           .filter((name) => name !== null)
           .join(' '),
       )
+      element.el.setAttribute('aria-selected', String(state.active === tab.url))
       // Added and removed rather than hidden, so what a test asks for is what the reader sees.
       if (isDirty(tab.url)) element.el.prepend(element.dotEl)
       else element.dotEl.remove()
@@ -90,7 +91,7 @@ export class TabBarView implements View {
     const existing = this.tabs.get(url)
     if (existing !== undefined) return existing
 
-    const dotEl = h('span', { class: 'tab__dot', 'aria-label': 'Unsaved changes' })
+    const dotEl = h('span', { class: 'tab__dot', role: 'img', 'aria-label': 'Unsaved changes' })
     const titleEl = h('span', { class: 'tab__title' })
     const closeEl = h('button', {
       class: 'tab__close codicon codicon-close',

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
+import { getByLabel, getByRole, queryAllByRole, queryByLabel, queryByRole } from '../helpers/query.ts'
 import { sessionKey } from '../../../src/shared/session.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
@@ -124,13 +125,30 @@ function press(init: KeyboardEventInit): void {
   document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
 }
 
+function workspaceRow(): HTMLElement {
+  return getByRole(document, 'button', { name: /^steward/ })
+}
+
+function navButton(name: string): HTMLElement {
+  return getByRole(getByRole(document, 'navigation'), 'button', { name })
+}
+
+// Each `boot` imports a fresh `main.ts`, and the earlier imports' document listeners stay, so ⌘K can open more than one.
+function palettes(): HTMLElement[] {
+  return queryAllByRole(document, 'dialog', { name: 'Command Palette' })
+}
+
+function settingsFields(): HTMLInputElement[] {
+  return queryAllByRole(getByLabel(document, 'Steward Settings'), 'textbox') as HTMLInputElement[]
+}
+
 async function boot(ws: Workspace): Promise<void> {
   document.body.innerHTML = '<div id="root"></div>'
   vi.stubGlobal('steward', stubApi(ws))
   vi.resetModules()
   await import('../../../src/renderer/main.ts')
   await tick()
-  document.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+  workspaceRow().dispatchEvent(new Event('click', { bubbles: true }))
   await tick()
 }
 
@@ -159,12 +177,12 @@ describe('main.ts wiring', () => {
   it('shows the build label in the sidebar footer', async () => {
     await boot(workspace([]))
 
-    expect(document.querySelector('.sidebar-footer__build')!.textContent).toBe('test')
+    expect(getByLabel(document, /^Build /).textContent).toBe('test')
   }, 20_000)
 
   it('hides Restart to Update until main reports a new build, then shows it on the push', async () => {
     await boot(workspace([]))
-    const button = document.querySelector<HTMLElement>('.sidebar-footer__update')!
+    const button = getByRole(document, 'button', { name: 'Restart to Update' })
     expect(button.hidden).toBe(true)
 
     harness.lifecycle.onUpdateInstalled?.()
@@ -181,7 +199,7 @@ describe('main.ts wiring', () => {
     await import('../../../src/renderer/main.ts')
     await tick()
 
-    expect(document.querySelector<HTMLElement>('.sidebar-footer__update')!.hidden).toBe(false)
+    expect(getByRole(document, 'button', { name: 'Restart to Update' }).hidden).toBe(false)
   }, 20_000)
 
   // Main counts a renderer that has not said ready as holding nothing, so the signal must follow both handlers.
@@ -200,14 +218,14 @@ describe('main.ts wiring', () => {
     press({ key: 'K', code: 'KeyK', metaKey: true, shiftKey: true })
 
     expect(harness.writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: "( cd '/code/steward' && echo shiftcmdk )\n" }])
-    expect(document.querySelector('.command-palette')).toBeNull()
+    expect(palettes()).toHaveLength(0)
   }, 20_000)
 
   // The archived list is a section of Home, so the menu item clears the selection to show it — but
   // not from under an open overlay, which would be left editing a workspace no longer on screen.
   it('View ▸ Show Archived Worktrees opens Home, and is refused while another overlay is up', async () => {
     await boot(workspace([]))
-    const home = document.querySelector<HTMLElement>('.home-view')!
+    const home = getByRole(document.body, 'region', { name: 'Home' })
     const showArchived = harness.menu.get('menu:showArchived')
     expect(showArchived, 'expected main.ts to bind menu:showArchived').toBeDefined()
     expect(home.hidden).toBe(true)
@@ -215,22 +233,22 @@ describe('main.ts wiring', () => {
     // The palette stands in for any overlay: all of them register with the same owner.
     press({ key: 'k', metaKey: true })
     await tick()
-    expect(document.querySelector('.command-palette')).not.toBeNull()
+    expect(palettes()).not.toHaveLength(0)
     showArchived!(false)
     await tick()
     expect(home.hidden).toBe(true)
 
     press({ key: 'k', metaKey: true })
     await tick()
-    expect(document.querySelector('.command-palette')).toBeNull()
+    expect(palettes()).toHaveLength(0)
     const read = vi.spyOn(window.steward.workspaces, 'read')
     showArchived!(false)
     await tick()
 
     expect(read, 'Home re-reads on show, so its retention captions are current').toHaveBeenCalled()
     expect(home.hidden).toBe(false)
-    expect(home.querySelector('.archived-section')).not.toBeNull()
-    expect(document.querySelector('.sidebar-row--selected')).toBeNull()
+    expect(queryByLabel(home, 'Archived Worktrees')).not.toBeNull()
+    expect(workspaceRow().getAttribute('aria-current')).toBeNull()
 
     read.mockClear()
     showArchived!(false)
@@ -240,10 +258,10 @@ describe('main.ts wiring', () => {
   it('switches between Home, Pull Requests and a workspace, and loads the pull requests when shown', async () => {
     await boot(workspace([]))
     const read = vi.spyOn(window.steward.myPullRequests, 'read')
-    const home = document.querySelector<HTMLElement>('.home-view')!
-    const pulls = document.querySelector<HTMLElement>('.my-pulls')!
-    const homeButton = document.querySelector<HTMLElement>('.sidebar-nav [title="Home"]')!
-    const pullsButton = document.querySelector<HTMLElement>('.sidebar-nav [title="Pull Requests"]')!
+    const home = getByRole(document.body, 'region', { name: 'Home' })
+    const pulls = getByRole(document.body, 'region', { name: 'Pull Requests' })
+    const homeButton = navButton('Home')
+    const pullsButton = navButton('Pull Requests')
     const state = () => [home.hidden, pulls.hidden, homeButton.getAttribute('aria-current'), pullsButton.getAttribute('aria-current')]
     expect(state(), 'a workspace is selected').toEqual([true, true, 'false', 'false'])
 
@@ -252,7 +270,7 @@ describe('main.ts wiring', () => {
     expect(state()).toEqual([true, false, 'false', 'true'])
     expect(read).toHaveBeenCalledOnce()
 
-    document.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+    workspaceRow().dispatchEvent(new Event('click', { bubbles: true }))
     await tick()
     expect(state()).toEqual([true, true, 'false', 'false'])
 
@@ -271,12 +289,12 @@ describe('main.ts wiring', () => {
 
   it('reloads the page that comes back when the selected workspace is removed', async () => {
     await boot(workspace([]))
-    const pullsButton = document.querySelector<HTMLElement>('.sidebar-nav [title="Pull Requests"]')!
+    const pullsButton = navButton('Pull Requests')
     pullsButton.click()
     await tick()
-    document.querySelector('.sidebar-row--workspace')!.dispatchEvent(new Event('click', { bubbles: true }))
+    workspaceRow().dispatchEvent(new Event('click', { bubbles: true }))
     await tick()
-    const pulls = document.querySelector<HTMLElement>('.my-pulls')!
+    const pulls = getByRole(document.body, 'region', { name: 'Pull Requests' })
     expect(pulls.hidden).toBe(true)
 
     const read = vi.spyOn(window.steward.myPullRequests, 'read')
@@ -292,7 +310,7 @@ describe('main.ts wiring', () => {
   it("asks main for the folder picker from Home's Add Workspace button", async () => {
     await boot(workspace([]))
 
-    document.querySelector('.home-view__add')!.dispatchEvent(new Event('click', { bubbles: true }))
+    getByRole(document, 'button', { name: 'Add Workspace…' }).dispatchEvent(new Event('click', { bubbles: true }))
 
     expect(harness.adds).toBe(1)
   }, 20_000)
@@ -301,7 +319,7 @@ describe('main.ts wiring', () => {
   // section, and a field's text into the app-wide setting.
   it('Steward ▸ Settings… opens Home at its settings, seeded with the current ones, and a change saves', async () => {
     await boot(workspace([]))
-    const home = document.querySelector<HTMLElement>('.home-view')!
+    const home = getByRole(document.body, 'region', { name: 'Home' })
     const openSettings = harness.menu.get('menu:appSettings')
     expect(openSettings, 'expected main.ts to bind menu:appSettings').toBeDefined()
     expect(home.hidden).toBe(true)
@@ -309,7 +327,7 @@ describe('main.ts wiring', () => {
     openSettings!(false)
     await tick()
     expect(home.hidden).toBe(false)
-    const [claude, issue, pullRequest, handover] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
+    const [claude, issue, pullRequest, handover] = settingsFields()
     expect(document.activeElement, 'the first field takes focus').toBe(claude)
     expect([claude?.value, issue?.value, pullRequest?.value, handover?.value]).toEqual(['sv claude', '/implement', '/code-review', '/handover-pickup'])
     expect(handover?.getAttribute('aria-label')).toBe('Handover Command')
@@ -330,7 +348,7 @@ describe('main.ts wiring', () => {
     await boot(workspace([]))
     harness.menu.get('menu:appSettings')!(false)
     await tick()
-    const [, issue, pullRequest] = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
+    const [, issue, pullRequest] = settingsFields()
     const { uiState } = window.steward
     let finishSave = (): void => {}
     let saved = { issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }
@@ -343,7 +361,7 @@ describe('main.ts wiring', () => {
     issue!.dispatchEvent(new Event('change', { bubbles: true }))
     pullRequest!.focus()
     pullRequest!.value = '/typing'
-    const homeButton = document.querySelector<HTMLElement>('.sidebar-nav [title="Home"]')!
+    const homeButton = navButton('Home')
     homeButton.click()
     await tick()
     expect(issue!.value, 'the read waits for the save').toBe('/fix')
@@ -368,7 +386,7 @@ describe('main.ts wiring', () => {
     await boot(workspace([]))
     harness.menu.get('menu:appSettings')!(false)
     await tick()
-    const issue = document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')[1]!
+    const issue = settingsFields()[1]!
     let answerRead = (): void => {}
     vi.spyOn(window.steward.uiState, 'startCommands').mockImplementation(
       () =>
@@ -377,7 +395,7 @@ describe('main.ts wiring', () => {
         }),
     )
 
-    document.querySelector<HTMLElement>('.sidebar-nav [title="Home"]')!.click()
+    navButton('Home').click()
     await tick()
     issue.value = '/fix'
     issue.dispatchEvent(new Event('change', { bubbles: true }))
@@ -393,7 +411,7 @@ describe('main.ts wiring', () => {
   it('keeps the settings fields disabled until a read works, so a save cannot blank the other command', async () => {
     let failRead = true
     await boot(workspace([]))
-    const inputs = [...document.querySelectorAll<HTMLInputElement>('[aria-label="Steward Settings"] input')]
+    const inputs = settingsFields()
     vi.spyOn(window.steward.uiState, 'startCommands').mockImplementation(() =>
       failRead ? Promise.reject(new Error('no handler')) : Promise.resolve({ issue: '/i', pullRequest: '/custom', handover: '/pickup' }),
     )
@@ -412,7 +430,7 @@ describe('main.ts wiring', () => {
     await boot(workspace([]))
     harness.menu.get('menu:appSettings')!(false)
     await tick()
-    const claude = document.querySelector<HTMLInputElement>('[aria-label="Steward Settings"] input')!
+    const claude = settingsFields()[0]!
     expect(document.activeElement).toBe(claude)
     claude.addEventListener('blur', () => claude.dispatchEvent(new Event('change')))
     claude.value = 'sv claude --model opus'
@@ -427,7 +445,7 @@ describe('main.ts wiring', () => {
     await boot(workspace([]))
     harness.menu.get('menu:appSettings')!(false)
     await tick()
-    const claude = document.querySelector<HTMLInputElement>('[aria-label="Steward Settings"] input')!
+    const claude = settingsFields()[0]!
     expect(document.activeElement).toBe(claude)
     // Chromium fires `change` when an edited field loses focus; happy-dom does not, so stand in for it.
     claude.addEventListener('blur', () => claude.dispatchEvent(new Event('change')))
@@ -436,16 +454,16 @@ describe('main.ts wiring', () => {
     harness.menu.get('menu:selectNext')!(false)
     await tick()
 
-    expect(document.querySelector<HTMLElement>('.home-view')!.hidden).toBe(true)
+    expect(getByRole(document.body, 'region', { name: 'Home' }).hidden).toBe(true)
     expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
   }, 20_000)
 
   it('Steward ▸ Settings… is refused while another overlay is up', async () => {
     await boot(workspace([]))
-    const home = document.querySelector<HTMLElement>('.home-view')!
+    const home = getByRole(document.body, 'region', { name: 'Home' })
     press({ key: 'k', metaKey: true })
     await tick()
-    expect(document.querySelector('.command-palette')).not.toBeNull()
+    expect(palettes()).not.toHaveLength(0)
 
     harness.menu.get('menu:appSettings')!(false)
     await tick()
@@ -463,17 +481,17 @@ describe('main.ts wiring', () => {
   // before the prompts had a scrim.
   it('replaces the sidebar\'s own prompt with File ▸ Workspace Settings…', async () => {
     await boot(workspace([]))
-    document.querySelector('.sidebar-row--workspace')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    const rename = [...document.querySelectorAll('.file-tree-menu__item')].find((item) => item.textContent === 'Rename…')
-    rename!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    workspaceRow().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    const rename = getByRole(document, 'menuitem', { name: 'Rename…' })
+    rename.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await tick()
-    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    expect(queryByRole(document, 'dialog', { name: 'Workspace name' })).not.toBeNull()
 
     harness.menu.get('menu:openSettings')!(false)
     await tick()
 
-    expect(document.querySelector('.name-prompt')).toBeNull()
-    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+    expect(queryByRole(document, 'dialog', { name: 'Workspace name' })).toBeNull()
+    expect(queryByRole(document, 'dialog', { name: 'Workspace Settings' })).not.toBeNull()
   }, 20_000)
 
   // A prompt main.ts does not own (the palette here, a file-tree prompt in the app) stays up, and a
@@ -482,12 +500,12 @@ describe('main.ts wiring', () => {
     await boot(workspace([]))
     press({ key: 'k', metaKey: true })
     await tick()
-    expect(document.querySelector('.command-palette')).not.toBeNull()
+    expect(palettes()).not.toHaveLength(0)
 
     harness.menu.get('menu:openSettings')!(false)
     await tick()
 
-    expect(document.querySelector('.settings-prompt')).toBeNull()
+    expect(queryByRole(document, 'dialog', { name: 'Workspace Settings' })).toBeNull()
   }, 20_000)
 
   it('bare ⌘K still opens the palette', async () => {
@@ -496,6 +514,6 @@ describe('main.ts wiring', () => {
 
     press({ key: 'k', metaKey: true })
 
-    expect(document.querySelector('.command-palette')).not.toBeNull()
+    expect(palettes()).not.toHaveLength(0)
   }, 20_000)
 })

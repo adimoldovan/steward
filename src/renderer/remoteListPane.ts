@@ -202,9 +202,9 @@ export class RemoteListPaneView<T> implements View {
     const browseURL = this.browseURL
     const header: Array<HTMLElement | null> = [
       h('i', { class: `codicon codicon-${presentation.icon} remote-list__icon` }),
-      h('span', { class: 'remote-list__title' }, presentation.title),
+      h('span', { class: 'remote-list__title', role: 'heading' }, presentation.title),
       canFetch && items !== null && items.length > 0
-        ? h('span', { class: 'remote-list__count' }, presentation.countLabel(items.length))
+        ? h('span', { class: 'remote-list__count', role: 'status' }, presentation.countLabel(items.length))
         : null,
       h('span', { class: 'remote-list__spacer' }),
       browseURL === null
@@ -249,7 +249,7 @@ export class RemoteListPaneView<T> implements View {
     } else if (this.result.items.length === 0) {
       this.contentEl.replaceChildren(remoteListMessage(presentation.emptyState))
     } else {
-      this.contentEl.replaceChildren(h('div', { class: 'remote-list__rows' }, ...(source.order?.(this.result.items) ?? this.result.items).map(source.row)))
+      this.contentEl.replaceChildren(h('div', { class: 'remote-list__rows', role: 'list' }, ...(source.order?.(this.result.items) ?? this.result.items).map(source.row)))
     }
   }
 }
@@ -263,6 +263,8 @@ export interface RemoteListRowParts {
   readonly reference: string
   /** The state icon's classes: a codicon plus a colour modifier. */
   readonly stateClass: string
+  /** What the state icon means, for a screen reader: `Open`, `Draft`, `Closed`. */
+  readonly stateLabel: string
   /** `#<n> <title>` — one string, no colon. */
   readonly title: string
   /** Absent rather than empty when there is nothing to show, so the row collapses to its title. */
@@ -281,6 +283,7 @@ export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
     'div',
     {
       class: parts.muted === true ? 'remote-list-row remote-list-row--muted' : 'remote-list-row',
+      role: 'listitem',
       'data-testid': parts.testID,
       title: parts.tooltip,
       onClick: () => parts.openURL(parts.url),
@@ -299,7 +302,7 @@ export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
         ])
       },
     },
-    h('i', { class: `codicon ${parts.stateClass} remote-list-row__state` }),
+    h('i', { class: `codicon ${parts.stateClass} remote-list-row__state`, role: 'img', 'aria-label': parts.stateLabel }),
     h('div', { class: 'remote-list-row__text' }, h('div', { class: 'remote-list-row__title' }, parts.title), parts.secondLine),
   )
 }

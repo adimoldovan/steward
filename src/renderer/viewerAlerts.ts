@@ -70,14 +70,15 @@ export function closeConfirmAlert(
  *  `position: fixed` backdrop instead of this one's `position: absolute`, without forking the
  *  markup below it. */
 export function alertElement(spec: AlertSpec, backdropClass = 'viewer-alert-backdrop'): HTMLElement {
+  const id = crypto.randomUUID()
   return h(
     'div',
     { class: backdropClass },
     h(
       'div',
-      { class: 'viewer-alert', role: 'alertdialog' },
-      h('div', { class: 'viewer-alert__title' }, spec.title),
-      h('div', { class: 'viewer-alert__message' }, spec.message),
+      { class: 'viewer-alert', role: 'alertdialog', 'aria-labelledby': `${id}-title`, 'aria-describedby': `${id}-message` },
+      h('div', { class: 'viewer-alert__title', id: `${id}-title` }, spec.title),
+      h('div', { class: 'viewer-alert__message', id: `${id}-message` }, spec.message),
       h(
         'div',
         { class: 'viewer-alert__buttons' },

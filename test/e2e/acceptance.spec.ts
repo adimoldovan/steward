@@ -67,7 +67,7 @@ function gitInit(path: string, remote: string | null): void {
 }
 
 function listPane(window: Page, title: string): Locator {
-  return window.locator('.remote-list').filter({ has: window.locator('.remote-list__title', { hasText: title }) })
+  return window.locator('.remote-list').filter({ has: window.getByRole('heading', { name: title }) })
 }
 
 /** Each row's `#<number> <title>`, split so numbers can be printed on a mismatch and titles never are. */
@@ -107,9 +107,9 @@ test('the Issues pane shows the same open issues the real gh lists for the repos
   try {
     await workspaceRow(window, 'acceptance-github').click()
     const pane = listPane(window, 'Issues')
-    await expect(pane.locator('.remote-list-row').first()).toBeVisible({ timeout: 60_000 })
+    await expect(pane.getByRole('listitem').first()).toBeVisible({ timeout: 60_000 })
     await expectSameRows(pane, expected)
-    await expect(pane.locator('.remote-list__count')).toHaveText(
+    await expect(pane.getByRole('status')).toHaveText(
       expected.length >= ISSUE_LIST_LIMIT ? `${ISSUE_LIST_LIMIT}+` : String(expected.length),
     )
   } finally {

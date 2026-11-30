@@ -49,13 +49,13 @@ test('a worktree made outside the app gets a row, and a handover in it is picked
   const pickup = '/custom-pickup'
   writeFileSync(join(handle.configDir, 'start-commands.json'), JSON.stringify({ issue: '', pullRequest: '', handover: pickup }))
   try {
-    const rows = handle.window.locator('.sidebar-row--worktree')
+    const rows = handle.window.locator('[data-kind="worktree"]')
     const handed = rows.filter({ hasText: 'handed-off' })
     const plain = rows.filter({ hasText: 'plain-one' })
     const tracked = rows.filter({ hasText: 'tracked-one' })
-    const repoRow = handle.window.locator('.sidebar-row--workspace').filter({ hasText: 'handover-repo' })
+    const repoRow = handle.window.locator('[data-kind="workspace"]').filter({ hasText: 'handover-repo' })
     await repoRow.click()
-    await expect(repoRow).toHaveClass(/sidebar-row--selected/)
+    await expect(repoRow).toHaveAttribute('aria-current', 'true')
     // The repo's watch starts with the launch's first branch refresh, which nothing on screen
     // marks; a worktree made before it would be in its snapshot and so not new.
     await handle.window.waitForTimeout(1000)
@@ -69,7 +69,7 @@ test('a worktree made outside the app gets a row, and a handover in it is picked
     await expect(plain).toHaveCount(1)
     await expect(tracked).toHaveCount(1)
     // Adopted in the background: the selection stayed where it was.
-    await expect(repoRow).toHaveClass(/sidebar-row--selected/)
+    await expect(repoRow).toHaveAttribute('aria-current', 'true')
 
     await handed.click()
     await expect.poll(() => paneText(handle.window, 'claude')).toContain(pickup)
@@ -82,7 +82,7 @@ test('a worktree made outside the app gets a row, and a handover in it is picked
     await runInPane(handle.window, 'claude', previous)
     for (const [row, name] of [[plain, 'plain'], [tracked, 'tracked']] as const) {
       await row.click()
-      await expect(row).toHaveClass(/sidebar-row--selected/)
+      await expect(row).toHaveAttribute('aria-current', 'true')
       await expect.poll(() => paneText(handle.window, 'claude')).toContain('stand-in-up')
       await handle.window.waitForTimeout(1000)
       await runInPane(handle.window, 'claude', `${name}-probe`)

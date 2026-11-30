@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ActivityPaneView } from '../../../src/renderer/activityPane.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
+import { getByRole, getByText, queryByRole } from '../helpers/query.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
 function tick(): Promise<void> {
@@ -60,11 +61,11 @@ function stubApi(stubs: Stubs): StewardApi {
 }
 
 function header(view: ActivityPaneView): HTMLElement {
-  return view.el.querySelector('.activity-pane__header') as HTMLElement
+  return getByRole(view.el, 'button', { name: 'Activity' })
 }
 
 function logText(view: ActivityPaneView): string | null {
-  return view.el.querySelector('.activity-pane__log')?.textContent ?? null
+  return view.el.querySelector('pre')?.textContent ?? null
 }
 
 let stubs: Stubs
@@ -99,7 +100,7 @@ describe('ActivityPaneView', () => {
 
     expect(header(view).getAttribute('aria-expanded')).toBe('false')
     expect(header(view).textContent?.trim()).toBe('Activity')
-    expect(view.el.querySelector('.activity-pane__content')?.hasAttribute('hidden')).toBe(true)
+    expect(getByRole(view.el, 'region', { name: 'Activity log' }).hasAttribute('hidden')).toBe(true)
     expect(stubs.logCalls).toEqual([])
     view.dispose()
   })
@@ -109,8 +110,8 @@ describe('ActivityPaneView', () => {
 
     expect(stubs.logCalls).toEqual(['a'])
     expect(header(view).getAttribute('aria-expanded')).toBe('true')
-    expect(view.el.querySelector('.activity-pane__path')?.textContent).toBe('/config/activity/a.log')
-    expect(view.el.querySelector('.activity-pane__empty')?.textContent).toBe('Nothing run yet.')
+    expect(getByText(view.el, '/config/activity/a.log')).not.toBeNull()
+    expect(getByText(view.el, 'Nothing run yet.')).not.toBeNull()
     expect(logText(view)).toBeNull()
     view.dispose()
   })
@@ -132,13 +133,13 @@ describe('ActivityPaneView', () => {
   it('leaves an unchanged log in place, so a selection in it survives a refresh', async () => {
     stubs.textByWorkspace.set('a', ENTRY)
     const view = await expanded()
-    const before = view.el.querySelector('.activity-pane__log')
+    const before = view.el.querySelector('pre')
 
     for (const cb of stubs.refreshHandlers) cb()
     await tick()
 
     expect(stubs.logCalls).toEqual(['a', 'a'])
-    expect(view.el.querySelector('.activity-pane__log')).toBe(before)
+    expect(view.el.querySelector('pre')).toBe(before)
     view.dispose()
   })
 
@@ -178,6 +179,6 @@ describe('ActivityPaneView', () => {
     const view = new ActivityPaneView()
     document.body.append(view.el)
     view.dispose()
-    expect(document.querySelector('.activity-pane')).toBeNull()
+    expect(queryByRole(document.body, 'button', { name: 'Activity' })).toBeNull()
   })
 })

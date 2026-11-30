@@ -8,6 +8,7 @@ import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/wo
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
+import { getByLabel, getByRole, getByText, queryAllByRole, queryByLabel, queryByRole } from '../helpers/query.ts'
 
 /**
  * The row context menus, driven through the real rows: a right-click on the element the sidebar
@@ -156,13 +157,47 @@ async function sidebarFor(
   return sidebar
 }
 
+/** The first row of `kind`. */
+function rowOf(sidebar: SidebarView, kind: 'workspace' | 'worktree'): HTMLElement {
+  const row = rowsOf(sidebar, kind)[0]
+  if (row === undefined) throw new Error(`No ${kind} row`)
+  return row
+}
+
+function rowsOf(sidebar: SidebarView, kind: 'workspace' | 'worktree'): HTMLElement[] {
+  return [...sidebar.el.querySelectorAll<HTMLElement>(`[data-kind="${kind}"]`)]
+}
+
+function menuItem(label: string): HTMLElement | null {
+  return queryByRole(document, 'menuitem', { name: label })
+}
+
+function checkedItems(): Array<string | null> {
+  return queryAllByRole(document, 'menuitem')
+    .filter((item) => item.getAttribute('aria-checked') === 'true')
+    .map((item) => item.textContent)
+}
+
+const NAME_PROMPT = /^(Workspace|Group) name$/
+
+const namePrompt = (): HTMLElement | null => queryByRole(document, 'dialog', { name: NAME_PROMPT })
+
+const namePromptField = (): HTMLInputElement | null =>
+  (namePrompt() === null ? null : getByRole(namePrompt()!, 'textbox')) as HTMLInputElement | null
+
+const renameBranchSheet = (): HTMLElement | null => queryByRole(document, 'dialog', { name: 'Rename Branch' })
+
+const settingsPrompt = (): HTMLElement | null => queryByRole(document, 'dialog', { name: 'Workspace Settings' })
+
+const banner = (sidebar: SidebarView): HTMLElement | null => queryByRole(sidebar.el, 'alert')
+
 function rightClick(row: Element): void {
   row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
 }
 
 /** The open menu's entries in order, a separator rendering as `—`. */
 function menuEntries(): string[] {
-  const menu = document.querySelector('.file-tree-menu')
+  const menu = queryByRole(document, 'menu')
   if (menu === null) return []
   return [...menu.children].map((child) =>
     child.getAttribute('role') === 'separator' ? '—' : (child.textContent ?? ''),
@@ -170,15 +205,13 @@ function menuEntries(): string[] {
 }
 
 function pick(label: string): void {
-  const item = [...document.querySelectorAll('.file-tree-menu__item')].find(
-    (candidate) => candidate.textContent === label,
-  )
-  expect(item, `expected a "${label}" item in the open menu`).toBeDefined()
+  const item = menuItem(label)
+  expect(item, `expected a "${label}" item in the open menu`).not.toBeNull()
   item!.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 30, clientY: 30 }))
 }
 
 function typeIntoPrompt(value: string): void {
-  const field = document.querySelector('.name-prompt__field') as HTMLInputElement | null
+  const field = namePromptField()
   expect(field, 'expected the name prompt to be open').not.toBeNull()
   field!.value = value
   field!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -196,7 +229,7 @@ describe('the workspace row menu', () => {
   it('has exactly the ported items, in order', async () => {
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
 
     expect(menuEntries()).toEqual([
       'Set to Idle',
@@ -221,7 +254,7 @@ describe('the workspace row menu', () => {
   it('adds Open on GitHub ahead of Open in VS Code when the row is a git repo', async () => {
     const sidebar = await sidebarFor([workspace()], ['a'])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
 
     expect(menuEntries()).toEqual([
       'Set to Idle',
@@ -247,7 +280,7 @@ describe('the workspace row menu', () => {
   it('reveals the workspace’s own folder', async () => {
     const sidebar = await sidebarFor([workspace({ path: '/code/steward' })])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Reveal in Finder')
 
     expect(spies.reveal).toHaveBeenCalledWith('a', '/code/steward')
@@ -259,7 +292,7 @@ describe('Park', () => {
   it('stops the workspace and writes parked, and a parked row offers Unpark, which only writes', async () => {
     runningIDs = ['a']
     const sidebar = await sidebarFor([workspace()])
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Park')
     expect(spies.stop).toHaveBeenCalledWith('a')
     expect(spies.mutations).toEqual([{ op: 'setParked', id: 'a', parked: true }])
@@ -268,7 +301,7 @@ describe('Park', () => {
     spies.stop.mockClear()
     spies.mutations.length = 0
     const parked = await sidebarFor([workspace({ parked: true })])
-    rightClick(parked.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(parked, 'workspace'))
     pick('Unpark')
     expect(spies.stop).not.toHaveBeenCalled()
     expect(spies.mutations).toEqual([{ op: 'setParked', id: 'a', parked: false }])
@@ -282,9 +315,9 @@ describe('Park', () => {
     ])
     // The filter hides parked rows by default; show them so the worktree row is there to click.
     sidebar.setShownStates(['active', 'idle', 'parked'])
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
-    const item = [...document.querySelectorAll('.file-tree-menu__item')].find((candidate) => candidate.textContent === 'Unpark')
-    expect(item?.classList.contains('file-tree-menu__item--disabled')).toBe(true)
+    rightClick(rowOf(sidebar, 'worktree'))
+    const item = menuItem('Unpark')
+    expect(item?.getAttribute('aria-disabled') === 'true').toBe(true)
     pick('Unpark')
     expect(spies.mutations).toEqual([])
     sidebar.dispose()
@@ -292,16 +325,16 @@ describe('Park', () => {
 })
 
 describe('Set to Idle', () => {
-  function item(): Element | undefined {
-    return [...document.querySelectorAll('.file-tree-menu__item')].find((candidate) => candidate.textContent === 'Set to Idle')
+  function item(): HTMLElement | null {
+    return menuItem('Set to Idle')
   }
 
   it('stops the running workspace by its id', async () => {
     runningIDs = ['a']
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
-    expect(item()?.classList.contains('file-tree-menu__item--disabled')).toBe(false)
+    rightClick(rowOf(sidebar, 'workspace'))
+    expect(item()?.getAttribute('aria-disabled') === 'true').toBe(false)
     pick('Set to Idle')
 
     expect(spies.stop).toHaveBeenCalledWith('a')
@@ -315,7 +348,7 @@ describe('Set to Idle', () => {
       workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
     ])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Set to Idle')
 
     expect(spies.stop).toHaveBeenCalledWith('a1')
@@ -326,8 +359,8 @@ describe('Set to Idle', () => {
     runningIDs = ['other']
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
-    expect(item()?.classList.contains('file-tree-menu__item--disabled')).toBe(true)
+    rightClick(rowOf(sidebar, 'workspace'))
+    expect(item()?.getAttribute('aria-disabled') === 'true').toBe(true)
     pick('Set to Idle')
 
     expect(spies.stop).not.toHaveBeenCalled()
@@ -344,7 +377,7 @@ describe('the worktree row menu', () => {
   it('has exactly the ported items, with no Remove and no Group', async () => {
     const sidebar = await sidebarFor(fixture)
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
 
     expect(menuEntries()).toEqual([
       'Set to Idle',
@@ -370,7 +403,7 @@ describe('the worktree row menu', () => {
   it('archives the worktree through the flows, which the workspace row cannot do', async () => {
     const sidebar = await sidebarFor(fixture)
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     expect(menuEntries()).toContain('Archive')
     pick('Archive')
     await tick()
@@ -378,7 +411,7 @@ describe('the worktree row menu', () => {
     expect(spies.archive.mock.calls).toEqual([['a1']])
     expect(spies.mutations).toEqual([])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     expect(menuEntries()).not.toContain('Archive')
     sidebar.dispose()
   })
@@ -390,7 +423,7 @@ describe('the worktree row menu', () => {
     const sidebar = await sidebarFor(fixture)
     spies.archive.mockResolvedValue("Can't archive the worktree: unknown workspace.")
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Archive')
     await tick()
 
@@ -413,23 +446,23 @@ describe('worktree row Rename…', () => {
   it('opens the branch-rename sheet for a git-backed worktree with a known branch', async () => {
     const sidebar = await sidebarFor(gitBacked, [], { a1: 'fix-thing' })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Rename…')
 
-    expect(document.querySelector('.rename-branch-sheet__panel')).not.toBeNull()
-    expect(document.querySelector('.name-prompt')).toBeNull()
-    expect((document.querySelector('.rename-branch-sheet__field') as HTMLInputElement).value).toBe('fix-thing')
+    expect(renameBranchSheet()).not.toBeNull()
+    expect(namePrompt()).toBeNull()
+    expect((getByRole(renameBranchSheet()!, 'textbox') as HTMLInputElement).value).toBe('fix-thing')
     sidebar.dispose()
   })
 
   it('falls back to the workspace-name prompt when the branch is not yet known', async () => {
     const sidebar = await sidebarFor(gitBacked, [], {})
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Rename…')
 
-    expect(document.querySelector('.rename-branch-sheet__panel')).toBeNull()
-    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    expect(renameBranchSheet()).toBeNull()
+    expect(namePrompt()).not.toBeNull()
     sidebar.dispose()
   })
 
@@ -442,11 +475,11 @@ describe('worktree row Rename…', () => {
     // plain worktree `plainWorktree: true` — the guard must hold even then.
     const sidebar = await sidebarFor(plain, [], { a1: 'fix-thing' })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Rename…')
 
-    expect(document.querySelector('.rename-branch-sheet__panel')).toBeNull()
-    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    expect(renameBranchSheet()).toBeNull()
+    expect(namePrompt()).not.toBeNull()
     sidebar.dispose()
   })
 
@@ -454,12 +487,12 @@ describe('worktree row Rename…', () => {
     const sidebar = await sidebarFor(gitBacked, [], { a1: 'fix-thing' })
     spies.renameAnswer = "Can't rename the branch: a sibling already uses that name."
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Rename…')
-    const field = document.querySelector('.rename-branch-sheet__field') as HTMLInputElement
+    const field = getByRole(renameBranchSheet()!, 'textbox') as HTMLInputElement
     field.value = '  renamed-thing  '
     field.dispatchEvent(new Event('input', { bubbles: true }))
-    const confirm = document.querySelector('.rename-branch-sheet__confirm') as HTMLButtonElement
+    const confirm = getByRole(renameBranchSheet()!, 'button', { name: 'Rename' }) as HTMLButtonElement
     confirm.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await tick()
 
@@ -476,10 +509,10 @@ describe('worktree row Rename…', () => {
     ]
     const sidebar = await sidebarFor(withSibling, [], { a1: 'fix-thing', a2: 'other-branch' })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Rename…')
-    const field = document.querySelector('.rename-branch-sheet__field') as HTMLInputElement
-    const confirm = document.querySelector('.rename-branch-sheet__confirm') as HTMLButtonElement
+    const field = getByRole(renameBranchSheet()!, 'textbox') as HTMLInputElement
+    const confirm = getByRole(renameBranchSheet()!, 'button', { name: 'Rename' }) as HTMLButtonElement
     function typeAndCheck(value: string): boolean {
       field.value = value
       field.dispatchEvent(new Event('input', { bubbles: true }))
@@ -500,15 +533,15 @@ describe('worktree row Rename…', () => {
   it('Return commits a valid name and does nothing for an invalid or unchanged one', async () => {
     const sidebar = await sidebarFor(gitBacked, [], { a1: 'fix-thing' })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Rename…')
-    const field = document.querySelector('.rename-branch-sheet__field') as HTMLInputElement
+    const field = getByRole(renameBranchSheet()!, 'textbox') as HTMLInputElement
 
     field.value = 'fix-thing'
     field.dispatchEvent(new Event('input', { bubbles: true }))
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(spies.rename).not.toHaveBeenCalled()
-    expect(document.querySelector('.rename-branch-sheet__panel')).not.toBeNull()
+    expect(renameBranchSheet()).not.toBeNull()
 
     field.value = 'has spaces'
     field.dispatchEvent(new Event('input', { bubbles: true }))
@@ -520,7 +553,7 @@ describe('worktree row Rename…', () => {
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
     expect(spies.rename).toHaveBeenCalledWith('a1', 'renamed-thing')
-    expect(document.querySelector('.rename-branch-sheet__panel')).toBeNull()
+    expect(renameBranchSheet()).toBeNull()
     sidebar.dispose()
   })
 })
@@ -543,9 +576,9 @@ describe('a failed read', () => {
   it('leaves the workspace menu with the read-only items alone', async () => {
     const sidebar = await sidebarFor([workspace()])
     await failNextRead(sidebar)
-    expect(sidebar.el.querySelector('.sidebar-banner')).not.toBeNull()
+    expect(banner(sidebar)).not.toBeNull()
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
 
     expect(menuEntries()).toEqual(['Set to Idle', '—', 'Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
     sidebar.dispose()
@@ -558,7 +591,7 @@ describe('a failed read', () => {
     ])
     await failNextRead(sidebar)
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
 
     expect(menuEntries()).toEqual(['Set to Idle', '—', 'Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
     sidebar.dispose()
@@ -572,7 +605,7 @@ describe('a failed read', () => {
     const sidebar = await sidebarFor([workspace()], ['a'])
     await failNextRead(sidebar)
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
 
     expect(menuEntries()).toEqual([
       'Set to Idle',
@@ -598,10 +631,7 @@ describe('the Group submenu', () => {
   ]
 
   function openGroupMenuFor(sidebar: SidebarView, name: string): void {
-    const row = [...sidebar.el.querySelectorAll('.sidebar-row--workspace')].find(
-      (candidate) => candidate.querySelector('.sidebar-name')?.textContent === name,
-    )!
-    rightClick(row)
+    rightClick(getByText(sidebar.el, name))
     pick('Group ▸')
   }
 
@@ -611,9 +641,7 @@ describe('the Group submenu', () => {
     openGroupMenuFor(sidebar, 'steward')
 
     expect(menuEntries()).toEqual(['Personal', 'Work', '—', 'None', '—', 'New Group…'])
-    const checked = [...document.querySelectorAll('.file-tree-menu__item')]
-      .filter((item) => item.getAttribute('aria-checked') === 'true')
-      .map((item) => item.textContent)
+    const checked = checkedItems()
     expect(checked).toEqual(['Work'])
     sidebar.dispose()
   })
@@ -629,9 +657,7 @@ describe('the Group submenu', () => {
     openGroupMenuFor(sidebar, 'steward')
 
     expect(menuEntries()).toEqual(['Personal', 'Work', '—', 'None', '—', 'New Group…'])
-    const checked = [...document.querySelectorAll('.file-tree-menu__item')]
-      .filter((item) => item.getAttribute('aria-checked') === 'true')
-      .map((item) => item.textContent)
+    const checked = checkedItems()
     expect(checked).toEqual(['Work'])
     sidebar.dispose()
   })
@@ -685,7 +711,7 @@ describe('Rename…', () => {
   it('sends the trimmed name', async () => {
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Rename…')
     typeIntoPrompt('  renamed  ')
 
@@ -696,13 +722,13 @@ describe('Rename…', () => {
   it('sends nothing for the same name or for whitespace', async () => {
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Rename…')
     // The prompt is seeded with the current name, so committing it unchanged is one Return away.
-    expect((document.querySelector('.name-prompt__field') as HTMLInputElement).value).toBe('steward')
+    expect(namePromptField()!.value).toBe('steward')
     typeIntoPrompt('steward')
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Rename…')
     typeIntoPrompt('   ')
 
@@ -715,7 +741,7 @@ describe('the Work Status submenu', () => {
   it('lists every status plus None, marking the current one', async () => {
     const sidebar = await sidebarFor([workspace({ workStatus: 'waitingForCI' })])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Work Status ▸')
 
     expect(menuEntries()).toEqual([
@@ -726,9 +752,7 @@ describe('the Work Status submenu', () => {
       '—',
       'None',
     ])
-    const checked = [...document.querySelectorAll('.file-tree-menu__item')]
-      .filter((item) => item.getAttribute('aria-checked') === 'true')
-      .map((item) => item.textContent)
+    const checked = checkedItems()
     expect(checked).toEqual(['Waiting for CI'])
     sidebar.dispose()
   })
@@ -738,12 +762,10 @@ describe('the Work Status submenu', () => {
   it('marks None when there is no status', async () => {
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Work Status ▸')
 
-    const checked = [...document.querySelectorAll('.file-tree-menu__item')]
-      .filter((item) => item.getAttribute('aria-checked') === 'true')
-      .map((item) => item.textContent)
+    const checked = checkedItems()
     expect(checked).toEqual(['None'])
     sidebar.dispose()
   })
@@ -751,7 +773,7 @@ describe('the Work Status submenu', () => {
   it('sends setWorkStatus for the picked status', async () => {
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Work Status ▸')
     pick('Waiting for CI')
 
@@ -762,7 +784,7 @@ describe('the Work Status submenu', () => {
   it('sends null for None, clearing the status', async () => {
     const sidebar = await sidebarFor([workspace({ workStatus: 'workOnItLater' })])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Work Status ▸')
     pick('None')
 
@@ -776,7 +798,7 @@ describe('the Work Status submenu', () => {
       workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
     ])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Work Status ▸')
     pick('Waiting for Author Reply')
 
@@ -787,8 +809,8 @@ describe('the Work Status submenu', () => {
 
 describe('Settings…', () => {
   function fields(): { claude: HTMLInputElement; remote: HTMLInputElement } {
-    const claude = document.querySelector('.settings-prompt__field--claude') as HTMLInputElement | null
-    const remote = document.querySelector('.settings-prompt__field--remote') as HTMLInputElement | null
+    const claude = queryByLabel(document, 'Claude Command') as HTMLInputElement | null
+    const remote = queryByLabel(document, 'Remote Command') as HTMLInputElement | null
     expect(claude, 'expected the settings prompt to be open').not.toBeNull()
     expect(remote, 'expected the settings prompt to be open').not.toBeNull()
     return { claude: claude!, remote: remote! }
@@ -797,7 +819,7 @@ describe('Settings…', () => {
   it('seeds both fields from the current values, blank when null', async () => {
     const sidebar = await sidebarFor([workspace({ claudeCommand: 'claude --model opus', remoteCommand: null })])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
 
     const { claude, remote } = fields()
@@ -814,7 +836,7 @@ describe('Settings…', () => {
       workspace({ id: 'a', name: 'steward' }),
       workspace({ id: 'b', name: 'vm', path: '~/OrbStack/dev-vm/srv/app', remoteCommand: 'orb -m dev-vm' }),
     ])
-    const rows = sidebar.el.querySelectorAll('.sidebar-row--workspace')
+    const rows = rowsOf(sidebar, 'workspace')
 
     rightClick(rows[0]!)
     pick('Settings…')
@@ -832,7 +854,7 @@ describe('Settings…', () => {
   it('trims both fields and collapses blank to null before mutating', async () => {
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
     const { claude, remote } = fields()
     claude.value = '  claude --model opus  '
@@ -853,7 +875,7 @@ describe('Settings…', () => {
   it('sends both resolved fields from a Return in either field', async () => {
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
     const { claude, remote } = fields()
     claude.value = 'claude --model opus'
@@ -882,7 +904,7 @@ describe('Settings…', () => {
     ]
     const sidebar = await sidebarFor([workspace({ commands })])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
     const { claude } = fields()
     claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -894,10 +916,10 @@ describe('Settings…', () => {
   it('seeds the pull requests filter from the legacy toggle and sends the picked one', async () => {
     const sidebar = await sidebarFor([workspace({ pullRequestsEnabled: false })])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
-    expect((document.querySelector('.settings-prompt__pull-requests--noPullRequests') as HTMLInputElement).checked).toBe(true)
-    ;(document.querySelector('.settings-prompt__pull-requests--all') as HTMLInputElement).click()
+    expect((getByRole(getByRole(document, 'radiogroup', { name: 'Pull Requests' }), 'radio', { name: 'None' }) as HTMLInputElement).checked).toBe(true)
+    ;(getByRole(getByRole(document, 'radiogroup', { name: 'Pull Requests' }), 'radio', { name: 'All' }) as HTMLInputElement).click()
     fields().claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
     expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { pullRequestsFilter: 'all' } })
@@ -907,12 +929,12 @@ describe('Settings…', () => {
   it('seeds the issue settings and sends them resolved, the board ID trimmed', async () => {
     const sidebar = await sidebarFor([workspace({ issuesEnabled: false, issueSource: 'fizzy', fizzyBoardID: 'b1' })])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
-    const issues = document.querySelector('.settings-prompt__issues') as HTMLInputElement
-    const board = document.querySelector('.settings-prompt__field--board') as HTMLInputElement
+    const issues = getByRole(document, 'checkbox', { name: 'Issues' }) as HTMLInputElement
+    const board = getByLabel(document, 'Fizzy board ID') as HTMLInputElement
     expect(issues.checked).toBe(false)
-    expect((document.querySelector('.settings-prompt__source--fizzy') as HTMLInputElement).checked).toBe(true)
+    expect((getByRole(document, 'radio', { name: 'Fizzy' }) as HTMLInputElement).checked).toBe(true)
     expect(board.value).toBe('b1')
     issues.click()
     board.value = '  b2  '
@@ -938,7 +960,7 @@ describe('Settings…', () => {
   })
 
   function ghField(): HTMLInputElement {
-    const gh = document.querySelector('.settings-prompt__field--gh') as HTMLInputElement | null
+    const gh = queryByLabel(document, 'gh command') as HTMLInputElement | null
     expect(gh, 'expected the gh command field').not.toBeNull()
     return gh!
   }
@@ -946,9 +968,9 @@ describe('Settings…', () => {
   it('seeds the Default URL field and sends it trimmed', async () => {
     const sidebar = await sidebarFor([workspace({ browserURL: ' http://localhost:3000 ' })])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
-    const field = document.querySelector('.settings-prompt__field--browser') as HTMLInputElement
+    const field = getByLabel(document, 'Default URL') as HTMLInputElement
     expect(field.value).toBe(' http://localhost:3000 ')
     field.value = '  localhost:5173  '
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -960,12 +982,12 @@ describe('Settings…', () => {
   it.each([
     ['Default URL', 'browser', { browserURL: 'http://localhost:3000' }, { browserURL: null }],
     ['gh command', 'gh', { ghCommand: 'ghe' }, { ghCommand: null }],
-  ] as const)('sends a blanked %s as null', async (_label, fieldClass, seed, sent) => {
+  ] as const)('sends a blanked %s as null', async (label, _fieldClass, seed, sent) => {
     const sidebar = await sidebarFor([workspace(seed)])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
-    const field = document.querySelector(`.settings-prompt__field--${fieldClass}`) as HTMLInputElement
+    const field = getByLabel(document, label) as HTMLInputElement
     field.value = '   '
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
@@ -976,7 +998,7 @@ describe('Settings…', () => {
   it('seeds the gh command field with the stored value, and a gh placeholder', async () => {
     const sidebar = await sidebarFor([workspace({ ghCommand: '  ghe ' })])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
 
     expect(ghField().value).toBe('  ghe ')
@@ -987,7 +1009,7 @@ describe('Settings…', () => {
   it('sends the gh command trimmed', async () => {
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
     ghField().value = '  ghe  '
     ghField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -998,14 +1020,14 @@ describe('Settings…', () => {
 
   it('seeds the archive command and sends it trimmed, a blanked one as null', async () => {
     const sidebar = await sidebarFor([workspace({ archiveCommand: 'npx wp-env stop' })])
-    const archiveField = (): HTMLInputElement => document.querySelector('.settings-prompt__field--archive') as HTMLInputElement
+    const archiveField = (): HTMLInputElement => getByLabel(document, 'Archive command') as HTMLInputElement
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
     expect(archiveField().value).toBe('npx wp-env stop')
     archiveField().value = '  docker compose down  '
     archiveField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
     archiveField().value = '   '
     archiveField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -1022,10 +1044,10 @@ describe('Settings…', () => {
       workspace({ id: 'a1', name: 'side', parentID: 'a', plainWorktree: true }),
     ])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Settings…')
 
-    expect(document.querySelector('.settings-prompt__field--remote')).toBeNull()
+    expect(queryByLabel(document, 'Remote Command')).toBeNull()
     expect(ghField()).not.toBeNull()
     sidebar.dispose()
   })
@@ -1033,14 +1055,14 @@ describe('Settings…', () => {
   it('writes nothing on Escape, and closes', async () => {
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
     const { claude } = fields()
     claude.value = 'half-typed'
     claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
     expect(spies.mutations).toEqual([])
-    expect(document.querySelector('.settings-prompt')).toBeNull()
+    expect(settingsPrompt()).toBeNull()
     sidebar.dispose()
   })
 
@@ -1050,11 +1072,11 @@ describe('Settings…', () => {
       workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a', plainWorktree: false }),
     ])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Settings…')
 
-    expect(document.querySelector('.settings-prompt')).not.toBeNull()
-    expect(document.querySelector('.settings-prompt__field--remote')).not.toBeNull()
+    expect(settingsPrompt()).not.toBeNull()
+    expect(queryByLabel(document, 'Remote Command')).not.toBeNull()
     sidebar.dispose()
   })
 
@@ -1067,11 +1089,11 @@ describe('Settings…', () => {
       workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a', plainWorktree: true }),
     ])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Settings…')
 
-    expect(document.querySelector('.settings-prompt__field--claude')).not.toBeNull()
-    expect(document.querySelector('.settings-prompt__field--remote')).toBeNull()
+    expect(queryByLabel(document, 'Claude Command')).not.toBeNull()
+    expect(queryByLabel(document, 'Remote Command')).toBeNull()
     sidebar.dispose()
   })
 
@@ -1088,9 +1110,9 @@ describe('Settings…', () => {
       }),
     ])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Settings…')
-    const claude = document.querySelector('.settings-prompt__field--claude') as HTMLInputElement
+    const claude = getByLabel(document, 'Claude Command') as HTMLInputElement
     claude.value = 'claude --model opus'
     claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
@@ -1116,7 +1138,7 @@ describe('openSettingsForWorkspace and canMutateNow', () => {
 
     sidebar.openSettingsForWorkspace(ws)
 
-    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+    expect(settingsPrompt()).not.toBeNull()
     sidebar.dispose()
   })
 
@@ -1144,7 +1166,7 @@ describe('Remove from Steward…', () => {
   it('asks main to remove the row, and sends no mutation of its own', async () => {
     const sidebar = await sidebarFor([workspace()])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Remove from Steward…')
     await tick()
 
@@ -1157,11 +1179,11 @@ describe('Remove from Steward…', () => {
     const sidebar = await sidebarFor([workspace()])
     spies.remove.mockResolvedValue({ outcome: 'failed', error: 'the config changed' })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Remove from Steward…')
     await tick()
 
-    expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain('the config changed')
+    expect(banner(sidebar)?.textContent).toContain('the config changed')
     sidebar.dispose()
   })
 })
@@ -1172,9 +1194,9 @@ describe('Remove from Steward…', () => {
 describe('cancelling the name prompt', () => {
   async function openRenamePrompt(): Promise<SidebarView> {
     const sidebar = await sidebarFor([workspace()])
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Rename…')
-    const field = document.querySelector('.name-prompt__field') as HTMLInputElement
+    const field = namePromptField()!
     field.value = 'half-typed'
     return sidebar
   }
@@ -1182,12 +1204,11 @@ describe('cancelling the name prompt', () => {
   it('writes nothing on Escape, and closes', async () => {
     const sidebar = await openRenamePrompt()
 
-    document
-      .querySelector('.name-prompt__field')!
+    namePromptField()!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
     expect(spies.mutations).toEqual([])
-    expect(document.querySelector('.name-prompt')).toBeNull()
+    expect(namePrompt()).toBeNull()
     sidebar.dispose()
   })
 
@@ -1197,16 +1218,16 @@ describe('cancelling the name prompt', () => {
     document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
 
     expect(spies.mutations).toEqual([])
-    expect(document.querySelector('.name-prompt')).toBeNull()
+    expect(namePrompt()).toBeNull()
     sidebar.dispose()
   })
 
   it('keeps the prompt open for a mousedown inside it', async () => {
     const sidebar = await openRenamePrompt()
 
-    document.querySelector('.name-prompt__field')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    namePromptField()!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
 
-    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    expect(namePrompt()).not.toBeNull()
     sidebar.dispose()
   })
 })
@@ -1215,7 +1236,7 @@ describe('Copy Path', () => {
   it('copies the workspace path, not its name', async () => {
     const sidebar = await sidebarFor([workspace({ name: 'steward', path: '/code/steward' })])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Copy Path')
 
     expect(spies.writeText).toHaveBeenCalledWith('/code/steward')
@@ -1228,7 +1249,7 @@ describe('Copy Path', () => {
     spies.writeText.mockRejectedValue(denied)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Copy Path')
     await tick()
 
@@ -1242,11 +1263,11 @@ describe('the external-app openers', () => {
   it('sends the workspace id, not its path or name, to each channel', async () => {
     const sidebar = await sidebarFor([workspace({ id: 'a', name: 'steward' })], ['a'])
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Open on GitHub')
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Open in VS Code')
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Open in iTerm2')
 
     expect(spies.openOnGitHub).toHaveBeenCalledWith('a')
@@ -1264,7 +1285,7 @@ describe('the external-app openers', () => {
       ['a1'],
     )
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Open on GitHub')
 
     expect(spies.openOnGitHub).toHaveBeenCalledWith('a1')
@@ -1286,12 +1307,12 @@ describe('a failed write', () => {
 
     // Any mutating menu item would do; Work Status is the shortest one that writes without first
     // opening a prompt. (It used to be Archive, which moved off the mutation path.)
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Work Status ▸')
     pick('Waiting for CI')
     await tick()
 
-    expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain(
+    expect(banner(sidebar)?.textContent).toContain(
       'Could not write workspaces.json: boom',
     )
     sidebar.dispose()
@@ -1312,7 +1333,7 @@ describe('a rejected read', () => {
     })
     await sidebar.load()
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
 
     expect(menuEntries()).toEqual(['Set to Idle', '—', 'Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
     sidebar.dispose()
@@ -1326,25 +1347,25 @@ describe('overlay bookkeeping', () => {
 
   it('leaves one menu open when a second row is right-clicked', async () => {
     const sidebar = await sidebarFor(fixture)
-    const [first, second] = [...sidebar.el.querySelectorAll('.sidebar-row--workspace')]
+    const [first, second] = rowsOf(sidebar, 'workspace')
 
     rightClick(first!)
     rightClick(second!)
 
-    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(1)
+    expect(queryAllByRole(document, 'menu')).toHaveLength(1)
     sidebar.dispose()
   })
 
   it('closes an open prompt when a row is right-clicked', async () => {
     const sidebar = await sidebarFor(fixture)
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
+    rightClick(rowOf(sidebar, 'workspace'))
     pick('Rename…')
-    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    expect(namePrompt()).not.toBeNull()
 
-    rightClick(sidebar.el.querySelectorAll('.sidebar-row--workspace')[1]!)
+    rightClick(rowsOf(sidebar, 'workspace')[1]!)
 
-    expect(document.querySelector('.name-prompt')).toBeNull()
+    expect(namePrompt()).toBeNull()
     sidebar.dispose()
   })
 })
@@ -1362,7 +1383,7 @@ describe('the worktree row PR items', () => {
   it('offers the PR links ahead of Open on GitHub, and Check PR State in its own section, when both apply', async () => {
     const sidebar = await sidebarFor(fixture, ['a1'], { a1: 'fix' }, { pullRequests: { a1: pullRequest() } })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
 
     expect(menuEntries()).toEqual([
       'Set to Idle',
@@ -1391,7 +1412,7 @@ describe('the worktree row PR items', () => {
   it('offers Check PR State with a known branch and no PR', async () => {
     const sidebar = await sidebarFor(fixture, [], { a1: 'fix' })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
 
     expect(menuEntries().slice(3, 8)).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Check PR State', '—'])
     sidebar.dispose()
@@ -1400,7 +1421,7 @@ describe('the worktree row PR items', () => {
   it('offers the PR links with a PR and no known branch', async () => {
     const sidebar = await sidebarFor(fixture, [], {}, { pullRequests: { a1: pullRequest() } })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
 
     expect(menuEntries().slice(3, 8)).toEqual(['Open Pull Request #42', 'Copy Pull Request Link', 'Open in VS Code', 'Open in iTerm2', '—'])
     sidebar.dispose()
@@ -1412,7 +1433,7 @@ describe('the worktree row PR items', () => {
       ciPolls: { a1: { pullRequest: pullRequest({ number: 43, url: 'https://github.com/o/steward/pull/43' }), ciStatus: null, reviews: [], reviewRequests: [], checkCounts: countChecks([]) } },
     })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
 
     expect(menuEntries()[3]).toBe('Open Pull Request #43')
     sidebar.dispose()
@@ -1421,7 +1442,7 @@ describe('the worktree row PR items', () => {
   it('sends only the worktree id to open the PR', async () => {
     const sidebar = await sidebarFor(fixture, [], {}, { pullRequests: { a1: pullRequest() } })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Open Pull Request #42')
 
     expect(spies.openPullRequest).toHaveBeenCalledWith('a1')
@@ -1434,7 +1455,7 @@ describe('the worktree row PR items', () => {
       ciPolls: { a1: { pullRequest: pullRequest({ number: 43, url: 'https://github.com/upstream/steward/pull/43' }), ciStatus: null, reviews: [], reviewRequests: [], checkCounts: countChecks([]) } },
     })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Copy Pull Request Link')
 
     expect(spies.writeText).toHaveBeenCalledWith('[steward#43](https://github.com/upstream/steward/pull/43)')
@@ -1444,7 +1465,7 @@ describe('the worktree row PR items', () => {
   it('rechecks the worktree by id from Check PR State', async () => {
     const sidebar = await sidebarFor(fixture, [], { a1: 'fix' })
 
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
+    rightClick(rowOf(sidebar, 'worktree'))
     pick('Check PR State')
 
     expect(spies.recheckPullRequest).toHaveBeenCalledWith('a1')

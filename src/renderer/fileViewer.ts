@@ -216,7 +216,7 @@ function messagePane(title: string, detail: string): HTMLElement {
   return h(
     'div',
     { class: 'viewer-pane viewer-message' },
-    h('div', { class: 'viewer-message__title' }, title),
+    h('div', { class: 'viewer-message__title', role: 'heading', 'aria-level': '2' }, title),
     h('div', { class: 'viewer-message__detail' }, detail),
   )
 }
@@ -673,7 +673,7 @@ export class FileViewerView implements View {
     const session = {
       browser: new BrowserPaneView(new BrowserController((events) => createGuest(events, false))),
       // A pull request page is not a responsive-design target, so it gets no user agent or viewport pickers.
-      pullRequest: new BrowserPaneView(new BrowserController((events) => createGuest(events, true)), false),
+      pullRequest: new BrowserPaneView(new BrowserController((events) => createGuest(events, true)), false, 'Pull Request'),
     }
     this.browserHostEl.append(session.browser.el, session.pullRequest.el)
     this.browserSessions.set(workspaceID, session)
@@ -1040,7 +1040,9 @@ export class FileViewerView implements View {
   private renderSpecial(): void {
     const workspaceID = this.workspace?.id ?? null
     this.pullRequestChip.classList.toggle('special-tab--active', this.special === 'pullRequest')
+    this.pullRequestChip.setAttribute('aria-selected', String(this.special === 'pullRequest'))
     this.browserChip.classList.toggle('special-tab--active', this.special === 'browser')
+    this.browserChip.setAttribute('aria-selected', String(this.special === 'browser'))
     const active = this.tabs.active
     // 'tooLarge' and 'nonText' (binary, or a NUL byte) can never build a preview; 'loading' stays
     // shown so the chip does not flicker while the file opens.
@@ -1225,7 +1227,7 @@ export class FileViewerView implements View {
 
   /** Nothing at all for 400 ms, then a spinner — a flash of one on a fast read reads as a stutter. */
   private loadingPane(): Pane {
-    const el = h('div', { class: 'viewer-pane viewer-loading' })
+    const el = h('div', { class: 'viewer-pane viewer-loading', role: 'status', 'aria-busy': 'true' })
     const timer = setTimeout(() => {
       el.append(h('div', { class: 'viewer-spinner', role: 'progressbar', 'aria-label': 'Loading' }))
     }, SPINNER_DELAY_MS)
@@ -1355,7 +1357,7 @@ function specialChip(kind: SpecialTab, icon: string, label: string, tooltip: str
   return h(
     'div',
     { class: 'special-tab', role: 'tab', title: tooltip, 'data-special': kind },
-    h('i', { class: `codicon codicon-${icon}` }),
+    h('i', { class: `codicon codicon-${icon}`, 'aria-hidden': 'true' }),
     h('span', { class: 'special-tab__title' }, label),
   )
 }

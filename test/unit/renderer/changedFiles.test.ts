@@ -7,6 +7,7 @@ import type { GitNetworkOutcome, GitWriteOutcome } from '../../../src/shared/git
 import type { GitFileKind, GitFileStatus, WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
+import { getByRole, getByText, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -53,6 +54,13 @@ function status(overrides: Partial<WorkspaceGitStatus> = {}): WorkspaceGitStatus
 
 function file(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
   return { kind: 'modified', path: 'a.txt', originalPath: null, pathIsValid: true, ...overrides }
+}
+
+/** A section header: its name ends in the row count. */
+const SECTION = /\(\d+\)$/
+
+function commitRow(view: ChangedFilesView, char: string): HTMLElement {
+  return getByRole(view.el, 'button', { name: new RegExp(`${char.repeat(7)}$`) })
 }
 
 let changedHandlers: Set<(workspaceID: string, signal: WatchSignal) => void>
@@ -154,7 +162,7 @@ describe('the four states', () => {
 
     release!(status())
     await tick()
-    expect(view.el.querySelector('.changed-files-message__title')?.textContent).toBe('No Changes')
+    expect(getByRole(view.el, 'status').textContent).toBe('No Changes')
 
     view.dispose()
   })
@@ -173,7 +181,7 @@ describe('the four states', () => {
     view.show(workspace())
     await tick()
 
-    expect(view.el.querySelector('.changed-files-message__title')?.textContent).toBe(title)
+    expect(getByRole(view.el, 'status').textContent).toBe(title)
 
     view.dispose()
   })
@@ -262,7 +270,7 @@ describe('the four states', () => {
     view.show(workspace({ id: 'a' }))
     await tick()
 
-    view.el.querySelector<HTMLButtonElement>('.changed-files-branch button[aria-label="Refresh"]')!.click()
+    getByRole(getByRole(view.el, 'group', { name: 'Branch' }), 'button', { name: 'Refresh' }).click()
     await tick()
     expect(stubs.calls).toEqual(['a', 'a'])
     expect(stubs.logLimits).toEqual([50, 50])
@@ -294,11 +302,11 @@ describe('the four states', () => {
     view.show(workspace({ id: 'a' }))
     await tick()
 
-    const before = view.el.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!
+    const before = getByRole(view.el, 'button', { name: 'Refresh' })
     before.focus()
     before.click()
     await tick()
-    const after = view.el.querySelector('button[aria-label="Refresh"]')
+    const after = getByRole(view.el, 'button', { name: 'Refresh' })
     expect(after).not.toBe(before)
     expect(document.activeElement).toBe(after)
 
@@ -316,26 +324,26 @@ describe('the four states', () => {
     view.show(workspace())
     await vi.advanceTimersByTimeAsync(0)
 
-    const before = view.el.querySelector<HTMLElement>(`[data-commit="${'b'.repeat(40)}"]`)!
+    const before = commitRow(view, 'b')
     before.focus()
     fireChanged('a')
     await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
-    const after = view.el.querySelector(`[data-commit="${'b'.repeat(40)}"]`)
+    const after = commitRow(view, 'b')
     expect(after).not.toBe(before)
     expect(document.activeElement).toBe(after)
 
-    const header = view.el.querySelector<HTMLElement>('.changed-files-section__header')!
+    const header = getByRole(view.el, 'button', { name: 'Unstaged (1)' })
     header.focus()
     header.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    const newHeader = view.el.querySelector('.changed-files-section__header')
-    expect(newHeader?.getAttribute('aria-expanded')).toBe('false')
+    const newHeader = getByRole(view.el, 'button', { name: 'Unstaged (1)' })
+    expect(newHeader.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(newHeader)
 
-    const historyHeader = view.el.querySelector<HTMLElement>('[data-focus="section:history"]')!
+    const historyHeader = getByRole(view.el, 'button', { name: 'Commit history (2)' })
     historyHeader.focus()
     historyHeader.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(document.activeElement).not.toBe(historyHeader)
-    expect(document.activeElement).toBe(view.el.querySelector('[data-focus="section:history"]'))
+    expect(document.activeElement).toBe(getByRole(view.el, 'button', { name: 'Commit history (2)' }))
 
     view.dispose()
   })
@@ -353,18 +361,18 @@ describe('the four states', () => {
 
     // The last page: Load more is gone, and the commit before it takes focus.
     stubs.logAnswer = { commits: [{ ...commit, hash: 'a'.repeat(40) }, { ...commit, hash: 'b'.repeat(40) }], hasMore: false, upstream: null, base: null }
-    const more = view.el.querySelector<HTMLElement>('[data-focus="more"]')!
+    const more = getByRole(view.el, 'button', { name: 'Load more' })
     more.focus()
     more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await vi.advanceTimersByTimeAsync(0)
-    expect(view.el.querySelector('[data-focus="more"]')).toBeNull()
-    expect(document.activeElement).toBe(view.el.querySelector(`[data-commit="${'b'.repeat(40)}"]`))
+    expect(queryByRole(view.el, 'button', { name: 'Load more' })).toBeNull()
+    expect(document.activeElement).toBe(commitRow(view, 'b'))
 
     // An amended commit: a new hash in the same place.
     stubs.logAnswer = { commits: [{ ...commit, hash: 'a'.repeat(40) }, { ...commit, hash: 'c'.repeat(40) }], hasMore: false, upstream: null, base: null }
     fireChanged('a')
     await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
-    expect(document.activeElement).toBe(view.el.querySelector(`[data-commit="${'c'.repeat(40)}"]`))
+    expect(document.activeElement).toBe(commitRow(view, 'c'))
 
     view.dispose()
   })
@@ -377,10 +385,10 @@ describe('the four states', () => {
     view.show(workspace())
     await tick()
 
-    view.el.querySelector<HTMLElement>('[data-focus="section:unstaged"]')!.focus()
+    getByRole(view.el, 'button', { name: 'Unstaged (1)' }).focus()
     openMenu(view, 'a.txt', false)
     clickMenuItem('Discard Changes…')
-    expect(view.el.querySelector('.viewer-alert')).not.toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).not.toBeNull()
     expect(view.el.contains(document.activeElement)).toBe(false)
 
     view.dispose()
@@ -397,7 +405,7 @@ describe('the two sections', () => {
     view.show(workspace())
     await tick()
 
-    const headers = [...view.el.querySelectorAll('.changed-files-section__header')]
+    const headers = queryAllByRole(view.el, 'button', { name: SECTION })
     expect(headers.map((header) => header.textContent)).toEqual(['Staged (2)'])
 
     view.dispose()
@@ -412,7 +420,7 @@ describe('the two sections', () => {
     view.show(workspace())
     await tick()
 
-    const headers = [...view.el.querySelectorAll('.changed-files-section__header')]
+    const headers = queryAllByRole(view.el, 'button', { name: SECTION })
     expect(headers.map((header) => header.textContent)).toEqual(['Staged (1)', 'Unstaged (1)'])
     // DOM order, not just section identity: a swap of the two `append` calls would still pass the
     // line above (same two headers, same counts) but fail this one.
@@ -433,8 +441,8 @@ describe('the two sections', () => {
     view.show(workspace())
     await tick()
 
-    expect(view.el.querySelector('.changed-file-row[data-path="both.txt"][data-side="staged"]')).not.toBeNull()
-    expect(view.el.querySelector('.changed-file-row[data-path="both.txt"][data-side="unstaged"]')).not.toBeNull()
+    expect(view.el.querySelector('[data-path="both.txt"][data-side="staged"]')).not.toBeNull()
+    expect(view.el.querySelector('[data-path="both.txt"][data-side="unstaged"]')).not.toBeNull()
 
     view.dispose()
   })
@@ -448,14 +456,11 @@ describe('the two sections', () => {
     view.show(workspace())
     await tick()
 
-    const findStagedHeader = (): Element =>
-      [...view.el.querySelectorAll('.changed-files-section__header')].find((header) =>
-        header.textContent?.startsWith('Staged'),
-      )!
+    const findStagedHeader = (): Element => getByRole(view.el, 'button', { name: 'Staged (1)' })
     findStagedHeader().dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
-    expect(view.el.querySelector('[data-path="staged.txt"]')).toBeNull()
-    expect(view.el.querySelector('[data-path="unstaged.txt"]')).not.toBeNull()
+    expect(queryByText(view.el, 'staged.txt')).toBeNull()
+    expect(queryByText(view.el, 'unstaged.txt')).not.toBeNull()
     // A fresh query: `render()` rebuilds the section, so the header clicked above is a detached node now.
     expect(findStagedHeader().getAttribute('aria-expanded')).toBe('false')
 
@@ -488,7 +493,7 @@ describe('row content', () => {
     view.show(workspace())
     await tick()
 
-    const badge = view.el.querySelector('.changed-file-row__badge')!
+    const badge = getByText(view.el, letter)
     expect(badge.textContent).toBe(letter)
     expect(badge.className).toContain(colorClass)
 
@@ -506,7 +511,7 @@ describe('row content', () => {
     view.show(workspace())
     await tick()
 
-    expect(view.el.querySelector('.changed-file-row__secondary')?.textContent).toBe('← old.ts')
+    expect(getByText(view.el, '← old.ts')).not.toBeNull()
 
     view.dispose()
   })
@@ -522,9 +527,8 @@ describe('row content', () => {
     view.show(workspace())
     await tick()
 
-    const rows = [...view.el.querySelectorAll('.changed-file-row')]
-    const nested = rows.find((row) => row.getAttribute('data-path') === 'src/util.ts')!
-    const root = rows.find((row) => row.getAttribute('data-path') === 'root.txt')!
+    const nested = view.el.querySelector('[data-path="src/util.ts"]')!
+    const root = view.el.querySelector('[data-path="root.txt"]')!
     expect(nested.querySelector('.changed-file-row__secondary')?.textContent).toBe('src')
     expect(root.querySelector('.changed-file-row__secondary')).toBeNull()
 
@@ -541,7 +545,7 @@ describe('row content', () => {
     view.show(workspace())
     await tick()
 
-    const row = view.el.querySelector('.changed-file-row[data-path="bad.txt"]')!
+    const row = view.el.querySelector('[data-path="bad.txt"]')!
     expect(row.className).toContain('changed-file-row--dim')
     row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(onOpenDiff).not.toHaveBeenCalled()
@@ -559,7 +563,7 @@ describe('row content', () => {
     view.show(workspace())
     await tick()
 
-    view.el.querySelector('.changed-file-row[data-path="edited.txt"]')!.dispatchEvent(
+    getByText(view.el, 'edited.txt').dispatchEvent(
       new MouseEvent('click', { bubbles: true }),
     )
     expect(onOpenDiff).toHaveBeenCalledWith('edited.txt', 'unstaged')
@@ -569,25 +573,25 @@ describe('row content', () => {
 })
 
 function menuItemLabels(): string[] {
-  return [...document.body.querySelectorAll('.file-tree-menu__item')].map((el) => el.textContent ?? '')
+  return queryAllByRole(document.body, 'menuitem').map((el) => el.textContent ?? '')
 }
 
 function clickMenuItem(label: string): void {
-  const target = [...document.body.querySelectorAll('.file-tree-menu__item')].find((el) => el.textContent === label)
-  if (!(target instanceof HTMLElement)) throw new Error(`no menu item "${label}"`)
-  target.click()
+  getByRole(document.body, 'menuitem', { name: label }).click()
 }
 
 function openMenu(view: ChangedFilesView, path: string, staged: boolean): void {
   view.el
-    .querySelector(`.changed-file-row[data-path="${path}"][data-side="${staged ? 'staged' : 'unstaged'}"]`)!
+    .querySelector(`[data-path="${path}"][data-side="${staged ? 'staged' : 'unstaged'}"]`)!
     .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
 }
 
 function alertButton(view: ChangedFilesView, label: string): void {
-  const target = [...view.el.querySelectorAll('.viewer-alert__button')].find((el) => el.textContent === label)
-  if (!(target instanceof HTMLElement)) throw new Error(`no alert button "${label}"`)
-  target.click()
+  getByRole(alertDialog(view), 'button', { name: label }).click()
+}
+
+function alertDialog(view: ChangedFilesView): HTMLElement {
+  return getByRole(view.el, 'alertdialog')
 }
 
 describe('context menu', () => {
@@ -638,7 +642,7 @@ describe('context menu', () => {
     await tick()
 
     openMenu(view, 'bad.txt', false)
-    expect(document.body.querySelector('.file-tree-menu')).toBeNull()
+    expect(queryByRole(document.body, 'menu')).toBeNull()
 
     view.dispose()
   })
@@ -656,7 +660,7 @@ describe('context menu', () => {
     view.show(workspace())
     await tick()
 
-    const row = view.el.querySelector('.changed-file-row[data-path="newDir/"]')!
+    const row = view.el.querySelector('[data-path="newDir/"]')!
     expect(row.className).toContain('changed-file-row--dim')
 
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
@@ -705,11 +709,11 @@ describe('context menu', () => {
 
     openMenu(view, 'a.txt', false)
     clickMenuItem('Discard Changes…')
-    expect(view.el.querySelector('.viewer-alert')).not.toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).not.toBeNull()
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
-    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).toBeNull()
     expect(stubs.writes).toEqual([])
 
     view.dispose()
@@ -739,8 +743,8 @@ describe('stage, unstage, discard', () => {
 
     expect(stubs.writes).toEqual([{ kind: 'stage', workspaceID: 'a', path: 'a.txt' }])
     // The explicit refresh landed: the row is now in the Staged section.
-    expect(view.el.querySelector('.changed-file-row[data-path="a.txt"][data-side="staged"]')).not.toBeNull()
-    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(view.el.querySelector('[data-path="a.txt"][data-side="staged"]')).not.toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).toBeNull()
 
     view.dispose()
   })
@@ -776,7 +780,7 @@ describe('stage, unstage, discard', () => {
     clickMenuItem('Discard Changes…')
 
     expect(stubs.writes).toEqual([])
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Discard changes to “a.txt”?')
+    expect(getByText(alertDialog(view), 'Discard changes to “a.txt”?')).not.toBeNull()
 
     view.dispose()
   })
@@ -794,7 +798,7 @@ describe('stage, unstage, discard', () => {
     clickMenuItem('Discard Changes…')
     alertButton(view, 'Cancel')
 
-    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).toBeNull()
     expect(stubs.writes).toEqual([])
 
     view.dispose()
@@ -812,9 +816,7 @@ describe('stage, unstage, discard', () => {
     openMenu(view, 'a.txt', true)
     clickMenuItem('Discard Changes…')
 
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
-      'This restores “a.txt” to the last commit, discarding both its staged and unstaged changes. This can\'t be undone.',
-    )
+    expect(getByText(alertDialog(view), 'This restores “a.txt” to the last commit, discarding both its staged and unstaged changes. This can\'t be undone.')).not.toBeNull()
 
     view.dispose()
   })
@@ -831,9 +833,7 @@ describe('stage, unstage, discard', () => {
     openMenu(view, 'junk.txt', false)
     clickMenuItem('Discard Changes…')
 
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
-      '“junk.txt” is untracked. Discarding permanently deletes it. This can\'t be undone.',
-    )
+    expect(getByText(alertDialog(view), '“junk.txt” is untracked. Discarding permanently deletes it. This can\'t be undone.')).not.toBeNull()
 
     view.dispose()
   })
@@ -860,7 +860,7 @@ describe('stage, unstage, discard', () => {
       { kind: 'discard', workspaceID: 'a', status: file({ path: 'a.txt' }), staged: false },
     ])
     expect(reads).toBe(2)
-    expect(view.el.querySelector('.changed-files-message__title')?.textContent).toBe('No Changes')
+    expect(getByRole(view.el, 'status').textContent).toBe('No Changes')
 
     view.dispose()
   })
@@ -901,8 +901,8 @@ describe('stage, unstage, discard', () => {
     clickMenuItem('Stage')
     await tick()
 
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+    expect(getByText(alertDialog(view), 'Operation Failed')).not.toBeNull()
+    expect(getByText(alertDialog(view), /^Could not stage file:/).textContent).toBe(
       'Could not stage file:\nfatal: pathspec did not match',
     )
     // No second status read: a failure does not trigger the explicit refresh.
@@ -951,13 +951,13 @@ describe('stage, unstage, discard', () => {
 
     openMenu(view, 'a.txt', false)
     clickMenuItem('Discard Changes…')
-    expect(view.el.querySelector('.viewer-alert__title')).not.toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).not.toBeNull()
 
     // A status re-read lands mid-confirmation (e.g. the file watcher firing for an unrelated change).
     fireChanged('a')
     await vi.advanceTimersByTimeAsync(150)
 
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Discard changes to “a.txt”?')
+    expect(getByText(alertDialog(view), 'Discard changes to “a.txt”?')).not.toBeNull()
 
     view.dispose()
   })
@@ -977,7 +977,7 @@ describe('stage, unstage, discard', () => {
     clickMenuItem('Stage')
     await tick()
 
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
+    expect(getByText(alertDialog(view), 'Operation Failed')).not.toBeNull()
 
     view.dispose()
   })
@@ -1058,20 +1058,19 @@ describe('refresh', () => {
     // The slow read for the workspace no longer showing lands first...
     resolvers.get('a')!(status({ staged: [file({ path: 'from-a.txt' })], unstaged: [] }))
     await tick()
-    expect(view.el.querySelector('[data-path="from-a.txt"]')).toBeNull()
+    expect(queryByText(view.el, 'from-a.txt')).toBeNull()
 
     // ...and the one for the current workspace still wins when it lands after.
     resolvers.get('b')!(status())
     await tick()
-    expect(view.el.querySelector('.changed-files-message__title')?.textContent).toBe('No Changes')
+    expect(getByRole(view.el, 'status').textContent).toBe('No Changes')
 
     view.dispose()
   })
 })
 
 function openBranchMenu(view: ChangedFilesView): void {
-  view.el
-    .querySelector('.changed-files-branch')!
+  getByRole(view.el, 'group', { name: 'Branch' })
     .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
 }
 
@@ -1083,7 +1082,7 @@ describe('branch header', () => {
     view.show(workspace())
     await tick()
 
-    expect(view.el.querySelector('.changed-files-branch')).toBeNull()
+    expect(queryByRole(view.el, 'group', { name: 'Branch' })).toBeNull()
 
     view.dispose()
   })
@@ -1100,7 +1099,7 @@ describe('branch header', () => {
     view.show(workspace())
     await tick()
 
-    expect(view.el.querySelector('.changed-files-branch')).toBeNull()
+    expect(queryByRole(view.el, 'group', { name: 'Branch' })).toBeNull()
 
     view.dispose()
   })
@@ -1112,11 +1111,11 @@ describe('branch header', () => {
     view.show(workspace())
     await tick()
 
-    const header = view.el.querySelector('.changed-files-branch')
-    expect(header?.querySelector('.changed-files-branch__name')?.textContent).toBe('main')
+    const header = getByRole(view.el, 'group', { name: 'Branch' })
+    expect(getByText(header, 'main')).not.toBeNull()
     expect(header?.getAttribute('title')).toBe('Current branch: main')
-    expect(header?.querySelector('.changed-files-branch__badge--ahead')).toBeNull()
-    expect(header?.querySelector('.changed-files-branch__badge--behind')).toBeNull()
+    expect(queryByRole(header, 'img', { name: /ahead$/ })).toBeNull()
+    expect(queryByRole(header, 'img', { name: /behind$/ })).toBeNull()
 
     view.dispose()
   })
@@ -1128,13 +1127,13 @@ describe('branch header', () => {
     view.show(workspace())
     await tick()
 
-    const header = view.el.querySelector('.changed-files-branch')
-    expect(header?.querySelector('.changed-files-branch__name')?.textContent).toBe('detached HEAD')
+    const header = getByRole(view.el, 'group', { name: 'Branch' })
+    expect(getByText(header, 'detached HEAD')).not.toBeNull()
 
     // MUTATION: attaching the menu but disabling its items stays green under a check that only
     // looks for a disabled item — a detached HEAD gets no menu at all, not a greyed-out one.
     openBranchMenu(view)
-    expect(document.body.querySelector('.file-tree-menu')).toBeNull()
+    expect(queryByRole(document.body, 'menu')).toBeNull()
 
     view.dispose()
   })
@@ -1149,10 +1148,10 @@ describe('branch header', () => {
     view.show(workspace())
     await tick()
 
-    const badge = view.el.querySelector(`.changed-files-branch__badge--${shown}`)
-    expect(badge?.textContent).toBe(count)
-    expect(badge?.querySelector(arrow)).not.toBeNull()
-    expect(view.el.querySelector(`.changed-files-branch__badge--${hidden}`)).toBeNull()
+    const badge = getByRole(view.el, 'img', { name: new RegExp(`${shown}$`) })
+    expect(badge.textContent).toBe(count)
+    expect(badge.querySelector(arrow)).not.toBeNull()
+    expect(queryByRole(view.el, 'img', { name: new RegExp(`${hidden}$`) })).toBeNull()
 
     view.dispose()
   })
@@ -1167,7 +1166,7 @@ describe('branch header', () => {
     view.show(workspace())
     await tick()
 
-    expect(view.el.querySelector('.changed-files-branch')?.getAttribute('title')).toBe(title)
+    expect(getByRole(view.el, 'group', { name: 'Branch' }).getAttribute('title')).toBe(title)
 
     view.dispose()
   })
@@ -1225,11 +1224,11 @@ describe('branch header context menu', () => {
     clickMenuItem('Fetch')
     await tick()
 
-    expect(view.el.querySelector('.changed-files-branch__spinner')).not.toBeNull()
-    expect(view.el.querySelector('.changed-files-branch__badge--ahead')).toBeNull()
+    expect(queryByRole(view.el, 'progressbar')).not.toBeNull()
+    expect(queryByRole(view.el, 'img', { name: /ahead$/ })).toBeNull()
 
     openBranchMenu(view)
-    const items = [...document.body.querySelectorAll('.file-tree-menu__item')]
+    const items = queryAllByRole(document.body, 'menuitem')
     const fetchItem = items.find((el) => el.textContent === 'Fetch')
     const pullItem = items.find((el) => el.textContent === 'Pull')
     const pushItem = items.find((el) => el.textContent === 'Push')
@@ -1268,18 +1267,18 @@ describe('branch header context menu', () => {
     openBranchMenu(view)
     clickMenuItem('Fetch')
     await tick()
-    expect(view.el.querySelector('.changed-files-branch__spinner')).not.toBeNull()
+    expect(queryByRole(view.el, 'progressbar')).not.toBeNull()
 
     // MUTATION: not resetting `branchActionInFlight` in `show()` leaves the spinner (and every menu
     // item disabled) showing for workspace "b", which never asked for a fetch of its own.
     view.show(workspace({ id: 'b' }))
     await tick()
 
-    expect(view.el.querySelector('.changed-files-branch__spinner')).toBeNull()
-    expect(view.el.querySelector('.changed-files-branch__name')?.textContent).toBe('other')
+    expect(queryByRole(view.el, 'progressbar')).toBeNull()
+    expect(getByText(getByRole(view.el, 'group', { name: 'Branch' }), 'other')).not.toBeNull()
 
     openBranchMenu(view)
-    const items = [...document.body.querySelectorAll('.file-tree-menu__item')]
+    const items = queryAllByRole(document.body, 'menuitem')
     expect(items).toHaveLength(3)
     expect(items.every((el) => el.getAttribute('aria-disabled') !== 'true')).toBe(true)
 
@@ -1305,11 +1304,11 @@ describe('branch header context menu', () => {
     clickMenuItem('Push')
     await tick()
 
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe('Could not push:\nrejected')
+    expect(getByText(alertDialog(view), 'Operation Failed')).not.toBeNull()
+    expect(getByText(alertDialog(view), /^Could not push:/).textContent).toBe('Could not push:\nrejected')
 
     alertButton(view, 'OK')
-    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).toBeNull()
 
     view.dispose()
   })
@@ -1327,14 +1326,14 @@ describe('branch header context menu', () => {
     view.show(workspace({ id: 'a' }))
     await tick()
     expect(stubs.calls).toEqual(['a'])
-    expect(view.el.querySelector('.changed-files-branch__badge--ahead')).not.toBeNull()
+    expect(queryByRole(view.el, 'img', { name: /ahead$/ })).not.toBeNull()
 
     openBranchMenu(view)
     clickMenuItem('Push')
     await tick()
 
     expect(stubs.calls).toEqual(['a', 'a'])
-    expect(view.el.querySelector('.changed-files-branch__badge--ahead')).toBeNull()
+    expect(queryByRole(view.el, 'img', { name: /ahead$/ })).toBeNull()
 
     view.dispose()
   })

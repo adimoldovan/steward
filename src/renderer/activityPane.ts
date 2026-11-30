@@ -26,7 +26,7 @@ export class ActivityPaneView implements View {
   private disposed = false
 
   constructor() {
-    this.headerChevronEl = h('i', { class: 'codicon codicon-chevron-right activity-pane__chevron' })
+    this.headerChevronEl = h('i', { class: 'codicon codicon-chevron-right activity-pane__chevron', 'aria-hidden': 'true' })
     this.headerEl = h(
       'div',
       {
@@ -40,7 +40,7 @@ export class ActivityPaneView implements View {
       this.headerChevronEl,
       h('span', { class: 'activity-pane__title' }, 'Activity'),
     )
-    this.contentEl = h('div', { class: 'activity-pane__content', hidden: true })
+    this.contentEl = h('div', { class: 'activity-pane__content', role: 'region', 'aria-label': 'Activity log', hidden: true })
     this.el = h('div', { class: 'activity-pane' }, this.headerEl, this.contentEl)
     this.disposers.push(
       window.steward.activity.onRefresh(() => {

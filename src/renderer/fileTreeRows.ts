@@ -112,6 +112,9 @@ export function fileRow(entry: FlatEntry, options: FileRowOptions): View {
     'div',
     {
       class: 'file-row',
+      role: 'treeitem',
+      'aria-level': String(entry.depth + 1),
+      'aria-expanded': entry.hasChildren ? String(entry.expanded) : null,
       style: `padding-left: ${ROW_BASE_PADDING_PX + entry.depth * INDENT_PX}px`,
       'data-path': entry.path,
       'data-depth': String(entry.depth),

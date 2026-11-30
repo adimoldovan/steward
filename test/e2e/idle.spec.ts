@@ -41,12 +41,12 @@ test('the sweep stops a workspace left in the background, and a reselect brings 
     // One sweep stops every idle workspace in one synchronous pass, so the first state without
     // `alpha1` also shows whether the sweep spared the selected `alpha2`.
     expect((await terminalState(window)).running).toContain('alpha2')
-    await expect(workspaceRow(window, 'frontend').locator('.sidebar-name')).toHaveClass(/name-idle/)
+    await expect(workspaceRow(window, 'frontend').getByText('frontend', { exact: true })).toHaveAttribute('data-state', 'idle')
 
     await workspaceRow(window, 'frontend').click()
     await expect.poll(() => isRunning(window, 'alpha1'), { timeout: 20_000 }).toBe(true)
     await expectPaneText(window, 'shell', 'MARKER-KEPT')
-    await expect(workspaceRow(window, 'frontend').locator('.sidebar-name')).not.toHaveClass(/name-idle/)
+    await expect(workspaceRow(window, 'frontend').getByText('frontend', { exact: true })).not.toHaveAttribute('data-state', 'idle')
   } finally {
     await close()
   }
@@ -60,12 +60,12 @@ test('Set to Idle stops the selected workspace', async () => {
     await expect.poll(() => isRunning(window, 'alpha1'), { timeout: 20_000 }).toBe(true)
 
     await workspaceRow(window, 'frontend').click({ button: 'right' })
-    await window.locator('.file-tree-menu__item', { hasText: 'Set to Idle' }).click()
+    await window.getByRole('menuitem', { name: 'Set to Idle' }).click()
 
     await expect.poll(() => isRunning(window, 'alpha1'), { timeout: 20_000 }).toBe(false)
     await expectPaneText(window, 'shell', 'process exited')
     await expectPaneText(window, 'shell', 'MARKER-BEFORE')
-    await expect(workspaceRow(window, 'frontend').locator('.sidebar-name')).toHaveClass(/name-idle/)
+    await expect(workspaceRow(window, 'frontend').getByText('frontend', { exact: true })).toHaveAttribute('data-state', 'idle')
   } finally {
     await close()
   }

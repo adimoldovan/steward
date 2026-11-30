@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommitHistory, relativeTime } from '../../../src/renderer/commitHistory.ts'
 import { EMPTY_LOG, type GitCommit, type GitLog } from '../../../src/shared/gitLog.ts'
 import type { GitFileStatus } from '../../../src/shared/gitStatus.ts'
+import { getByRole, getByText, queryAllByText, queryByRole } from '../helpers/query.ts'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 const hash = (n: number): string => String(n).repeat(40).slice(0, 40)
@@ -37,6 +38,12 @@ let history: CommitHistory
 function root(): HTMLElement | null {
   return history.element()
 }
+
+function commitRow(el: HTMLElement, n: number): HTMLElement {
+  return getByRole(el, 'button', { name: new RegExp(`${hash(n).slice(0, 7)}$`) })
+}
+
+const FILE_ROW = '[data-path="src/a.ts"]'
 
 beforeEach(() => {
   fake = {
@@ -80,17 +87,17 @@ describe('CommitHistory', () => {
     history.show('a')
     await tick()
     const el = root()!
-    const first = el.querySelector(`[data-commit="${hash(1)}"]`)!
-    expect(first.querySelector('.commit-row__meta')?.textContent).toMatch(new RegExp(`^author 1·.+·${hash(1).slice(0, 7)}$`))
+    const first = commitRow(el, 1)
+    expect(getByText(first, new RegExp(`^author 1·.+·${hash(1).slice(0, 7)}$`))).not.toBeNull()
     expect([...first.querySelectorAll('.commit-row__tag')].map((t) => [t.className, t.textContent])).toEqual([
       ['commit-row__tag commit-row__tag--upstream', 'origin/feat'],
       ['commit-row__tag commit-row__tag--tag', 'v1.0'],
     ])
-    expect(el.querySelector(`[data-commit="${hash(2)}"] .commit-row__tag--base`)?.textContent).toBe('origin/main')
+    expect(getByText(commitRow(el, 2), 'origin/main').classList.contains('commit-row__tag--base')).toBe(true)
     expect(first.querySelector('.commit-row__dot')?.classList.contains('commit-row__dot--branch')).toBe(true)
     expect(first.classList.contains('commit-row--inherited')).toBe(false)
     expect(first.getAttribute('title')).toContain('Only on this branch')
-    expect(el.querySelector(`[data-commit="${hash(2)}"]`)?.classList.contains('commit-row--inherited')).toBe(true)
+    expect(commitRow(el, 2).classList.contains('commit-row--inherited')).toBe(true)
   })
 
   it('a base equal to the upstream draws one pill', async () => {
@@ -118,24 +125,24 @@ describe('CommitHistory', () => {
     history.show('a')
     await tick()
     const el = root()!
-    expect([...el.querySelectorAll('.commit-row__subject')].map((e) => e.textContent)).toEqual([
+    expect(queryAllByText(el, /^subject \d$/).map((e) => e.textContent)).toEqual([
       'subject 1',
       'subject 2',
       'subject 3',
     ])
-    expect([...el.querySelectorAll('.commit-row__author')].map((e) => e.textContent)).toEqual([
+    expect(queryAllByText(el, /^author \d$/).map((e) => e.textContent)).toEqual([
       'author 1',
       'author 2',
       'author 3',
     ])
     expect(el.querySelectorAll('.commit-row__dot--unpushed')).toHaveLength(1)
-    expect(el.querySelector(`[data-commit="${hash(1)}"] .commit-row__dot--unpushed`)).not.toBeNull()
+    expect(commitRow(el, 1).querySelector('.commit-row__dot--unpushed')).not.toBeNull()
     const tags = el.querySelectorAll('.commit-row__tag')
     expect(tags).toHaveLength(1)
     expect(tags[0]?.textContent).toBe('origin/main')
-    expect(el.querySelector(`[data-commit="${hash(2)}"] .commit-row__tag`)).not.toBeNull()
-    expect(el.querySelector('.changed-files-section__header')?.textContent).toBe('Commit history (3)')
-    expect(el.querySelector(`[data-commit="${hash(1)}"]`)?.getAttribute('title')).toContain('\n\nsubject 1\n\nbody 1')
+    expect(commitRow(el, 2).querySelector('.commit-row__tag')).not.toBeNull()
+    expect(getByRole(el, 'button', { name: 'Commit history (3)' })).not.toBeNull()
+    expect(commitRow(el, 1).getAttribute('title')).toContain('\n\nsubject 1\n\nbody 1')
     expect(onChange).toHaveBeenCalled()
   })
 
@@ -148,8 +155,7 @@ describe('CommitHistory', () => {
     })
     history.show('a')
     await tick()
-    const subject = root()!.querySelector('.commit-row__subject')!
-    expect(subject.textContent).toBe('<b>x</b>')
+    expect(getByText(root()!, '<b>x</b>')).not.toBeNull()
     expect(root()!.querySelector('b')).toBeNull()
   })
 
@@ -157,14 +163,14 @@ describe('CommitHistory', () => {
     fake.log.mockResolvedValue({ commits: [commit(1)], hasMore: true, upstream: null, base: null })
     history.show('a')
     await tick()
-    const more = root()!.querySelector<HTMLElement>('.commit-history__more')!
+    const more = getByRole(root()!, 'button', { name: 'Load more' })
     expect(more.textContent).toBe('Load more')
     fake.log.mockResolvedValue({ commits: [commit(1), commit(2)], hasMore: false, upstream: null, base: null })
     more.click()
     await tick()
     expect(fake.log).toHaveBeenLastCalledWith('a', 100)
-    expect(root()!.querySelectorAll('.commit-row')).toHaveLength(2)
-    expect(root()!.querySelector('.commit-history__more')).toBeNull()
+    expect(root()!.querySelectorAll('[data-commit]')).toHaveLength(2)
+    expect(queryByRole(root()!, 'button', { name: 'Load more' })).toBeNull()
   })
 
   it('stops offering Load more before the limit passes what git:log accepts', async () => {
@@ -172,12 +178,12 @@ describe('CommitHistory', () => {
     history.show('a')
     await tick()
     for (let i = 0; i < 300; i++) {
-      const more = root()!.querySelector<HTMLElement>('.commit-history__more')
+      const more = queryByRole(root()!, 'button', { name: 'Load more' })
       if (more === null) break
       more.click()
       await tick()
     }
-    expect(root()!.querySelector('.commit-history__more')).toBeNull()
+    expect(queryByRole(root()!, 'button', { name: 'Load more' })).toBeNull()
     expect(fake.log).toHaveBeenLastCalledWith('a', 10_000)
     expect(Math.max(...fake.log.mock.calls.map((c) => c[1]))).toBe(10_000)
   })
@@ -186,37 +192,37 @@ describe('CommitHistory', () => {
     fake.log.mockResolvedValue({ commits: [commit(1), commit(2)], hasMore: true, upstream: null, base: null })
     history.show('a')
     await tick()
-    root()!.querySelector<HTMLElement>('.commit-history__more')!.click()
+    getByRole(root()!, 'button', { name: 'Load more' }).click()
     await tick()
-    root()!.querySelector<HTMLElement>(`[data-commit="${hash(2)}"]`)!.click()
+    commitRow(root()!, 2).click()
     await tick()
-    expect(root()!.querySelector('.changed-file-row')).not.toBeNull()
+    expect(root()!.querySelector(FILE_ROW)).not.toBeNull()
 
     history.reload()
     await tick()
     expect(fake.log).toHaveBeenLastCalledWith('a', 100)
-    expect(root()!.querySelector('.changed-file-row')).not.toBeNull()
+    expect(root()!.querySelector(FILE_ROW)).not.toBeNull()
   })
 
   it('expand and open', async () => {
     fake.log.mockResolvedValue({ commits: [commit(1)], hasMore: false, upstream: null, base: null })
     history.show('a')
     await tick()
-    const row = (): HTMLElement => root()!.querySelector<HTMLElement>(`[data-commit="${hash(1)}"]`)!
+    const row = (): HTMLElement => commitRow(root()!, 1)
     row().click()
     await tick()
     expect(fake.commitFiles).toHaveBeenCalledTimes(1)
     expect(fake.commitFiles).toHaveBeenCalledWith('a', hash(1))
-    const fileRow = root()!.querySelector<HTMLElement>('.changed-file-row')!
+    const fileRow = root()!.querySelector<HTMLElement>(FILE_ROW)!
     expect(fileRow.dataset['side']).toBe('commit')
     fileRow.click()
     expect(onOpenCommitDiff).toHaveBeenCalledWith(hash(1), 'src/a.ts')
 
     row().click()
-    expect(root()!.querySelector('.changed-file-row')).toBeNull()
+    expect(root()!.querySelector(FILE_ROW)).toBeNull()
     row().click()
     await tick()
-    expect(root()!.querySelector('.changed-file-row')).not.toBeNull()
+    expect(root()!.querySelector(FILE_ROW)).not.toBeNull()
     expect(fake.commitFiles).toHaveBeenCalledTimes(1)
   })
 
@@ -226,11 +232,11 @@ describe('CommitHistory', () => {
     await tick()
     let resolveFiles!: (files: readonly GitFileStatus[]) => void
     fake.commitFiles.mockImplementationOnce(() => new Promise((resolve) => (resolveFiles = resolve)))
-    root()!.querySelector<HTMLElement>('.commit-row')!.click()
+    commitRow(root()!, 1).click()
     history.reload()
     resolveFiles([file('src/a.ts')])
     await tick()
-    expect(root()!.querySelector('.changed-file-row')).not.toBeNull()
+    expect(root()!.querySelector(FILE_ROW)).not.toBeNull()
   })
 
   it('un-expands and does not cache when the file read fails', async () => {
@@ -238,20 +244,20 @@ describe('CommitHistory', () => {
     history.show('a')
     await tick()
     fake.commitFiles.mockResolvedValueOnce(null)
-    root()!.querySelector<HTMLElement>('.commit-row')!.click()
+    commitRow(root()!, 1).click()
     await tick()
-    expect(root()!.querySelector('.commit-row')!.getAttribute('aria-expanded')).toBe('false')
-    root()!.querySelector<HTMLElement>('.commit-row')!.click()
+    expect(commitRow(root()!, 1).getAttribute('aria-expanded')).toBe('false')
+    commitRow(root()!, 1).click()
     await tick()
     expect(fake.commitFiles).toHaveBeenCalledTimes(2)
-    expect(root()!.querySelector('.changed-file-row')).not.toBeNull()
+    expect(root()!.querySelector(FILE_ROW)).not.toBeNull()
   })
 
   it('is keyboard reachable', async () => {
     fake.log.mockResolvedValue({ commits: [commit(1)], hasMore: true, upstream: null, base: null })
     history.show('a')
     await tick()
-    const row = root()!.querySelector<HTMLElement>('.commit-row')!
+    const row = root()!.querySelector<HTMLElement>('[data-commit]')!
     expect(row.getAttribute('role')).toBe('button')
     expect(row.tabIndex).toBe(0)
     row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -267,7 +273,7 @@ describe('CommitHistory', () => {
     history.show('b')
     resolveA({ commits: [commit(1)], hasMore: false, upstream: null, base: null })
     await tick()
-    const subjects = [...root()!.querySelectorAll('.commit-row__subject')].map((e) => e.textContent)
+    const subjects = queryAllByText(root()!, /^subject \d$/).map((e) => e.textContent)
     expect(subjects).toEqual(['subject 2'])
   })
 

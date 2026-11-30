@@ -15,7 +15,7 @@ import {
 /** The deletion guard. Every workspace here lives in the fixture's temporary root. */
 
 function worktreeRow(window: Page, label: string): Locator {
-  return window.locator('.sidebar-row--worktree').filter({ hasText: label })
+  return window.locator('[data-kind="worktree"]').filter({ hasText: label })
 }
 
 function terminalState(window: Page): Promise<TerminalState> {
@@ -58,7 +58,7 @@ function isAlive(pid: number): boolean {
 
 async function removeFromMenu(window: Page, name: string): Promise<void> {
   await workspaceRow(window, name).click({ button: 'right' })
-  await window.locator('.file-tree-menu__item', { hasText: 'Remove from Steward…' }).click()
+  await window.getByRole('menuitem', { name: 'Remove from Steward…' }).click()
 }
 
 test('removing a running workspace stops it and its worktree', async () => {
@@ -97,13 +97,13 @@ test('removing a workspace with an edited buffer asks to save: Cancel keeps it, 
     const path = join(found.path, 'edit.txt')
     writeFileSync(path, 'original', 'utf8')
     await workspaceRow(window, 'frontend').click()
-    await window.locator(`.file-row[data-path="${path}"] .file-row__main`).click()
+    await window.getByRole('tree').locator(`[data-path="${path}"]`).getByText('edit.txt', { exact: true }).click()
     await expect(window.locator('.editor-pane .monaco-editor')).toBeVisible()
     await expect.poll(() => window.locator('.editor-pane .view-line').first().textContent()).toContain('original')
     await window.locator('.editor-pane .view-line').first().click()
     await window.keyboard.press('Meta+ArrowRight')
     await window.keyboard.type('-EDITED')
-    await expect(window.locator('.tab .tab__dot')).toHaveCount(1)
+    await expect(window.getByRole('tab').getByRole('img', { name: 'Unsaved changes' })).toHaveCount(1)
     await expectRunning(window, ['alpha1'])
 
     const prompt = 'Do you want to save the changes you made to edit.txt?'
@@ -136,13 +136,13 @@ test('Don’t Save drops the removed workspace’s buffer, and the quit that fol
     const path = join(found.path, 'edit.txt')
     writeFileSync(path, 'original', 'utf8')
     await workspaceRow(window, 'frontend').click()
-    await window.locator(`.file-row[data-path="${path}"] .file-row__main`).click()
+    await window.getByRole('tree').locator(`[data-path="${path}"]`).getByText('edit.txt', { exact: true }).click()
     await expect(window.locator('.editor-pane .monaco-editor')).toBeVisible()
     await expect.poll(() => window.locator('.editor-pane .view-line').first().textContent()).toContain('original')
     await window.locator('.editor-pane .view-line').first().click()
     await window.keyboard.press('Meta+ArrowRight')
     await window.keyboard.type('-EDITED')
-    await expect(window.locator('.tab .tab__dot')).toHaveCount(1)
+    await expect(window.getByRole('tab').getByRole('img', { name: 'Unsaved changes' })).toHaveCount(1)
 
     await answerMessageBoxes(app, ['Don’t Save'])
     await removeFromMenu(window, 'frontend')

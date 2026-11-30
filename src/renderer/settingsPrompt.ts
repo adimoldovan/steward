@@ -185,6 +185,7 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
     type: 'text',
     value: options.initial.claudeCommand,
     placeholder: options.claudePlaceholder,
+    'aria-label': 'Claude Command',
     onKeydown,
   })
   const remoteInput = options.showRemoteCommand
@@ -193,6 +194,7 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
         type: 'text',
         value: options.initial.remoteCommand,
         placeholder: 'e.g. orb -m dev-vm',
+        'aria-label': 'Remote Command',
         onKeydown,
       })
     : null
@@ -205,7 +207,7 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
     'aria-label': 'gh command',
     onKeydown,
   })
-  const browserWarningEl = h('div', { class: 'settings-prompt__browser-warning' })
+  const browserWarningEl = h('div', { class: 'settings-prompt__browser-warning', role: 'alert' })
   const renderBrowserWarning = (): void => {
     const valid = isValidDefaultURLSetting(browserInput.value)
     browserWarningEl.textContent = valid ? '' : DEFAULT_URL_WARNING
@@ -260,9 +262,10 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
     type: 'text',
     value: options.initial.fizzyBoardID,
     placeholder: 'Fizzy board ID',
+    'aria-label': 'Fizzy board ID',
     onKeydown,
   })
-  const boardRowEl = h('div', { class: 'settings-prompt__board' }, h('label', { class: 'settings-prompt__label' }, 'Board ID'), boardInput)
+  const boardRowEl = h('div', { class: 'settings-prompt__board', role: 'group', 'aria-label': 'Board ID' }, h('label', { class: 'settings-prompt__label' }, 'Board ID'), boardInput)
   const issuesFooterEl = h('div', { class: 'settings-prompt__checkbox-footer settings-prompt__issues-footer' })
   const renderIssues = (): void => {
     const enabled = issuesInput.checked
@@ -317,7 +320,7 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
       { class: 'settings-prompt__commands-list' },
       commands.length === 0
         ? h('div', { class: 'settings-prompt__commands-empty' }, 'No commands yet.')
-        : h('div', {}, ...commands.map((command, index) => commandRow(command, index))),
+        : h('div', { role: 'list', 'aria-label': 'Commands' }, ...commands.map((command, index) => commandRow(command, index))),
       h(
         'button',
         {
@@ -335,13 +338,14 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
 
   function commandRow(command: WorkspaceCommand, index: number): HTMLElement {
     const shortcut = parsedShortcut(command)
+    const nameID = crypto.randomUUID()
     return h(
       'div',
-      { class: 'settings-prompt__command-row' },
+      { class: 'settings-prompt__command-row', role: 'listitem', 'aria-labelledby': nameID },
       h(
         'div',
         { class: 'settings-prompt__command-text' },
-        h('span', { class: 'settings-prompt__command-name' }, command.name),
+        h('span', { class: 'settings-prompt__command-name', id: nameID }, command.name),
         h('span', { class: 'settings-prompt__command-command' }, command.command),
       ),
       shortcut === null ? null : h('span', { class: 'settings-prompt__command-shortcut' }, displayShortcut(shortcut)),
@@ -405,6 +409,7 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
       type: 'text',
       value: existing?.name ?? '',
       placeholder: 'Name',
+      'aria-label': 'Name',
       onKeydown: onFieldKeydown,
       onInput: refresh,
     })
@@ -413,6 +418,7 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
       type: 'text',
       value: existing?.command ?? '',
       placeholder: 'Command',
+      'aria-label': 'Command',
       onKeydown: onFieldKeydown,
       onInput: refresh,
     })
@@ -421,10 +427,11 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
       type: 'text',
       value: existing?.shortcut ?? '',
       placeholder: 'Shortcut (optional)',
+      'aria-label': 'Shortcut',
       onKeydown: onFieldKeydown,
       onInput: refresh,
     })
-    const errorEl = h('div', { class: 'settings-prompt__command-error' })
+    const errorEl = h('div', { class: 'settings-prompt__command-error', role: 'alert' })
     const saveButton = h(
       'button',
       { class: 'settings-prompt__command-save', type: 'button', onClick: saveEdit },
@@ -433,7 +440,7 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
 
     const editorEl = h(
       'div',
-      { class: 'settings-prompt__command-editor' },
+      { class: 'settings-prompt__command-editor', role: 'group', 'aria-label': 'Command editor' },
       h('label', { class: 'settings-prompt__label' }, 'Name'),
       nameInput,
       h('label', { class: 'settings-prompt__label' }, 'Command'),

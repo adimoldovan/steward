@@ -6,11 +6,12 @@ import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../../../src/sha
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
+import { getByRole, getByText, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 
-/** Finds a `.file-tree-menu__item` by its exact label and clicks it — the menu is a flat list, so
+/** Finds a menu item by its exact label and clicks it — the menu is a flat list, so
  * a label is a stabler handle than a positional index once items reorder. */
 function clickMenuItem(label: string): void {
-  const items = [...document.body.querySelectorAll('.file-tree-menu__item')]
+  const items = queryAllByRole(document.body, 'menuitem')
   const item = items.find((candidate) => candidate.textContent === label)
   if (item === undefined) throw new Error(`no menu item labelled "${label}" (has: ${items.map((i) => i.textContent).join(', ')})`)
   item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -18,17 +19,18 @@ function clickMenuItem(label: string): void {
 
 /** Types `value` into the open `openNamePrompt` field and commits it with Return. */
 function commitPrompt(value: string): void {
-  const input = document.body.querySelector('.name-prompt__field') as HTMLInputElement
+  const input = getByRole(document.body, 'textbox') as HTMLInputElement
   input.value = value
   input.dispatchEvent(new Event('input', { bubbles: true }))
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
 }
 
+function alertOf(view: FileTreeView): HTMLElement {
+  return getByRole(view.el, 'alertdialog')
+}
+
 function dismissAlert(view: FileTreeView, label: string): void {
-  const buttons = [...view.el.querySelectorAll('.viewer-alert__button')]
-  const button = buttons.find((candidate) => candidate.textContent === label)
-  if (button === undefined) throw new Error(`no alert button labelled "${label}"`)
-  button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  getByRole(alertOf(view), 'button', { name: label }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
 }
 
 /** Waits for every pending microtask (including chained ones) to drain before the next assertion. */
@@ -154,6 +156,20 @@ function rowFor(view: FileTreeView, path: string): HTMLElement | null {
   return view.el.querySelector(`[data-path="${path}"]`)
 }
 
+/** A mouse-only glyph inside a treeitem: the row's `aria-expanded` carries its state, so it has no role. */
+function twistyOf(view: FileTreeView, path: string): HTMLElement {
+  return rowFor(view, path)!.querySelector<HTMLElement>('.file-row__twisty')!
+}
+
+/** The row's name, which sits in its click target. */
+function rowName(view: FileTreeView, path: string): HTMLElement {
+  return getByText(rowFor(view, path)!, path.slice(path.lastIndexOf('/') + 1))
+}
+
+function copyButtonOf(view: FileTreeView, path: string): HTMLElement {
+  return getByRole(rowFor(view, path)!, 'button', { name: `Copy path of ${path.slice(path.lastIndexOf('/') + 1)}` })
+}
+
 /** A minimal `DataTransfer` stand-in, backed by a plain object so a test can both set data (as a
  * real drag's `dragstart` would) and read it back on a later `dragover`/`drop`. */
 function fakeTransfer(types: readonly string[], store: Record<string, string> = {}): DataTransfer {
@@ -183,14 +199,14 @@ describe('FileTreeView row rendering', () => {
     view.show(workspace())
     await tick()
 
-    const rootRows = [...view.el.querySelectorAll('.file-row')]
+    const rootRows = queryAllByRole(view.el, 'treeitem')
     expect(rootRows.map((row) => row.getAttribute('data-path'))).toEqual(['/root/empty', '/root/src', '/root/a.txt'])
     for (const row of rootRows) {
       expect(row.getAttribute('data-depth')).toBe('0')
       expect((row as HTMLElement).style.paddingLeft).toBe('4px')
     }
 
-    rowFor(view, '/root/src')!.querySelector('.file-row__twisty')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    twistyOf(view, '/root/src').dispatchEvent(new MouseEvent('click', { bubbles: true }))
     const childRow = rowFor(view, '/root/src/index.ts') as HTMLElement | null
     expect(childRow).not.toBeNull()
     expect(childRow!.getAttribute('data-depth')).toBe('1')
@@ -207,7 +223,9 @@ describe('FileTreeView row rendering', () => {
     view.show(workspace())
     await tick()
 
+    expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('false')
     expect(rowFor(view, '/root/src')!.querySelector('.codicon-chevron-right')).not.toBeNull()
+    expect(rowFor(view, '/root/empty')!.hasAttribute('aria-expanded')).toBe(false)
     expect(rowFor(view, '/root/empty')!.querySelector('.codicon-chevron-right')).toBeNull()
     expect(rowFor(view, '/root/empty')!.querySelector('.file-row__twisty--empty')).not.toBeNull()
 
@@ -221,14 +239,14 @@ describe('FileTreeView row rendering', () => {
     view.show(workspace())
     await tick()
 
-    expect(view.el.querySelector('.file-tree-message__title')?.textContent).toBe('Empty Folder')
-    expect(view.el.querySelector('.file-row')).toBeNull()
+    expect(queryByRole(view.el, 'heading')?.textContent).toBe('Empty Folder')
+    expect(queryByRole(view.el, 'treeitem')).toBeNull()
 
     tree['/root'] = [{ path: '/root/a.txt', name: 'a.txt', isDirectory: false }]
     fireChanged('a', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
 
-    expect(view.el.querySelector('.file-tree-message')).toBeNull()
+    expect(queryByRole(view.el, 'heading')).toBeNull()
     expect(rowFor(view, '/root/a.txt')).not.toBeNull()
 
     view.dispose()
@@ -240,9 +258,9 @@ describe('FileTreeView row rendering', () => {
     view.show(workspace({ path: '/dead-mount' }))
     await tick()
 
-    expect(view.el.querySelector('.file-tree-message__title')?.textContent).toBe('Folder Unavailable')
-    expect(view.el.querySelector('.file-tree-message__detail')?.textContent).toBe('/dead-mount')
-    expect(view.el.querySelector('.file-row')).toBeNull()
+    expect(queryByRole(view.el, 'heading')?.textContent).toBe('Folder Unavailable')
+    expect(queryByText(view.el, '/dead-mount')).not.toBeNull()
+    expect(queryByRole(view.el, 'treeitem')).toBeNull()
 
     view.dispose()
   })
@@ -257,7 +275,7 @@ describe('FileTreeView row rendering', () => {
     view.show(workspace())
     await tick()
 
-    expect(view.el.querySelector('.file-tree-message')).toBeNull()
+    expect(queryByRole(view.el, 'heading')).toBeNull()
     expect(rowFor(view, '/root/gone')!.querySelector('.file-row__twisty--empty')).not.toBeNull()
 
     view.dispose()
@@ -271,7 +289,7 @@ describe('FileTreeView expansion', () => {
     view.show(workspace())
     await tick()
 
-    const twisty = rowFor(view, '/root/src')!.querySelector('.file-row__twisty')!
+    const twisty = twistyOf(view, '/root/src')
     expect(rowFor(view, '/root/src/index.ts')).toBeNull()
 
     twisty.dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -291,12 +309,12 @@ describe('FileTreeView expansion', () => {
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     await tick()
-    rowFor(view, '/root/src')!.querySelector('.file-row__twisty')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    twistyOf(view, '/root/src').dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
 
     view.show(workspace({ id: 'w2', path: '/other' }))
     await tick()
-    expect(view.el.querySelector('.file-row')).toBeNull()
+    expect(queryByRole(view.el, 'treeitem')).toBeNull()
 
     view.show(workspace({ id: 'w1' }))
     await tick()
@@ -328,14 +346,14 @@ describe('FileTreeView reveal', () => {
     await tick()
 
     const row = rowFor(view, '/root/src/lib/deep.ts')
-    expect(row?.classList.contains('file-row--selected')).toBe(true)
-    expect(view.el.querySelectorAll('.file-row--selected')).toHaveLength(1)
+    expect(row?.getAttribute('aria-selected') === 'true').toBe(true)
+    expect(view.el.querySelectorAll('[aria-selected="true"]')).toHaveLength(1)
     expect(scrolled).toEqual([row])
 
     // A later render must not scroll the reader back to it.
     fireChanged('a', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
-    expect(rowFor(view, '/root/src/lib/deep.ts')?.classList.contains('file-row--selected')).toBe(true)
+    expect(rowFor(view, '/root/src/lib/deep.ts')?.getAttribute('aria-selected') === 'true').toBe(true)
     expect(scrolled).toHaveLength(1)
 
     scrollIntoView.mockRestore()
@@ -371,7 +389,7 @@ describe('FileTreeView reveal', () => {
     view.show(workspace())
     await tick()
     view.reveal('/root/a.txt')
-    expect(rowFor(view, '/root/a.txt')?.classList.contains('file-row--selected')).toBe(true)
+    expect(rowFor(view, '/root/a.txt')?.getAttribute('aria-selected') === 'true').toBe(true)
 
     rowFor(view, '/root/src')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], { [FILE_DRAG_TYPE]: '/root/a.txt' })))
     await tick()
@@ -379,7 +397,7 @@ describe('FileTreeView reveal', () => {
     // The fixture still lists the old path, so a stale selection would light that row up again.
     fireChanged('a', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
-    expect(view.el.querySelector('.file-row--selected')).toBeNull()
+    expect(view.el.querySelector('[aria-selected="true"]')).toBeNull()
     view.dispose()
   })
 
@@ -392,10 +410,10 @@ describe('FileTreeView reveal', () => {
     await tick()
 
     const row = rowFor(view, '/root/a.txt')!
-    row.querySelector('.file-row__main')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
     expect(rowFor(view, '/root/a.txt')).toBe(row)
-    expect(row.classList.contains('file-row--selected')).toBe(true)
-    expect(rowFor(view, '/root/src/index.ts')?.classList.contains('file-row--selected')).toBe(false)
+    expect(row.getAttribute('aria-selected') === 'true').toBe(true)
+    expect(rowFor(view, '/root/src/index.ts')?.getAttribute('aria-selected') === 'true').toBe(false)
     view.dispose()
   })
 
@@ -405,12 +423,12 @@ describe('FileTreeView reveal', () => {
     view.show(workspace({ id: 'w1' }))
     await tick()
     view.reveal('/root/a.txt')
-    expect(rowFor(view, '/root/a.txt')?.classList.contains('file-row--selected')).toBe(true)
+    expect(rowFor(view, '/root/a.txt')?.getAttribute('aria-selected') === 'true').toBe(true)
 
     view.show(workspace({ id: 'w2' }))
     await tick()
     expect(rowFor(view, '/root/a.txt')).not.toBeNull()
-    expect(view.el.querySelector('.file-row--selected')).toBeNull()
+    expect(view.el.querySelector('[aria-selected="true"]')).toBeNull()
     view.dispose()
   })
 })
@@ -427,7 +445,7 @@ describe('FileTreeView row identity', () => {
 
     // Toggling the sibling directory re-renders the whole row list; a.txt's own row content
     // hasn't changed, so its element must be reused rather than rebuilt.
-    rowFor(view, '/root/src')!.querySelector('.file-row__twisty')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    twistyOf(view, '/root/src').dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
     expect(rowFor(view, '/root/a.txt')).toBe(before)
 
@@ -444,7 +462,7 @@ describe('FileTreeView clicks', () => {
     view.show(workspace())
     await tick()
 
-    const main = rowFor(view, '/root/a.txt')!.querySelector('.file-row__main')!
+    const main = rowName(view, '/root/a.txt')
     main.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
     expect(onOpen).toHaveBeenCalledTimes(1)
     expect(onOpen).toHaveBeenLastCalledWith('/root/a.txt')
@@ -466,7 +484,7 @@ describe('FileTreeView clicks', () => {
     view.show(workspace())
     await tick()
 
-    const main = rowFor(view, '/root/src')!.querySelector('.file-row__main')!
+    const main = rowName(view, '/root/src')
     main.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
     main.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))
     expect(onOpen).not.toHaveBeenCalled()
@@ -484,7 +502,7 @@ describe('FileTreeView copy button', () => {
     view.show(workspace())
     await tick()
 
-    const copyButton = rowFor(view, '/root/a.txt')!.querySelector('.file-row__copy')!
+    const copyButton = copyButtonOf(view, '/root/a.txt')
     copyButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(copyToClipboard).toHaveBeenLastCalledWith('a.txt')
 
@@ -501,7 +519,7 @@ describe('FileTreeView copy button', () => {
     view.show(workspace())
     await tick()
 
-    rowFor(view, '/root/a.txt')!.querySelector('.file-row__copy')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    copyButtonOf(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(onOpen).not.toHaveBeenCalled()
 
     view.dispose()
@@ -514,7 +532,7 @@ describe('FileTreeView copy button', () => {
     view.show(workspace())
     await vi.advanceTimersByTimeAsync(0)
 
-    const copyButton = rowFor(view, '/root/a.txt')!.querySelector('.file-row__copy')!
+    const copyButton = copyButtonOf(view, '/root/a.txt')
     copyButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(copyButton.querySelector('.codicon-check')).not.toBeNull()
 
@@ -538,9 +556,9 @@ describe('FileTreeView context menu', () => {
     await tick()
 
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    const menu = document.body.querySelector('.file-tree-menu')!
+    const menu = getByRole(document.body, 'menu')
     const entries = [...menu.children].map((child) =>
-      child.classList.contains('file-tree-menu__separator') ? 'separator' : child.textContent,
+      child.getAttribute('role') === 'separator' ? 'separator' : child.textContent,
     )
     expect(entries).toEqual([
       'New File…',
@@ -578,7 +596,7 @@ describe('FileTreeView context menu', () => {
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     clickMenuItem('Copy Name')
     expect(copyToClipboard).toHaveBeenLastCalledWith('a.txt')
-    expect(document.body.querySelector('.file-tree-menu')).toBeNull()
+    expect(queryByRole(document.body, 'menu')).toBeNull()
 
     view.dispose()
   })
@@ -603,10 +621,10 @@ describe('FileTreeView context menu', () => {
     await tick()
 
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    expect(document.body.querySelector('.file-tree-menu')).not.toBeNull()
+    expect(queryByRole(document.body, 'menu')).not.toBeNull()
 
     view.show(workspace({ id: 'w2', path: '/other' }))
-    expect(document.body.querySelector('.file-tree-menu')).toBeNull()
+    expect(queryByRole(document.body, 'menu')).toBeNull()
 
     view.dispose()
   })
@@ -625,7 +643,7 @@ describe('FileTreeView context menu', () => {
       rowFor(view, '/root/a.txt')!.dispatchEvent(
         new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 295, clientY: 195 }),
       )
-      const menuEl = document.body.querySelector('.file-tree-menu') as HTMLElement
+      const menuEl = getByRole(document.body, 'menu')
       expect(menuEl).not.toBeNull()
       const left = Number.parseFloat(menuEl.style.left)
       const top = Number.parseFloat(menuEl.style.top)
@@ -662,7 +680,7 @@ describe('FileTreeView refresh without a watcher signal', () => {
 
   it('re-lists when a clicked file is gone from disk', async () => {
     const { view } = await staleView('missing')
-    rowFor(view, '/root/a.txt')!.querySelector('.file-row__main')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
     await tick()
 
     expect(rowFor(view, '/root/a.txt')).toBeNull()
@@ -671,7 +689,7 @@ describe('FileTreeView refresh without a watcher signal', () => {
 
   it('keeps the listing when the clicked file is still there', async () => {
     const { view } = await staleView('file')
-    rowFor(view, '/root/a.txt')!.querySelector('.file-row__main')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
     await tick()
 
     expect(rowFor(view, '/root/a.txt')).not.toBeNull()
@@ -717,7 +735,7 @@ describe('FileTreeView refresh without a watcher signal', () => {
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     await tick()
-    const twisty = (): Element => rowFor(view, '/root/src')!.querySelector('.file-row__twisty')!
+    const twisty = (): Element => twistyOf(view, '/root/src')
     twisty().dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await tick()
     expect(listed).toContain('/root/src/lib')
@@ -744,7 +762,7 @@ describe('FileTreeView refresh without a watcher signal', () => {
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     await tick()
-    rowFor(view, '/root/a.txt')!.querySelector('.file-row__main')!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
     view.show(workspace({ id: 'w2', path: '/other' }))
     await tick()
     listed.length = 0
@@ -782,7 +800,7 @@ describe('FileTreeView tree-change signal', () => {
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
     view.show(workspace({ id: 'w1' }))
     await tick()
-    rowFor(view, '/root/src')!.querySelector('.file-row__twisty')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    twistyOf(view, '/root/src').dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
 
     const srcEntries = tree['/root/src']
@@ -895,7 +913,7 @@ describe('FileTreeView create at the root', () => {
     await tick()
 
     view.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
-    const items = [...document.body.querySelectorAll('.file-tree-menu__item')].map((item) => item.textContent)
+    const items = queryAllByRole(document.body, 'menuitem').map((item) => item.textContent)
     expect(items).toEqual(['New File…', 'New Folder…', 'Refresh'])
 
     clickMenuItem('New File…')
@@ -1000,8 +1018,8 @@ describe('FileTreeView create', () => {
     commitPrompt('new.txt')
     await tick()
 
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe('“new.txt” already exists in this folder.')
+    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Operation Failed')
+    expect(queryByText(alertOf(view), '“new.txt” already exists in this folder.')).not.toBeNull()
 
     view.dispose()
   })
@@ -1018,7 +1036,7 @@ describe('FileTreeView create', () => {
     await tick()
 
     expect(createCalls).toEqual([])
-    expect(document.body.querySelector('.name-prompt__error')?.textContent).toBe('A name can’t contain “/”.')
+    expect(getByRole(document.body, 'alert').textContent).toBe('A name can’t contain “/”.')
 
     view.dispose()
   })
@@ -1033,7 +1051,7 @@ describe('FileTreeView rename', () => {
 
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     clickMenuItem('Rename…')
-    expect((document.body.querySelector('.name-prompt__field') as HTMLInputElement).value).toBe('a.txt')
+    expect((getByRole(document.body, 'textbox') as HTMLInputElement).value).toBe('a.txt')
 
     view.dispose()
   })
@@ -1051,7 +1069,7 @@ describe('FileTreeView rename', () => {
     await tick()
 
     expect(renameCalls).toEqual([])
-    expect(document.body.querySelector('.name-prompt__error')?.textContent).toBe('A name can’t contain “/”.')
+    expect(getByRole(document.body, 'alert').textContent).toBe('A name can’t contain “/”.')
 
     view.dispose()
   })
@@ -1072,10 +1090,10 @@ describe('FileTreeView rename', () => {
     await tick()
 
     expect(renameCalls).toEqual([])
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Operation Failed')
+    expect(queryByText(alertOf(view), 
       'Save your changes to “a.txt” before renaming it.',
-    )
+    )).not.toBeNull()
 
     view.dispose()
   })
@@ -1125,7 +1143,7 @@ describe('FileTreeView rename', () => {
     await tick()
 
     expect(closed).toEqual([])
-    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).toBeNull()
 
     view.dispose()
   })
@@ -1263,7 +1281,7 @@ describe('FileTreeView drag and drop', () => {
     await tick()
 
     expect(moveCalls).toEqual([])
-    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).toBeNull()
 
     view.dispose()
   })
@@ -1283,10 +1301,10 @@ describe('FileTreeView drag and drop', () => {
     await tick()
 
     expect(moveCalls).toEqual([])
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Operation Failed')
+    expect(queryByText(alertOf(view), 
       'Save your changes to “index.ts” before moving it.',
-    )
+    )).not.toBeNull()
 
     view.dispose()
   })
@@ -1332,8 +1350,8 @@ describe('FileTreeView drag and drop', () => {
     rowFor(view, '/root/src')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
     await tick()
 
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe('“a.txt” already exists in “src”.')
+    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Operation Failed')
+    expect(queryByText(alertOf(view), '“a.txt” already exists in “src”.')).not.toBeNull()
 
     view.dispose()
   })
@@ -1353,15 +1371,13 @@ describe('FileTreeView trash', () => {
 
     rowFor(view, '/root/src')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     clickMenuItem('Move to Trash')
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Move “src” to the Trash?')
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Move “src” to the Trash?')
+    expect(queryByText(alertOf(view), 
       '“src” and everything inside it will be moved to the Trash. You can restore it from there.',
-    )
+    )).not.toBeNull()
     // The destructive button, not merely a button labelled the same as the menu item.
-    const trashButton = [...view.el.querySelectorAll('.viewer-alert__button')].find(
-      (button) => button.textContent === 'Move to Trash',
-    )
-    expect(trashButton?.classList.contains('viewer-alert__button--destructive')).toBe(true)
+    const trashButton = getByRole(alertOf(view), 'button', { name: 'Move to Trash' })
+    expect(trashButton.classList.contains('viewer-alert__button--destructive')).toBe(true)
 
     dismissAlert(view, 'Cancel')
     expect(trashCalls).toEqual([])
@@ -1381,11 +1397,11 @@ describe('FileTreeView trash', () => {
 
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     clickMenuItem('Move to Trash')
-    expect(view.el.querySelector('.viewer-alert')).not.toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).not.toBeNull()
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
-    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).toBeNull()
     expect(trashCalls).toEqual([])
 
     view.dispose()
@@ -1403,9 +1419,9 @@ describe('FileTreeView trash', () => {
 
     rowFor(view, '/root/link')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     clickMenuItem('Move to Trash')
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+    expect(queryByText(alertOf(view), 
       '“link” will be moved to the Trash. You can restore it from there.',
-    )
+    )).not.toBeNull()
 
     view.dispose()
   })
@@ -1421,9 +1437,9 @@ describe('FileTreeView trash', () => {
 
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     clickMenuItem('Move to Trash')
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+    expect(queryByText(alertOf(view), 
       '“a.txt” will be moved to the Trash. You can restore it from there.',
-    )
+    )).not.toBeNull()
 
     view.dispose()
   })
@@ -1460,10 +1476,10 @@ describe('FileTreeView trash', () => {
     dismissAlert(view, 'Move to Trash')
     await tick()
 
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toBe('Operation Failed')
-    expect(view.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Operation Failed')
+    expect(queryByText(alertOf(view), 
       'Couldn’t move a.txt to the Trash: permission denied',
-    )
+    )).not.toBeNull()
 
     view.dispose()
   })

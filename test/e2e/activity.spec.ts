@@ -11,12 +11,14 @@ test('opening a git workspace records a runGit call the Activity pane can show',
   const app = await launchApp()
   try {
     await workspaceRow(app.window, 'scratch').click()
-    await expect(app.window.locator('.changed-files')).toBeVisible()
-    await expect(app.window.locator('.changed-file-row')).toHaveCount(3)
+    const changedFiles = app.window.getByRole('region', { name: 'Changed files' })
+    await expect(changedFiles).toBeVisible()
+    await expect(changedFiles.locator('[data-side]')).toHaveCount(3)
 
-    await app.window.locator('.activity-pane__header').click()
-    await expect(app.window.locator('.activity-pane__path')).toContainText('/activity/')
-    await expect(app.window.locator('.activity-pane__log')).toContainText(' status --porcelain')
+    await app.window.getByRole('button', { name: 'Activity', exact: true }).click()
+    const log = app.window.getByRole('region', { name: 'Activity log' })
+    await expect(log.locator('.activity-pane__path')).toContainText('/activity/')
+    await expect(log.locator('pre')).toContainText(' status --porcelain')
   } finally {
     await app.close()
   }

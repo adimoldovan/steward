@@ -9,6 +9,7 @@ import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { NewWorktreeSource } from '../../../src/shared/worktreeFlows.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { ExistingWorktreesResult } from '../../../src/shared/gitWorktree.ts'
+import { getByRole, getByText, queryAllByRole, queryByLabel, queryByRole } from '../helpers/query.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -51,35 +52,52 @@ function stubApi(overrides: Partial<Harness> = {}): StewardApi {
 }
 
 function panel(): HTMLElement {
-  return document.querySelector('.new-worktree-sheet__panel') as HTMLElement
+  return queryByRole(document.body, 'dialog', { name: 'New Worktree' })!
 }
 
 function tabButtons(): HTMLButtonElement[] {
-  return Array.from(document.querySelectorAll('.new-worktree-sheet__tab'))
+  return queryAllByRole(panel(), 'tab') as HTMLButtonElement[]
 }
 
 function tabButton(label: string): HTMLButtonElement {
-  const found = tabButtons().find((el) => el.textContent === label)
-  if (found === undefined) throw new Error(`no ${label} tab`)
-  return found
+  return getByRole(panel(), 'tab', { name: label }) as HTMLButtonElement
+}
+
+function tabPanel(label: string): HTMLElement {
+  return getByRole(panel(), 'tabpanel', { name: label })
 }
 
 function confirmButton(): HTMLButtonElement {
-  return document.querySelector('.new-worktree-sheet__confirm') as HTMLButtonElement
+  return getByRole(panel(), 'button', { name: /^(Create|Add)$/ }) as HTMLButtonElement
 }
 
 function cancelButton(): HTMLButtonElement {
-  return document.querySelector('.new-worktree-sheet__cancel') as HTMLButtonElement
+  return getByRole(panel(), 'button', { name: 'Cancel' }) as HTMLButtonElement
 }
 
 /** The full-screen backdrop `mountOverlay` treats as "outside" the panel. */
 function clickBackdrop(): void {
-  const backdrop = document.querySelector('.new-worktree-sheet') as HTMLElement
-  backdrop.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+  panel().parentElement!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
 }
 
 function blankNameInput(): HTMLInputElement {
-  return document.querySelector('.new-worktree-sheet__tab-content .new-worktree-sheet__field') as HTMLInputElement
+  return getByRole(tabPanel('Blank'), 'textbox', { name: 'Name' }) as HTMLInputElement
+}
+
+function promptTextarea(): HTMLTextAreaElement {
+  return getByRole(panel(), 'textbox', { name: 'Prompt' }) as HTMLTextAreaElement
+}
+
+function promptNameInput(): HTMLInputElement {
+  return getByRole(tabPanel('Prompt'), 'textbox', { name: 'Name' }) as HTMLInputElement
+}
+
+function folderRow(): HTMLElement | null {
+  return queryByRole(panel(), 'group', { name: 'Folder' })
+}
+
+function folderInput(): HTMLInputElement {
+  return getByRole(folderRow()!, 'textbox') as HTMLInputElement
 }
 
 function type(el: HTMLInputElement | HTMLTextAreaElement, value: string): void {
@@ -134,7 +152,7 @@ describe('openNewWorktreeSheet — shape', () => {
   it('opens on the Prompt tab by default (f-122)', () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
-    expect(tabButton('Prompt').classList.contains('new-worktree-sheet__tab--active')).toBe(true)
+    expect(tabButton('Prompt').getAttribute('aria-selected')).toBe('true')
     expect(document.activeElement?.tagName).toBe('TEXTAREA')
   })
 
@@ -144,8 +162,7 @@ describe('openNewWorktreeSheet — shape', () => {
   it("the Prompt tab's name label reads before any input, not only after a keystroke", () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
-    const hints = Array.from(panel().querySelectorAll<HTMLElement>('.new-worktree-sheet__hint'))
-    expect(hints.some((el) => el.textContent === 'Enter a name.')).toBe(true)
+    expect(getByText(tabPanel('Prompt'), 'Enter a name.')).not.toBeNull()
   })
 
   // MUTATION: gating the Folder row (or the Existing-tab drop) on the wrong flag, or at the call
@@ -153,7 +170,7 @@ describe('openNewWorktreeSheet — shape', () => {
   it('shows the Folder row and drops the Existing tab for a plain worktree', () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ isPlainWorktree: true }))
-    expect(panel().querySelector('.new-worktree-sheet__folder-row')).not.toBeNull()
+    expect(folderRow()).not.toBeNull()
     expect(tabButtons().map((el) => el.textContent)).toEqual(['Blank', 'Prompt', 'Linear'])
   })
 
@@ -163,7 +180,7 @@ describe('openNewWorktreeSheet — shape', () => {
   it('a plain worktree shows exactly one visible pane, and no Existing-tab content at all', () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ isPlainWorktree: true }))
-    const panes = Array.from(panel().querySelectorAll<HTMLElement>('.new-worktree-sheet__tab-content'))
+    const panes = queryAllByRole(panel(), 'tabpanel')
     const visible = panes.filter((pane) => !pane.hidden)
     expect(visible).toHaveLength(1)
     expect(panel().textContent).not.toContain('Adds an existing worktree to the sidebar.')
@@ -172,7 +189,7 @@ describe('openNewWorktreeSheet — shape', () => {
   it('hides the Folder row and offers Existing for a repo', () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ isPlainWorktree: false }))
-    expect(panel().querySelector('.new-worktree-sheet__folder-row')).toBeNull()
+    expect(folderRow()).toBeNull()
     expect(tabButtons().map((el) => el.textContent)).toEqual(['Blank', 'Existing', 'Prompt', 'Linear'])
   })
 
@@ -180,7 +197,7 @@ describe('openNewWorktreeSheet — shape', () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
     clickBackdrop()
-    expect(document.querySelector('.new-worktree-sheet')).toBeNull()
+    expect(panel()).toBeNull()
   })
 
   // MUTATION: passing no `shouldCloseOnOutsideClick` (or one that always returns true) reddens
@@ -188,15 +205,15 @@ describe('openNewWorktreeSheet — shape', () => {
   it('a backdrop click does not discard a typed prompt — Cancel still does', () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
-    const textarea = document.querySelector('.new-worktree-sheet__textarea') as HTMLTextAreaElement
+    const textarea = promptTextarea()
     type(textarea, 'Fix the login flow')
 
     clickBackdrop()
-    expect(document.querySelector('.new-worktree-sheet')).not.toBeNull()
+    expect(panel()).not.toBeNull()
     expect(textarea.value).toBe('Fix the login flow')
 
     cancelButton().click()
-    expect(document.querySelector('.new-worktree-sheet')).toBeNull()
+    expect(panel()).toBeNull()
   })
 })
 
@@ -231,10 +248,8 @@ describe('the Prompt tab', () => {
   it('derives the name from typed contents, then preserves an edited name', async () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
-    const textarea = document.querySelector('.new-worktree-sheet__textarea') as HTMLTextAreaElement
-    const nameInput = document.querySelectorAll('.new-worktree-sheet__field')[
-      document.querySelectorAll('.new-worktree-sheet__field').length - 1
-    ] as HTMLInputElement
+    const textarea = promptTextarea()
+    const nameInput = promptNameInput()
 
     type(textarea, 'Fix the login flow')
     expect(nameInput.value).toBe('fix-the-login-flow')
@@ -247,7 +262,7 @@ describe('the Prompt tab', () => {
   it('gates Create on non-whitespace contents and a valid, available name', () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
-    const textarea = document.querySelector('.new-worktree-sheet__textarea') as HTMLTextAreaElement
+    const textarea = promptTextarea()
     expect(confirmButton().disabled).toBe(true)
     type(textarea, '   ')
     expect(confirmButton().disabled).toBe(true)
@@ -259,7 +274,7 @@ describe('the Prompt tab', () => {
     vi.stubGlobal('steward', stubApi())
     const onCreate = vi.fn()
     openNewWorktreeSheet(opts({ onCreate }))
-    const textarea = document.querySelector('.new-worktree-sheet__textarea') as HTMLTextAreaElement
+    const textarea = promptTextarea()
     type(textarea, 'Fix the login flow')
     confirmButton().click()
     expect(onCreate).toHaveBeenCalledWith(
@@ -277,19 +292,17 @@ describe('the Prompt tab', () => {
       stubApi({ chooseTextFile: vi.fn(() => Promise.resolve({ fileName: 'fix-onboarding.md', contents: '' })) }),
     )
     openNewWorktreeSheet(opts())
-    const chooseFile = document.querySelector<HTMLButtonElement>('.new-worktree-sheet__choose')!
+    const chooseFile = getByRole(panel(), 'button', { name: 'Choose File…' })
     chooseFile.click()
     await tick()
-    const nameInput = document.querySelectorAll('.new-worktree-sheet__field')[
-      document.querySelectorAll('.new-worktree-sheet__field').length - 1
-    ] as HTMLInputElement
+    const nameInput = promptNameInput()
     expect(nameInput.value).toBe('fix-onboarding')
   })
 
   it("shows an error when the picked file can't be read", async () => {
     vi.stubGlobal('steward', stubApi({ chooseTextFile: vi.fn(() => Promise.resolve('unreadable' as const)) }))
     openNewWorktreeSheet(opts())
-    document.querySelector<HTMLButtonElement>('.new-worktree-sheet__choose')!.click()
+    getByRole(panel(), 'button', { name: 'Choose File…' }).click()
     await tick()
     expect(panel().textContent).toContain("Couldn't read that file as text.")
   })
@@ -352,7 +365,7 @@ describe('the Existing tab', () => {
     await tick()
     expect(confirmButton().textContent).toBe('Add')
     expect(confirmButton().disabled).toBe(true)
-    document.querySelector<HTMLElement>('.new-worktree-sheet__existing-row')!.click()
+    getByRole(tabPanel('Existing'), 'button', { name: /\/repo-worktrees\/one/ }).click()
     expect(confirmButton().disabled).toBe(false)
     confirmButton().click()
     expect(onCreate).toHaveBeenCalledWith(
@@ -368,10 +381,9 @@ describe('the Folder row', () => {
     openNewWorktreeSheet(opts({ isPlainWorktree: true, parentPath: '/Users/test/code/steward' }))
     tabButton('Blank').click()
     await tick()
-    const folderInput = document.querySelector('.new-worktree-sheet__folder-row .new-worktree-sheet__field') as HTMLInputElement
-    type(folderInput, '/Users/test/elsewhere')
+    type(folderInput(), '/Users/test/elsewhere')
     expect(confirmButton().disabled).toBe(true)
-    expect(panel().querySelector('.new-worktree-sheet__folder-row .new-worktree-sheet__error')?.hasAttribute('hidden')).toBe(
+    expect(getByText(folderRow()!, 'That folder is outside steward.').hasAttribute('hidden')).toBe(
       false,
     )
   })
@@ -384,8 +396,7 @@ describe('the Folder row', () => {
     openNewWorktreeSheet(opts({ isPlainWorktree: true, parentPath: '/Users/test/code/steward', onCreate }))
     tabButton('Blank').click()
     await tick()
-    const folderInput = document.querySelector('.new-worktree-sheet__folder-row .new-worktree-sheet__field') as HTMLInputElement
-    type(folderInput, '/Users/test/code/steward/projects/dashboard')
+    type(folderInput(), '/Users/test/code/steward/projects/dashboard')
     expect(confirmButton().disabled).toBe(false)
     confirmButton().click()
     expect(onCreate.mock.calls[0]?.[1]).toBe('/Users/test/code/steward/projects/dashboard')
@@ -401,10 +412,9 @@ describe('the Folder row', () => {
     openNewWorktreeSheet(opts({ isPlainWorktree: true, parentPath: '/Users/test/code/steward', onCreate }))
     tabButton('Blank').click()
     await tick()
-    document.querySelector<HTMLButtonElement>('.new-worktree-sheet__folder-row .new-worktree-sheet__choose')!.click()
+    getByRole(folderRow()!, 'button', { name: 'Choose…' }).click()
     await tick()
-    const folderInput = document.querySelector('.new-worktree-sheet__folder-row .new-worktree-sheet__field') as HTMLInputElement
-    expect(folderInput.value).toBe('projects/dashboard')
+    expect(folderInput().value).toBe('projects/dashboard')
     confirmButton().click()
     expect(onCreate.mock.calls[0]?.[1]).toBe('projects/dashboard')
   })
@@ -425,17 +435,15 @@ function tabLabels(): string[] {
 }
 
 function visiblePane(): HTMLElement {
-  return Array.from(panel().querySelectorAll<HTMLElement>('.new-worktree-sheet__content > .new-worktree-sheet__tab-content')).find(
-    (pane) => !pane.hidden,
-  )!
+  return queryAllByRole(panel(), 'tabpanel').find((pane) => !pane.hidden)!
 }
 
 function listRows(): HTMLElement[] {
-  return Array.from(visiblePane().querySelectorAll<HTMLElement>('.new-worktree-sheet__list-row'))
+  return queryAllByRole(visiblePane(), 'option')
 }
 
 function searchInput(): HTMLInputElement {
-  return visiblePane().querySelector<HTMLInputElement>('.new-worktree-sheet__search')!
+  return getByRole(visiblePane(), 'searchbox') as HTMLInputElement
 }
 
 const ISSUES: RemoteIssue[] = [
@@ -452,7 +460,7 @@ describe('tab gating', () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts({ showsIssues: true, showsPullRequests: true }))
     expect(tabLabels()).toEqual(['Blank', 'Existing', 'Issues', 'Pull Request', 'Prompt', 'Linear'])
-    expect(tabButton('Prompt').classList.contains('new-worktree-sheet__tab--active')).toBe(true)
+    expect(tabButton('Prompt').getAttribute('aria-selected')).toBe('true')
   })
 
   it.each([
@@ -513,7 +521,7 @@ describe('the Issue tab', () => {
     await tick()
     expect(visiblePane().textContent).toContain('Issues Unavailable')
     expect(visiblePane().textContent).toContain('gh auth login required')
-    visiblePane().querySelector<HTMLButtonElement>('.new-worktree-sheet__retry')!.click()
+    getByRole(visiblePane(), 'button', { name: 'Retry' }).click()
     await tick()
     expect(issues).toHaveBeenCalledTimes(2)
     expect(listRows()).toHaveLength(2)
@@ -586,7 +594,7 @@ describe('the Issue tab', () => {
     await tick()
     expect(confirmButton().disabled).toBe(true)
     listRows()[1]!.click()
-    expect(listRows()[1]!.classList.contains('new-worktree-sheet__list-row--selected')).toBe(true)
+    expect(listRows()[1]!.getAttribute('aria-selected')).toBe('true')
     expect(confirmButton().disabled).toBe(false)
     confirmButton().click()
     expect(onCreate).toHaveBeenCalledWith({ kind: 'issue', issue: { worktreeName: 'issue-gh-7' } }, '')
@@ -653,8 +661,8 @@ describe('the Pull Request tab', () => {
     await tick()
     expect(visiblePane().textContent).toContain('No Pull Requests')
     expect(visiblePane().textContent).toContain('no git remotes found')
-    expect(visiblePane().querySelector('.new-worktree-sheet__search')).toBeNull()
-    visiblePane().querySelector<HTMLButtonElement>('.new-worktree-sheet__retry')!.click()
+    expect(queryByRole(visiblePane(), 'searchbox')).toBeNull()
+    getByRole(visiblePane(), 'button', { name: 'Retry' }).click()
     await tick()
     expect(loadPullRequests).toHaveBeenCalledTimes(2)
     expect(listRows()).toHaveLength(1)
@@ -738,7 +746,7 @@ describe('the Pull Request tab', () => {
     type(searchInput(), 'boom')
     await vi.advanceTimersByTimeAsync(PULL_REQUEST_SEARCH_DEBOUNCE_MS)
     expect(visiblePane().textContent).toContain('API rate limit exceeded')
-    expect(visiblePane().querySelector('.new-worktree-sheet__retry')).toBeNull()
+    expect(queryByRole(visiblePane(), 'button', { name: 'Retry' })).toBeNull()
   })
 
   it('drops an older search that lands after a newer one started', async () => {
@@ -801,17 +809,17 @@ describe('the Pull Request tab', () => {
 
 describe('the Linear tab', () => {
   function keyInput(): HTMLInputElement {
-    return visiblePane().querySelector<HTMLInputElement>('input[type="password"]')!
+    return queryByLabel(visiblePane(), 'Linear API Key') as HTMLInputElement
   }
 
   function button(label: string): HTMLButtonElement {
-    const found = Array.from(visiblePane().querySelectorAll<HTMLButtonElement>('button')).find((el) => el.textContent === label && !el.hidden)
+    const found = (queryAllByRole(visiblePane(), 'button', { name: label }) as HTMLButtonElement[]).find((el) => !el.hidden)
     if (found === undefined) throw new Error(`no ${label} button`)
     return found
   }
 
   function identifierInput(): HTMLInputElement {
-    return visiblePane().querySelector<HTMLInputElement>('input[placeholder="ENG-123"]')!
+    return queryByRole(visiblePane(), 'textbox', { name: 'Issue ID' }) as HTMLInputElement
   }
 
   async function openLinear(extra: Record<string, unknown>) {
@@ -825,11 +833,12 @@ describe('the Linear tab', () => {
 
   it('shows the key entry with no key set: a password field, the hint, and Save Key disabled while blank', async () => {
     await openLinear({ linearKeyStatus: () => Promise.resolve('notConfigured') })
+    expect(keyInput().type).toBe('password')
     expect(keyInput().placeholder).toBe('lin_api_…')
     expect(visiblePane().textContent).toContain(
       "A personal API key from Linear ▸ Settings ▸ Security & access ▸ Personal API keys. It's stored encrypted on this Mac, never in workspaces.json.",
     )
-    const warnings = Array.from(visiblePane().querySelectorAll<HTMLElement>('.new-worktree-sheet__warning'))
+    const warnings = queryAllByRole(visiblePane(), 'alert')
     expect(warnings.filter((el) => !el.hidden)).toEqual([])
     expect(button('Save Key').disabled).toBe(true)
     type(keyInput(), '   ')
@@ -840,7 +849,7 @@ describe('the Linear tab', () => {
   it('explains a denied key above the key entry', async () => {
     await openLinear({ linearKeyStatus: () => Promise.resolve('denied') })
     expect(keyInput()).not.toBeNull()
-    const shown = Array.from(visiblePane().querySelectorAll<HTMLElement>('.new-worktree-sheet__warning')).filter((el) => !el.hidden)
+    const shown = queryAllByRole(visiblePane(), 'alert').filter((el) => !el.hidden)
     expect(shown.map((el) => el.textContent).join('')).toContain(
       "macOS denied access to the stored Linear key. It's still saved, but this build can't decrypt it — re-enter it below to store it again for this build.",
     )
@@ -864,7 +873,7 @@ describe('the Linear tab', () => {
     expect(saveLinearKey).toHaveBeenCalledWith('lin_api_x')
     expect(keyInput().value).toBe(' lin_api_x ')
     const banner = "Couldn't save the key — macOS denied access to encryption, or the key file couldn't be written, so it wasn't stored. Try again."
-    const bannerEl = () => Array.from(visiblePane().querySelectorAll<HTMLElement>('.new-worktree-sheet__warning')).find((el) => el.textContent?.includes(banner))!
+    const bannerEl = () => queryAllByRole(visiblePane(), 'alert').find((el) => el.textContent?.includes(banner))!
     expect(bannerEl().hidden).toBe(false)
     type(keyInput(), ' lin_api_y ')
     expect(bannerEl().hidden).toBe(true)
@@ -978,7 +987,7 @@ describe('the Linear tab', () => {
     type(keyInput(), 'lin_api_x')
     button('Save Key').click()
     await tick()
-    const shown = Array.from(visiblePane().querySelectorAll<HTMLElement>('.new-worktree-sheet__warning')).filter((el) => !el.hidden)
+    const shown = queryAllByRole(visiblePane(), 'alert').filter((el) => !el.hidden)
     expect(shown.map((el) => el.textContent).join('')).toContain("Couldn't save the key")
     expect(button('Save Key').disabled).toBe(false)
   })

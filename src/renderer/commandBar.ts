@@ -39,7 +39,7 @@ export class CommandBarView implements View {
     private readonly options: CommandBarOptions,
   ) {
     this.onOpenSettings = options.onOpenSettings
-    this.stripEl = h('div', { class: 'command-bar__strip' })
+    this.stripEl = h('div', { class: 'command-bar__strip', role: 'group', 'aria-label': 'Commands' })
     const scrollEl = h('div', { class: 'command-bar__scroll' }, this.stripEl)
     this.addButtonEl = h(
       'button',

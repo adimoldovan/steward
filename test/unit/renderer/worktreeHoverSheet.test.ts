@@ -10,6 +10,7 @@ import {
 } from '../../../src/renderer/worktreeHoverSheet.ts'
 import { countChecks, type PullRequestReviewer } from '../../../src/shared/worktreeCIStatus.ts'
 import type { WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
+import { getByRole, getByText, queryAllByRole, queryAllByText, queryByRole, queryByText } from '../helpers/query.ts'
 
 function pullRequest(overrides: Partial<WorktreePullRequest> = {}): WorktreePullRequest {
   return {
@@ -36,8 +37,17 @@ function details(overrides: Partial<WorktreeHoverDetails> = {}): WorktreeHoverDe
   }
 }
 
-const text = (el: HTMLElement, selector: string): string | null => el.querySelector(selector)?.textContent ?? null
-const texts = (el: HTMLElement, selector: string): string[] => [...el.querySelectorAll(selector)].map((node) => node.textContent ?? '')
+/** The value under one of the card's labelled sections, or `null` when the card has no such section. */
+function field(root: ParentNode, label: string): string | null {
+  const group = queryByRole(root, 'group', { name: label })
+  return group === null ? null : (queryByRole(group, 'definition')?.textContent ?? null)
+}
+const textOf = (el: HTMLElement | null): string | null => el?.textContent ?? null
+const BADGE = /^(Open|Draft|Merged|Closed)$/
+const VERDICT = /^(approved|requested changes|dismissed|pending)$/
+const badges = (el: HTMLElement): string[] => queryAllByText(el, BADGE).map((node) => node.textContent ?? '')
+const card = (): HTMLElement | null => queryByRole(document.body, 'tooltip')
+const cards = (): HTMLElement[] => queryAllByRole(document.body, 'tooltip')
 
 describe('checkSummary', () => {
   it('reads a settled tally as a fraction', () => {
@@ -55,9 +65,9 @@ describe('checkSummary', () => {
 describe('worktreeHoverSheet', () => {
   it('shows what Claude reported as text, and no Claude section without it', () => {
     const el = worktreeHoverSheet(details({ claudeMessage: 'answer: <img src=x onerror=alert(1)> red or blue?' }))
-    expect(text(el, '.worktree-sheet__claude')).toBe('answer: <img src=x onerror=alert(1)> red or blue?')
+    expect(field(el, 'Claude')).toBe('answer: <img src=x onerror=alert(1)> red or blue?')
     expect(el.querySelector('img')).toBeNull()
-    expect(worktreeHoverSheet(details()).querySelector('.worktree-sheet__claude')).toBeNull()
+    expect(field(worktreeHoverSheet(details()), 'Claude')).toBeNull()
   })
 
   it('names the worktree, its branch and the pull request the issue asks for', () => {
@@ -71,14 +81,14 @@ describe('worktreeHoverSheet', () => {
       }),
     )
 
-    expect(text(el, '.worktree-sheet__name')).toBe('fix-thing')
-    expect(text(el, '.worktree-sheet__branch')).toBe('fix/the-thing')
-    expect(text(el, '.worktree-sheet__pr-number')).toBe('#42')
-    expect(text(el, '.worktree-sheet__pr-title')).toBe('Add the dot')
-    expect(text(el, '.worktree-sheet__author')).toBe('by alice')
-    expect(texts(el, '.worktree-sheet__badge')).toEqual(['Open'])
-    expect(text(el, '.worktree-sheet__checks')).toBe('6/6 checks')
-    expect(texts(el, '.worktree-sheet__reviewer')).toEqual(['bobapproved', 'carolpending'])
+    expect(getByRole(el, 'heading').textContent).toBe('fix-thing')
+    expect(field(el, 'Branch')).toBe('fix/the-thing')
+    expect(textOf(queryByText(el, /^#\d+$/))).toBe('#42')
+    expect(getByText(el, 'Add the dot')).not.toBeNull()
+    expect(textOf(queryByText(el, /^by /))).toBe('by alice')
+    expect(badges(el)).toEqual(['Open'])
+    expect(textOf(queryByRole(el, 'group', { name: 'Checks' }))).toBe('6/6 checks')
+    expect(queryAllByRole(el, 'listitem').map((node) => node.textContent)).toEqual(['bobapproved', 'carolpending'])
   })
 
   // The verdict has to be written out, or a grey `circle-slash` is all a dismissed review ever says.
@@ -91,8 +101,8 @@ describe('worktreeHoverSheet', () => {
     ]
     const el = worktreeHoverSheet(details({ reviewers }))
 
-    expect(texts(el, '.worktree-sheet__reviewer-state')).toEqual(['approved', 'requested changes', 'dismissed', 'pending'])
-    expect(el.querySelector('.worktree-sheet__reviewer')?.hasAttribute('title')).toBe(false)
+    expect(queryAllByText(el, VERDICT).map((node) => node.textContent)).toEqual(['approved', 'requested changes', 'dismissed', 'pending'])
+    expect(queryAllByRole(el, 'listitem')[0]?.hasAttribute('title')).toBe(false)
   })
 
   it('tints each reviewer by their verdict', () => {
@@ -104,7 +114,7 @@ describe('worktreeHoverSheet', () => {
     ]
     const el = worktreeHoverSheet(details({ reviewers }))
 
-    expect([...el.querySelectorAll('.worktree-sheet__reviewer-icon')].map((icon) => icon.className)).toEqual([
+    expect(queryAllByRole(el, 'listitem').map((item) => item.querySelector('i')!.className)).toEqual([
       'codicon codicon-check worktree-sheet__reviewer-icon worktree-sheet__reviewer-icon--APPROVED',
       'codicon codicon-request-changes worktree-sheet__reviewer-icon worktree-sheet__reviewer-icon--CHANGES_REQUESTED',
       'codicon codicon-circle-slash worktree-sheet__reviewer-icon worktree-sheet__reviewer-icon--DISMISSED',
@@ -114,30 +124,30 @@ describe('worktreeHoverSheet', () => {
 
   // Draftness is a flag on an open PR, not a fourth state, so both words show.
   it('marks a draft beside its state, and keeps the settled states', () => {
-    expect(texts(worktreeHoverSheet(details({ pullRequest: pullRequest({ isDraft: true }) })), '.worktree-sheet__badge')).toEqual(['Open', 'Draft'])
-    expect(texts(worktreeHoverSheet(details({ pullRequest: pullRequest({ state: 'MERGED' }) })), '.worktree-sheet__badge')).toEqual(['Merged'])
-    expect(texts(worktreeHoverSheet(details({ pullRequest: pullRequest({ state: 'CLOSED' }) })), '.worktree-sheet__badge')).toEqual(['Closed'])
+    expect(badges(worktreeHoverSheet(details({ pullRequest: pullRequest({ isDraft: true }) })))).toEqual(['Open', 'Draft'])
+    expect(badges(worktreeHoverSheet(details({ pullRequest: pullRequest({ state: 'MERGED' }) })))).toEqual(['Merged'])
+    expect(badges(worktreeHoverSheet(details({ pullRequest: pullRequest({ state: 'CLOSED' }) })))).toEqual(['Closed'])
   })
 
   it('says so when there is no pull request, and when the branch is not known yet', () => {
     const el = worktreeHoverSheet(details({ branch: null, pullRequest: null }))
 
-    expect(text(el, '.worktree-sheet__branch')).toBe('No branch')
-    expect(text(el, '.worktree-sheet__empty')).toBe('None')
-    expect(el.querySelector('.worktree-sheet__pr-number')).toBeNull()
+    expect(field(el, 'Branch')).toBe('No branch')
+    expect(field(el, 'Pull request')).toBe('None')
+    expect(queryByText(el, /^#\d+$/)).toBeNull()
   })
 
   it('leaves out the check line until a poll lands, and the author of a ghost account', () => {
     const el = worktreeHoverSheet(details({ checkCounts: null, pullRequest: pullRequest({ author: null }) }))
 
-    expect(el.querySelector('.worktree-sheet__checks')).toBeNull()
-    expect(el.querySelector('.worktree-sheet__author')).toBeNull()
+    expect(queryByRole(el, 'group', { name: 'Checks' })).toBeNull()
+    expect(queryByText(el, /^by /)).toBeNull()
   })
 })
 
 describe('showWorktreeHoverSheet', () => {
   afterEach(() => {
-    for (const el of document.querySelectorAll('.worktree-sheet')) el.remove()
+    for (const el of cards()) el.remove()
   })
 
   it('mounts the card and takes it away again', () => {
@@ -145,10 +155,10 @@ describe('showWorktreeHoverSheet', () => {
     document.body.append(anchor)
 
     const close = showWorktreeHoverSheet(details(), anchor)
-    expect(document.querySelector('.worktree-sheet')).not.toBeNull()
+    expect(card()).not.toBeNull()
 
     close()
-    expect(document.querySelector('.worktree-sheet')).toBeNull()
+    expect(card()).toBeNull()
     anchor.remove()
   })
 
@@ -167,7 +177,7 @@ describe('showWorktreeHoverSheet', () => {
       Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => width })
       Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => height })
       showWorktreeHoverSheet(details(), anchor)
-      return document.querySelector('.worktree-sheet')!
+      return card()!
     }
 
     afterEach(() => {
@@ -243,7 +253,7 @@ describe('WorktreeHoverSheets', () => {
     }, 3000)
   }
 
-  const branch = (): string | null => document.querySelector('.worktree-sheet__branch')?.textContent ?? null
+  const branch = (): string | null => field(document.body, 'Branch')
 
   afterEach(() => {
     vi.useRealTimers()
@@ -261,10 +271,10 @@ describe('WorktreeHoverSheets', () => {
 
     controller.enter('w1')
     vi.advanceTimersByTime(999)
-    expect(document.querySelector('.worktree-sheet')).toBeNull()
+    expect(card()).toBeNull()
 
     vi.advanceTimersByTime(1)
-    expect(document.querySelector('.worktree-sheet')).not.toBeNull()
+    expect(card()).not.toBeNull()
     controller.dispose()
   })
 
@@ -286,7 +296,7 @@ describe('WorktreeHoverSheets', () => {
 
     vi.advanceTimersByTime(1000)
     expect(seen).toEqual(['w2'])
-    expect(document.querySelectorAll('.worktree-sheet')).toHaveLength(1)
+    expect(cards()).toHaveLength(1)
     controller.dispose()
   })
 
@@ -303,7 +313,7 @@ describe('WorktreeHoverSheets', () => {
     controller.enter('w1')
     vi.advanceTimersByTime(1000)
 
-    expect(document.querySelector('.worktree-sheet')).not.toBeNull()
+    expect(card()).not.toBeNull()
     controller.dispose()
   })
 
@@ -327,15 +337,15 @@ describe('WorktreeHoverSheets', () => {
     controller.enter('w1')
     controller.hide()
     vi.advanceTimersByTime(3000)
-    expect(document.querySelector('.worktree-sheet')).toBeNull()
+    expect(card()).toBeNull()
 
     // The positive control: the same gesture without the `hide` does open a card, so the assertion
     // above is not reading a timer that never fired.
     controller.enter('w1')
     vi.advanceTimersByTime(3000)
-    expect(document.querySelector('.worktree-sheet')).not.toBeNull()
+    expect(card()).not.toBeNull()
     controller.hide()
-    expect(document.querySelector('.worktree-sheet')).toBeNull()
+    expect(card()).toBeNull()
   })
 
   it('draws nothing for a worktree that has left the list during the wait', () => {
@@ -345,14 +355,14 @@ describe('WorktreeHoverSheets', () => {
 
     controller.enter('w1')
     vi.advanceTimersByTime(3000)
-    expect(document.querySelector('.worktree-sheet')).toBeNull()
+    expect(card()).toBeNull()
 
     // The positive control: the timer did fire — the same wait against a read that answers draws.
     gone = false
     controller.hide()
     controller.enter('w1')
     vi.advanceTimersByTime(3000)
-    expect(document.querySelector('.worktree-sheet')).not.toBeNull()
+    expect(card()).not.toBeNull()
     controller.dispose()
   })
 
@@ -379,7 +389,7 @@ describe('WorktreeHoverSheets', () => {
       controller.refresh()
 
       expect(branch()).toBe('after')
-      expect(document.querySelectorAll('.worktree-sheet')).toHaveLength(1)
+      expect(cards()).toHaveLength(1)
       controller.dispose()
     })
 
@@ -396,7 +406,7 @@ describe('WorktreeHoverSheets', () => {
       // What the next `mouseover` on that row sends.
       controller.enter('w1')
 
-      expect(document.querySelector('.worktree-sheet')).not.toBeNull()
+      expect(card()).not.toBeNull()
       controller.dispose()
     })
 
@@ -407,12 +417,12 @@ describe('WorktreeHoverSheets', () => {
 
       controller.enter('w1')
       vi.advanceTimersByTime(3000)
-      expect(document.querySelector('.worktree-sheet')).not.toBeNull()
+      expect(card()).not.toBeNull()
 
       gone = true
       controller.refresh()
 
-      expect(document.querySelector('.worktree-sheet')).toBeNull()
+      expect(card()).toBeNull()
       controller.dispose()
     })
 
@@ -427,7 +437,7 @@ describe('WorktreeHoverSheets', () => {
       controller.refresh()
 
       expect(read).not.toHaveBeenCalled()
-      expect(document.querySelector('.worktree-sheet')).toBeNull()
+      expect(card()).toBeNull()
 
       // The positive control: the wait really was armed, so the two assertions above are about
       // `refresh` declining rather than about a timer that was never set.
@@ -438,7 +448,6 @@ describe('WorktreeHoverSheets', () => {
   })
 
   describe('leaving', () => {
-    const card = (): HTMLElement | null => document.querySelector('.worktree-sheet')
 
     function opened(): WorktreeHoverSheets {
       vi.useFakeTimers()
@@ -551,7 +560,7 @@ describe('WorktreeHoverSheets', () => {
       document.dispatchEvent(new MouseEvent('mouseup'))
       vi.advanceTimersByTime(HOVER_SHEET_GRACE_MS + 3000)
       expect(seen).toEqual(['w1', 'w2'])
-      expect(document.querySelectorAll('.worktree-sheet')).toHaveLength(1)
+      expect(cards()).toHaveLength(1)
       controller.dispose()
     })
 
@@ -563,7 +572,7 @@ describe('WorktreeHoverSheets', () => {
       card()!.dispatchEvent(new MouseEvent('mouseenter'))
       vi.advanceTimersByTime(10_000)
       expect(branch()).not.toBeNull()
-      expect(document.querySelectorAll('.worktree-sheet')).toHaveLength(1)
+      expect(cards()).toHaveLength(1)
       controller.dispose()
     })
 
@@ -688,6 +697,6 @@ describe('WorktreeHoverSheets', () => {
     vi.advanceTimersByTime(3000)
     controller.refresh()
 
-    expect(document.querySelector('.worktree-sheet')).toBeNull()
+    expect(card()).toBeNull()
   })
 })

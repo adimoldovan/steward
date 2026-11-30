@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { TabBarView, type TabBarCallbacks } from '../../../src/renderer/tabBar.ts'
 import { emptyTabs, openInNewTab, replacePreview, type TabsState } from '../../../src/shared/fileTabs.ts'
+import { getByRole, queryAllByRole, queryByRole } from '../helpers/query.ts'
 
 interface Recorder {
   readonly bar: TabBarView
@@ -48,17 +49,15 @@ function twoPinned(): TabsState {
 }
 
 function tabEls(bar: TabBarView): HTMLElement[] {
-  return [...bar.el.querySelectorAll('.tab')].filter((el): el is HTMLElement => el instanceof HTMLElement)
+  return queryAllByRole(bar.el, 'tab')
 }
 
 function menuLabels(): string[] {
-  return [...document.querySelectorAll('.file-tree-menu__item')].map((el) => el.textContent ?? '')
+  return queryAllByRole(document.body, 'menuitem').map((el) => el.textContent ?? '')
 }
 
 function clickMenu(label: string): void {
-  const item = [...document.querySelectorAll('.file-tree-menu__item')].find((el) => el.textContent === label)
-  if (!(item instanceof HTMLElement)) throw new Error(`no menu item "${label}"`)
-  item.click()
+  getByRole(document.body, 'menuitem', { name: label }).click()
 }
 
 afterEach(() => {
@@ -72,7 +71,7 @@ describe('TabBarView', () => {
     r.bar.render({ ...twoPinned(), active: '/root/a.ts' }, () => false)
 
     expect(tabEls(r.bar).map((el) => el.getAttribute('data-path'))).toEqual(['/root/a.ts', '/root/b.ts'])
-    expect(tabEls(r.bar).map((el) => el.classList.contains('tab--active'))).toEqual([true, false])
+    expect(tabEls(r.bar).map((el) => el.getAttribute('aria-selected') === 'true')).toEqual([true, false])
   })
 
   it('carries the full path as the tooltip, so two shortened titles stay tellable apart', () => {
@@ -110,9 +109,7 @@ describe('TabBarView', () => {
   it('closes from the button without also activating the tab', () => {
     const r = build()
     r.bar.render(twoPinned(), () => false)
-    const close = r.bar.el.querySelector('.tab__close')
-    if (!(close instanceof HTMLElement)) throw new Error('no close button')
-    close.click()
+    getByRole(r.bar.el, 'button', { name: 'Close a.ts' }).click()
 
     expect(r.closed).toEqual(['/root/a.ts'])
     expect(r.activated).toEqual([])
@@ -207,10 +204,10 @@ describe('TabBarView', () => {
       const r = build()
       r.bar.render(twoPinned(), () => false)
       tabEls(r.bar)[0]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-      expect(document.querySelector('.file-tree-menu')).not.toBeNull()
+      expect(queryByRole(document.body, 'menu')).not.toBeNull()
 
       r.bar.dispose()
-      expect(document.querySelector('.file-tree-menu')).toBeNull()
+      expect(queryByRole(document.body, 'menu')).toBeNull()
     })
   })
 })

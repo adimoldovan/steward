@@ -80,19 +80,19 @@ export function checkSummary(counts: CheckCounts): string {
 }
 
 function section(label: string, ...children: (Node | string | null)[]): HTMLElement {
-  return h('div', { class: 'worktree-sheet__section' }, h('div', { class: 'worktree-sheet__label' }, label), ...children)
+  return h('div', { class: 'worktree-sheet__section', role: 'group', 'aria-label': label }, h('div', { class: 'worktree-sheet__label', role: 'term' }, label), ...children)
 }
 
 function checksRow(counts: CheckCounts): HTMLElement {
   const status = ciStatusOf(counts)
   const icon = status === null ? null : h('i', { class: `codicon codicon-${CHECK_ICON[status]} worktree-sheet__check-icon worktree-sheet__check-icon--${status}` })
-  return h('div', { class: 'worktree-sheet__checks' }, icon, h('span', {}, checkSummary(counts)))
+  return h('div', { class: 'worktree-sheet__checks', role: 'group', 'aria-label': 'Checks' }, icon, h('span', {}, checkSummary(counts)))
 }
 
 function reviewerChip(reviewer: PullRequestReviewer): HTMLElement {
   return h(
     'span',
-    { class: 'worktree-sheet__reviewer' },
+    { class: 'worktree-sheet__reviewer', role: 'listitem' },
     h('i', { class: `codicon codicon-${REVIEWER_ICON[reviewer.state]} worktree-sheet__reviewer-icon worktree-sheet__reviewer-icon--${reviewer.state}` }),
     h('span', {}, reviewer.login),
     h('span', { class: 'worktree-sheet__reviewer-state' }, REVIEWER_LABEL[reviewer.state]),
@@ -125,7 +125,7 @@ function pullRequestSection(details: WorktreeHoverDetails, pullRequest: Worktree
     details.checkCounts === null ? null : checksRow(details.checkCounts),
     details.reviewers.length === 0
       ? null
-      : h('div', { class: 'worktree-sheet__reviewers' }, ...details.reviewers.map(reviewerChip)),
+      : h('div', { class: 'worktree-sheet__reviewers', role: 'list' }, ...details.reviewers.map(reviewerChip)),
   )
 }
 
@@ -134,11 +134,11 @@ export function worktreeHoverSheet(details: WorktreeHoverDetails): HTMLElement {
   return h(
     'div',
     { class: 'worktree-sheet', role: 'tooltip' },
-    h('div', { class: 'worktree-sheet__name' }, details.name),
-    details.claudeMessage === null ? null : section('Claude', h('div', { class: 'worktree-sheet__claude' }, details.claudeMessage)),
-    section('Branch', h('div', { class: 'worktree-sheet__branch' }, details.branch ?? 'No branch')),
+    h('div', { class: 'worktree-sheet__name', role: 'heading' }, details.name),
+    details.claudeMessage === null ? null : section('Claude', h('div', { class: 'worktree-sheet__claude', role: 'definition' }, details.claudeMessage)),
+    section('Branch', h('div', { class: 'worktree-sheet__branch', role: 'definition' }, details.branch ?? 'No branch')),
     details.pullRequest === null
-      ? section('Pull request', h('div', { class: 'worktree-sheet__empty' }, 'None'))
+      ? section('Pull request', h('div', { class: 'worktree-sheet__empty', role: 'definition' }, 'None'))
       : pullRequestSection(details, details.pullRequest),
   )
 }

@@ -25,7 +25,7 @@ test('the sidebar collapses to a rail from the title bar and the menu, and comes
     const panesBefore = await panesWidth()
     expect(openWidth).toBeGreaterThan(100)
 
-    await handle.window.locator('.titlebar__sidebar-toggle').click()
+    await handle.window.getByRole('button', { name: 'Toggle Sidebar' }).click()
     await expect(layout).toHaveClass(/app-layout--sidebar-collapsed/)
 
     // The rail: still visible, a fraction of the width, and the names it has no room for are gone.

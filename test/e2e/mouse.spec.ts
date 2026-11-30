@@ -84,7 +84,7 @@ test('a mouse-tracking program receives a click at the cell it was clicked in, i
     // viewer its minimum width hands the rest to the terminals, which is what a reader driving a
     // full-screen program would do too.
     await clickMenuItem(app, ['View', 'Show File Tree'])
-    await expect(window.locator('.file-tree')).toHaveCount(0)
+    await expect(window.getByRole('tree', { includeHidden: true })).toHaveCount(0)
     await narrowViewerToMinimum(window)
 
     // The probe is a node script, and the login shell is the developer's own. Without this the
@@ -149,7 +149,7 @@ test('⌥-drag selects through a mouse-tracking program, and the selection lands
       priorClipboard = await clipboard()
       await workspaceRow(window, 'frontend').click()
       await clickMenuItem(app, ['View', 'Show File Tree'])
-      await expect(window.locator('.file-tree')).toHaveCount(0)
+      await expect(window.getByRole('tree', { includeHidden: true })).toHaveCount(0)
       await narrowViewerToMinimum(window)
 
       await runInPane(window, 'shell', `command -v node > /dev/null && echo HAS''NODE || echo NO''NODE`)

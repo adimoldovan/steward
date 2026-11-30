@@ -168,7 +168,7 @@ function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
       h(
         'div',
         { class: 'my-pulls-row__title-line' },
-        h('div', { class: 'my-pulls-row__title' }, pullRequest.title),
+        h('div', { class: 'my-pulls-row__title', role: 'heading', 'aria-level': '3' }, pullRequest.title),
         worktreeID === null
           ? null
           : h(
@@ -210,7 +210,7 @@ function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
 export class MyPullRequestsView implements View {
   readonly el: HTMLElement
   private readonly body = h('div', { class: 'my-pulls__body' })
-  private readonly status = h('p', { class: 'my-pulls__status' }, 'Loading…')
+  private readonly status = h('p', { class: 'my-pulls__status', role: 'status' }, 'Loading…')
   private readonly owners = h('div', { class: 'my-pulls__owners', role: 'group', 'aria-label': 'Repository owners', hidden: true })
   private query: { created: MyPullRequestsSort; review: MyPullRequestsSort; excludedOwners: readonly string[] } = {
     created: 'updated',
@@ -242,7 +242,7 @@ export class MyPullRequestsView implements View {
   ) {
     this.el = h(
       'div',
-      { class: 'my-pulls', hidden: true },
+      { class: 'my-pulls', role: 'region', 'aria-label': 'Pull Requests', hidden: true },
       h('div', { class: 'my-pulls__content' }, h('h1', { class: 'home-view__title' }, 'Pull Requests'), this.owners, this.status, this.body),
     )
     this.disposeOnRefresh = window.steward.remoteLists.onRefresh(() => {

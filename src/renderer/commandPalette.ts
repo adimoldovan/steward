@@ -75,16 +75,23 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
   const selectRow = (index: number): void => {
     if (selection === index) return
     rowEls[selection]?.classList.remove(SELECTED_ROW_CLASS)
+    rowEls[selection]?.setAttribute('aria-selected', 'false')
     selection = index
     rowEls[index]?.classList.add(SELECTED_ROW_CLASS)
+    rowEls[index]?.setAttribute('aria-selected', 'true')
   }
 
   const commandRow = (row: Row & { kind: 'command' }, index: number): HTMLElement => {
     const shortcut = parsedShortcut(row.command)
+    const id = crypto.randomUUID()
     return h(
       'div',
       {
         class: `command-palette__row${index === selection ? ' ' + SELECTED_ROW_CLASS : ''}`,
+        role: 'option',
+        'aria-labelledby': `${id}-title`,
+        'aria-describedby': `${id}-subtitle`,
+        'aria-selected': String(index === selection),
         onMouseenter: () => selectRow(index),
         onClick: () => activate(row),
       },
@@ -92,8 +99,8 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
       h(
         'div',
         { class: 'command-palette__row-text' },
-        h('div', { class: 'command-palette__row-title' }, row.command.name),
-        h('div', { class: 'command-palette__row-subtitle' }, row.command.command),
+        h('div', { class: 'command-palette__row-title', id: `${id}-title` }, row.command.name),
+        h('div', { class: 'command-palette__row-subtitle', id: `${id}-subtitle` }, row.command.command),
       ),
       shortcut === null ? null : h('div', { class: 'command-palette__row-shortcut' }, shortcutDisplay(shortcut)),
     )
@@ -101,10 +108,15 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
 
   const fileRow = (row: Row & { kind: 'file' }, index: number): HTMLElement => {
     const name = fileName(row.file)
+    const id = crypto.randomUUID()
     return h(
       'div',
       {
         class: `command-palette__row${index === selection ? ' ' + SELECTED_ROW_CLASS : ''}`,
+        role: 'option',
+        'aria-labelledby': `${id}-title`,
+        'aria-describedby': `${id}-subtitle`,
+        'aria-selected': String(index === selection),
         onMouseenter: () => selectRow(index),
         onClick: () => activate(row),
       },
@@ -112,8 +124,8 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
       h(
         'div',
         { class: 'command-palette__row-text' },
-        h('div', { class: 'command-palette__row-title' }, name),
-        h('div', { class: 'command-palette__row-subtitle' }, row.file.relativePath),
+        h('div', { class: 'command-palette__row-title', id: `${id}-title` }, name),
+        h('div', { class: 'command-palette__row-subtitle', id: `${id}-subtitle` }, row.file.relativePath),
       ),
     )
   }
@@ -136,16 +148,18 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     }
     const children: HTMLElement[] = []
     const built: HTMLElement[] = []
+    let section: HTMLElement | null = null
     // The flat row list, built once — a row index lines up with `selection` and with the section
     // headers, exactly as `CommandPaletteView.rows(from:)`/`header(before:in:)` do.
     list.forEach((row, index) => {
-      if (index === 0 && current.commands.length > 0) {
-        children.push(h('div', { class: 'command-palette__header' }, 'Commands'))
-      } else if (index === current.commands.length && current.files.length > 0) {
-        children.push(h('div', { class: 'command-palette__header' }, 'Files'))
+      const title = index === 0 && current.commands.length > 0 ? 'Commands' : index === current.commands.length && current.files.length > 0 ? 'Files' : null
+      if (title !== null) {
+        section = h('div', { role: 'group', 'aria-label': title }, h('div', { class: 'command-palette__header', 'aria-hidden': 'true' }, title))
+        children.push(section)
       }
       const rowEl = row.kind === 'command' ? commandRow(row, index) : fileRow(row, index)
-      children.push(rowEl)
+      if (section === null) children.push(rowEl)
+      else section.append(rowEl)
       built.push(rowEl)
     })
     rowEls = built
@@ -170,6 +184,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     class: 'command-palette__field',
     type: 'text',
     placeholder: 'Search commands & files',
+    'aria-label': 'Search commands & files',
     onInput: () => {
       query = fieldEl.value
       selection = 0
@@ -177,7 +192,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     },
     onKeydown: onFieldKeydown,
   })
-  const resultsEl = h('div', { class: 'command-palette__results', style: `max-height: ${MAX_RESULTS_HEIGHT_PX}px` })
+  const resultsEl = h('div', { class: 'command-palette__results', role: 'listbox', 'aria-label': 'Results', style: `max-height: ${MAX_RESULTS_HEIGHT_PX}px` })
   const panelEl = h(
     'div',
     { class: 'command-palette__panel' },

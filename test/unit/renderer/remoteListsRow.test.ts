@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RemoteListsRowView } from '../../../src/renderer/remoteListsRow.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { getByRole, queryAllByRole, queryByRole } from '../helpers/query.ts'
 
 class FakeResizeObserver {
   observe(): void {}
@@ -54,7 +55,7 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 }
 
 function titles(row: RemoteListsRowView): string[] {
-  return [...row.el.querySelectorAll('.remote-list__title')].map((el) => el.textContent ?? '')
+  return queryAllByRole(row.el, 'heading').map((el) => el.textContent ?? '')
 }
 
 function mounted(): RemoteListsRowView {
@@ -84,8 +85,8 @@ describe('RemoteListsRowView', () => {
     expect(row.show(workspace(), true)).toBe(true)
     const split = row.el.querySelector(':scope > .splitter')!
     expect(split.className).toContain('splitter--columns')
-    expect(split.children[0]?.querySelector('.remote-list__title')?.textContent).toBe('Issues')
-    expect(split.children[2]?.querySelector('.remote-list__title')?.textContent).toBe('Pull Requests')
+    expect(getByRole(split.children[0] as HTMLElement, 'heading').textContent).toBe('Issues')
+    expect(getByRole(split.children[2] as HTMLElement, 'heading').textContent).toBe('Pull Requests')
     expect(calls).toEqual({ issues: ['w1'], pullRequests: ['w1'] })
     row.dispose()
   })
@@ -96,7 +97,7 @@ describe('RemoteListsRowView', () => {
   ] as const)('fills the row with %s', (_name, overrides, title, unread) => {
     const row = mounted()
     expect(row.show(workspace(overrides), true)).toBe(true)
-    expect(row.el.querySelector('.splitter')).toBeNull()
+    expect(queryByRole(row.el, 'separator')).toBeNull()
     expect(row.el.children).toHaveLength(1)
     expect(titles(row)).toEqual([title])
     expect(calls[unread]).toEqual([])
@@ -124,14 +125,14 @@ describe('RemoteListsRowView', () => {
     const row = mounted()
     const target = workspace()
     row.show(target, true)
-    expect(row.el.querySelector('.splitter')).not.toBeNull()
+    expect(queryByRole(row.el, 'separator')).not.toBeNull()
 
     row.show({ ...target, pullRequestsFilter: 'noPullRequests' }, true)
-    expect(row.el.querySelector('.splitter')).toBeNull()
+    expect(queryByRole(row.el, 'separator')).toBeNull()
     expect(titles(row)).toEqual(['Issues'])
 
     row.show({ ...target, issuesEnabled: false, pullRequestsFilter: 'all' }, true)
-    expect(row.el.querySelector('.splitter')).toBeNull()
+    expect(queryByRole(row.el, 'separator')).toBeNull()
     expect(titles(row)).toEqual(['Pull Requests'])
 
     row.show(target, true)
@@ -147,7 +148,7 @@ describe('RemoteListsRowView', () => {
       const row = mounted()
       const target = workspace()
       row.show(target, true)
-      const divider = row.el.querySelector<HTMLElement>('.splitter__divider')!
+      const divider = getByRole(row.el, 'separator')
       divider.setPointerCapture = () => {}
       divider.releasePointerCapture = () => {}
       divider.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1 }))

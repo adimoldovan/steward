@@ -22,14 +22,14 @@ test('a worktree shows working, blocked and done from the status reports of its 
     ],
   })
   try {
-    const row = window.locator('.sidebar-row--worktree').filter({ hasText: 'status-wt' })
-    const name = row.locator('.sidebar-name')
+    const row = window.locator('[data-kind="worktree"]').filter({ hasText: 'status-wt' })
+    const name = row.locator('[data-state]')
     const icon = row.locator('.sidebar-row__icon')
     await row.click()
     await expectPaneVisible(window, 'claude')
     await expectPaneText(window, 'claude', 'STATUS-REPLY')
     await focusPane(window, 'claude')
-    await expect(name).toHaveClass(/name-running/)
+    await expect(name).toHaveAttribute('data-state', 'running')
     await expect(row).not.toHaveClass(/sidebar-row--working/)
 
     await window.keyboard.press('w')
@@ -44,49 +44,49 @@ test('a worktree shows working, blocked and done from the status reports of its 
 
     await window.keyboard.press('t')
     await expectPaneText(window, 'claude', 'TASK-SENT')
-    await expect(name).not.toHaveClass(/name-attention/)
+    await expect(name).not.toHaveAttribute('data-state', 'attention')
     await expect(row).toHaveClass(/sidebar-row--working/)
 
     await window.keyboard.press('b')
-    await expect(name).toHaveClass(/name-attention/)
+    await expect(name).toHaveAttribute('data-state', 'attention')
     await expect(row).not.toHaveClass(/sidebar-row--working/)
 
     // `blocked` stays through a visit: looking at a question does not answer it.
     await workspaceRow(window, 'frontend').click()
-    await expect(row).not.toHaveClass(/sidebar-row--selected/)
+    await expect(row).not.toHaveAttribute('aria-current', 'true')
     const yellow = await name.evaluate((el) => getComputedStyle(el).color)
     await row.click()
-    await expect(row).toHaveClass(/sidebar-row--selected/)
+    await expect(row).toHaveAttribute('aria-current', 'true')
     await expectPaneVisible(window, 'claude')
-    await expect(name).toHaveClass(/name-attention/)
+    await expect(name).toHaveAttribute('data-state', 'attention')
     await expect(name).toHaveCSS('color', yellow)
 
     // `done` that lands while the workspace is selected has already been seen.
     await focusPane(window, 'claude')
     await window.keyboard.press('d')
-    await expect(name).toHaveClass(/name-running/)
+    await expect(name).toHaveAttribute('data-state', 'running')
     await expect(row).not.toHaveClass(/sidebar-row--working/)
 
     const runningColour = await name.evaluate((el) => getComputedStyle(el).color)
     await workspaceRow(window, 'frontend').click()
-    await expect(row).not.toHaveClass(/sidebar-row--selected/)
+    await expect(row).not.toHaveAttribute('aria-current', 'true')
     await window.evaluate(
       (key) => (window as unknown as { steward: { terminals: { write(key: string, data: string): void } } }).steward.terminals.write(key, 'd'),
       sessionKey('status-wt', 'claude'),
     )
-    await expect(name).toHaveClass(/name-done/)
+    await expect(name).toHaveAttribute('data-state', 'done')
     await expect(name).toHaveCSS('color', runningColour)
     await expect(row).not.toHaveClass(/sidebar-row--working/)
     await row.click()
-    await expect(name).toHaveClass(/name-running/)
+    await expect(name).toHaveAttribute('data-state', 'running')
 
     // Claude quit inside the pane's login shell, so the pty lives on and only `clear` says so.
     await expectPaneVisible(window, 'claude')
     await focusPane(window, 'claude')
     await window.keyboard.press('b')
-    await expect(name).toHaveClass(/name-attention/)
+    await expect(name).toHaveAttribute('data-state', 'attention')
     await window.keyboard.press('x')
-    await expect(name).toHaveClass(/name-running/)
+    await expect(name).toHaveAttribute('data-state', 'running')
   } finally {
     await close()
     rmSync(root, { recursive: true, force: true })

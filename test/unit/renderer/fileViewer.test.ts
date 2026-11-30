@@ -19,6 +19,7 @@ import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { PullRequestMap } from '../../../src/shared/worktreePullRequest.ts'
 import { fakeGuests } from '../helpers/fakeGuest.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
+import { getAllByRole, getByRole, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 import { sleep, until } from '../helpers/wait.ts'
 import { markdownResourceURL } from '../../../src/shared/markdownResourceURL.ts'
 import { MarkdownPreviewView } from '../../../src/renderer/markdownPreview.ts'
@@ -307,24 +308,42 @@ function tickPastDiffDebounce(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, DIFF_RELOAD_DEBOUNCE_MS + 50))
 }
 
-function titles(view: FileViewerView): string[] {
-  return [...view.el.querySelectorAll('.tab__title')].map((el) => el.textContent ?? '')
+function tablist(view: FileViewerView): HTMLElement {
+  return getByRole(view.el, 'tablist')
 }
 
-function textOf(view: FileViewerView, selector: string): string | null {
-  return view.el.querySelector(selector)?.textContent ?? null
+function titles(view: FileViewerView): string[] {
+  return queryAllByRole(tablist(view), 'tab').map((el) => el.textContent ?? '')
+}
+
+function messageTitle(view: FileViewerView): string | null {
+  return queryByRole(view.el, 'heading')?.textContent ?? null
+}
+
+/** The line under the message's title. */
+function messageDetail(view: FileViewerView): string | null {
+  return queryByRole(view.el, 'heading')?.nextElementSibling?.textContent ?? null
+}
+
+function alertTitle(view: FileViewerView): string | null {
+  return (view.el.querySelector('[role="alertdialog"]') === null ? null : nameOf(getByRole(view.el, 'alertdialog')))
 }
 
 function alertButtons(view: FileViewerView): string[] {
-  return [...view.el.querySelectorAll('.viewer-alert__button')].map((el) => el.textContent ?? '')
+  const dialog = queryByRole(view.el, 'alertdialog')
+  return dialog === null ? [] : queryAllByRole(dialog, 'button').map((el) => el.textContent ?? '')
 }
 
-function click(view: FileViewerView, selector: string, label?: string): void {
-  const target = [...view.el.querySelectorAll(selector)].find(
-    (el) => label === undefined || el.textContent === label,
-  )
-  if (!(target instanceof HTMLElement)) throw new Error(`no ${selector}${label === undefined ? '' : ` "${label}"`}`)
-  target.click()
+function clickAlertButton(view: FileViewerView, label: string): void {
+  getByRole(getByRole(view.el, 'alertdialog'), 'button', { name: label }).click()
+}
+
+function closeFirstTab(view: FileViewerView): void {
+  getAllByRole(tablist(view), 'button', { name: /^Close / })[0]!.click()
+}
+
+function dirtyDot(view: FileViewerView): HTMLElement | null {
+  return queryAllByRole(view.el, 'img', { name: 'Unsaved changes' })[0] ?? null
 }
 
 /**
@@ -348,9 +367,9 @@ describe('FileViewerView routing', () => {
     const h = open()
     h.view.show(workspace())
     await tick()
-    expect(h.view.el.querySelector('.tab-bar')).not.toBeNull()
-    expect(textOf(h.view, '.viewer-message__title')).toBe('No File Selected')
-    expect(textOf(h.view, '.viewer-message__detail')).toBe('Pick a file from the browser to open it here.')
+    expect(queryByRole(h.view.el, 'tablist')).not.toBeNull()
+    expect(messageTitle(h.view)).toBe('No File Selected')
+    expect(messageDetail(h.view)).toBe('Pick a file from the browser to open it here.')
   })
 
   it('shows the editor for a text file, and hands it the document', async () => {
@@ -371,8 +390,8 @@ describe('FileViewerView routing', () => {
     h.view.show(workspace())
     h.view.open('/root/pkg')
     await tick()
-    expect(textOf(h.view, '.viewer-message__title')).toBe('Folder Selected')
-    expect(textOf(h.view, '.viewer-message__detail')).toBe('pkg is a folder — pick a file to preview.')
+    expect(messageTitle(h.view)).toBe('Folder Selected')
+    expect(messageDetail(h.view)).toBe('pkg is a folder — pick a file to preview.')
   })
 
   it('quotes both sizes on the too-large notice, decodes nothing, and offers Reveal in Finder', async () => {
@@ -380,12 +399,12 @@ describe('FileViewerView routing', () => {
     h.view.show(workspace())
     h.view.open('/root/big.bin')
     await tick()
-    expect(textOf(h.view, '.viewer-message__title')).toBe('File Too Large')
-    expect(textOf(h.view, '.viewer-message__detail')).toBe(
+    expect(messageTitle(h.view)).toBe('File Too Large')
+    expect(messageDetail(h.view)).toBe(
       'big.bin is 209.7 MB, over the 104.9 MB editor limit, so it isn’t opened here to avoid running out of memory.',
     )
     expect(h.bytesCalls).toEqual([])
-    click(h.view, '.viewer-action')
+    getByRole(h.view.el, 'button', { name: 'Reveal in Finder' }).click()
     expect(h.revealCalls).toEqual([['w1', '/root/big.bin']])
   })
 
@@ -394,8 +413,8 @@ describe('FileViewerView routing', () => {
     h.view.show(workspace())
     h.view.open('/root/a.zip')
     await tick()
-    expect(textOf(h.view, '.viewer-message__title')).toBe('Open Externally')
-    click(h.view, '.viewer-action')
+    expect(messageTitle(h.view)).toBe('Open Externally')
+    getByRole(h.view.el, 'button', { name: 'Reveal in Finder' }).click()
     expect(h.revealCalls).toEqual([['w1', '/root/a.zip']])
   })
 })
@@ -493,14 +512,14 @@ describe('FileViewerView image and PDF previews', () => {
     h.view.show(workspace())
     h.view.open('/root/a.png')
     await tick()
-    expect(textOf(h.view, '.viewer-message__title')).toBe('Can’t Read This File')
-    click(h.view, '.viewer-action')
+    expect(messageTitle(h.view)).toBe('Can’t Read This File')
+    getByRole(h.view.el, 'button', { name: 'Reveal in Finder' }).click()
     expect(h.revealCalls).toEqual([['w1', '/root/a.png']])
 
     // The notice replaced the pane's own element, so the pane has to take the notice away with it.
     h.view.openPinned('/root/b.ts')
     await tick()
-    expect(h.view.el.querySelector('.viewer-message__title')).toBeNull()
+    expect(queryByRole(h.view.el, 'heading')).toBeNull()
   })
 
   it('revokes the blob url on dispose', async () => {
@@ -580,18 +599,18 @@ describe('FileViewerView loading', () => {
     h.view.open('/root/slow.ts')
     await vi.advanceTimersByTimeAsync(0)
 
-    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
-    expect(h.view.el.querySelector('.viewer-spinner')).toBeNull()
+    expect(queryByRole(h.view.el, 'status')).not.toBeNull()
+    expect(queryByRole(h.view.el, 'progressbar')).toBeNull()
 
     await vi.advanceTimersByTimeAsync(SPINNER_DELAY_MS - 1)
-    expect(h.view.el.querySelector('.viewer-spinner')).toBeNull()
+    expect(queryByRole(h.view.el, 'progressbar')).toBeNull()
 
     await vi.advanceTimersByTimeAsync(1)
-    expect(h.view.el.querySelector('.viewer-spinner')).not.toBeNull()
+    expect(queryByRole(h.view.el, 'progressbar')).not.toBeNull()
 
     pending.resolve?.({ kind: 'text', text: 'done' })
     await vi.advanceTimersByTimeAsync(0)
-    expect(h.view.el.querySelector('.viewer-loading')).toBeNull()
+    expect(queryByRole(h.view.el, 'status')).toBeNull()
   })
 
   // A change signal re-renders while a file is still loading. Rebuilding the pane there would
@@ -606,10 +625,10 @@ describe('FileViewerView loading', () => {
     await vi.advanceTimersByTimeAsync(SPINNER_DELAY_MS - 50)
     h.fireChanged('w1', { paths: ['/root/other.ts'], treeChanged: false, statusChanged: true, refsChanged: false })
     await vi.advanceTimersByTimeAsync(0)
-    expect(h.view.el.querySelector('.viewer-spinner')).toBeNull()
+    expect(queryByRole(h.view.el, 'progressbar')).toBeNull()
 
     await vi.advanceTimersByTimeAsync(50)
-    expect(h.view.el.querySelector('.viewer-spinner')).not.toBeNull()
+    expect(queryByRole(h.view.el, 'progressbar')).not.toBeNull()
   })
 
   it('drops the pending spinner when the pane goes away', async () => {
@@ -618,11 +637,11 @@ describe('FileViewerView loading', () => {
     h.view.show(workspace())
     h.view.open('/root/slow.ts')
     await vi.advanceTimersByTimeAsync(0)
-    const pane = h.view.el.querySelector('.viewer-loading')
+    const pane = queryByRole(h.view.el, 'status')
 
     h.view.dispose()
     await vi.advanceTimersByTimeAsync(SPINNER_DELAY_MS)
-    expect(pane?.querySelector('.viewer-spinner')).toBeNull()
+    expect(pane?.querySelector('[role="progressbar"]')).toBeNull()
   })
 })
 
@@ -633,12 +652,12 @@ describe('FileViewerView live stat', () => {
     h.view.show(workspace())
     h.view.open('/root/a.ts')
     await tick()
-    expect(h.view.el.querySelector('.viewer-message__title')).toBeNull()
+    expect(queryByRole(h.view.el, 'heading')).toBeNull()
 
     kinds['/root/a.ts'] = 'missing'
     h.fireChanged('w1', { paths: ['/root/a.ts'], treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
-    expect(textOf(h.view, '.viewer-message__title')).toBe('No File Selected')
+    expect(messageTitle(h.view)).toBe('No File Selected')
     // The tab is still open — it is the preview that fell away.
     expect(titles(h.view)).toEqual(['a.ts'])
   })
@@ -653,7 +672,7 @@ describe('FileViewerView live stat', () => {
     kinds['/root/a.ts'] = 'missing'
     h.fireChanged('other', { paths: ['/root/a.ts'], treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
-    expect(h.view.el.querySelector('.viewer-message__title')).toBeNull()
+    expect(queryByRole(h.view.el, 'heading')).toBeNull()
   })
 
   it('does not carry one tab’s stat over to the next', async () => {
@@ -665,11 +684,11 @@ describe('FileViewerView live stat', () => {
     h.view.show(workspace())
     h.view.openPinned('/root/a.ts')
     await tick()
-    expect(h.view.el.querySelector('.viewer-message__title')).toBeNull()
+    expect(queryByRole(h.view.el, 'heading')).toBeNull()
 
     h.view.openPinned('/root/gone.ts')
     await tick()
-    expect(textOf(h.view, '.viewer-message__title')).toBe('No File Selected')
+    expect(messageTitle(h.view)).toBe('No File Selected')
   })
 })
 
@@ -679,11 +698,11 @@ describe('FileViewerView tab strip', () => {
     h.view.show(workspace())
     h.view.open('/root/a.ts')
     await tick()
-    expect(h.view.el.querySelector('.tab')?.classList.contains('tab--preview')).toBe(true)
+    expect(queryByRole(tablist(h.view), 'tab')?.classList.contains('tab--preview')).toBe(true)
 
     h.view.openPinned('/root/a.ts')
     await tick()
-    expect(h.view.el.querySelector('.tab')?.classList.contains('tab--preview')).toBe(false)
+    expect(queryByRole(tablist(h.view), 'tab')?.classList.contains('tab--preview')).toBe(false)
   })
 
   it('shows a dot only while the document is dirty', async () => {
@@ -691,15 +710,15 @@ describe('FileViewerView tab strip', () => {
     h.view.show(workspace())
     h.view.openPinned('/root/a.ts')
     await tick()
-    expect(h.view.el.querySelector('.tab__dot')).toBeNull()
+    expect(dirtyDot(h.view)).toBeNull()
 
     edit(h, 'one\n')
     await tick()
-    expect(h.view.el.querySelector('.tab__dot')).not.toBeNull()
+    expect(dirtyDot(h.view)).not.toBeNull()
 
     edit(h, 'one')
     await tick()
-    expect(h.view.el.querySelector('.tab__dot')).toBeNull()
+    expect(dirtyDot(h.view)).toBeNull()
   })
 
   it('disambiguates two tabs that share a base name', async () => {
@@ -721,7 +740,7 @@ describe('FileViewerView tab strip', () => {
     h.view.show(workspace())
     h.view.openPinned('/root/a.ts')
     await tick()
-    click(h.view, '.tab__close')
+    closeFirstTab(h.view)
     await tick()
     expect(titles(h.view)).toEqual([])
   })
@@ -947,7 +966,7 @@ describe('FileViewerView saving', () => {
     h.fire('menu:save')
     await tick()
     expect(h.saves).toEqual([{ path: '/root/a.ts', text: 'one\ntwo', force: false }])
-    expect(h.view.el.querySelector('.tab__dot')).toBeNull()
+    expect(dirtyDot(h.view)).toBeNull()
   })
 
   it('asks before overwriting a file that changed on disk', async () => {
@@ -962,14 +981,14 @@ describe('FileViewerView saving', () => {
 
     h.fire('menu:save')
     await tick()
-    expect(textOf(h.view, '.viewer-alert__title')).toBe('“a.ts” changed on disk')
+    expect(alertTitle(h.view)).toBe('“a.ts” changed on disk')
     expect(alertButtons(h.view)).toEqual(['Overwrite', 'Keep Disk Version', 'Cancel'])
 
-    click(h.view, '.viewer-alert__button', 'Overwrite')
+    clickAlertButton(h.view, 'Overwrite')
     await tick()
     expect(h.saves.at(-1)).toEqual({ path: '/root/a.ts', text: 'mine', force: true })
-    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
-    expect(h.view.el.querySelector('.tab__dot')).toBeNull()
+    expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
+    expect(dirtyDot(h.view)).toBeNull()
   })
 
   it('takes the disk version when the conflict alert says to', async () => {
@@ -983,10 +1002,10 @@ describe('FileViewerView saving', () => {
     h.fire('menu:save')
     await tick()
     reads['/root/a.ts'] = { kind: 'text', text: 'theirs' }
-    click(h.view, '.viewer-alert__button', 'Keep Disk Version')
+    clickAlertButton(h.view, 'Keep Disk Version')
     await tick()
     expect(h.editors[0]?.shown?.text).toBe('theirs')
-    expect(h.view.el.querySelector('.tab__dot')).toBeNull()
+    expect(dirtyDot(h.view)).toBeNull()
     expect(h.saves).toHaveLength(1)
   })
 
@@ -1002,10 +1021,10 @@ describe('FileViewerView saving', () => {
 
     h.fire('menu:save')
     await tick()
-    click(h.view, '.viewer-alert__button', 'Cancel')
+    clickAlertButton(h.view, 'Cancel')
     await tick()
-    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
-    expect(h.view.el.querySelector('.tab__dot')).not.toBeNull()
+    expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
+    expect(dirtyDot(h.view)).not.toBeNull()
     expect(h.saves).toHaveLength(1)
   })
 
@@ -1021,16 +1040,16 @@ describe('FileViewerView saving', () => {
 
     h.fire('menu:save')
     await tick()
-    expect(textOf(h.view, '.viewer-alert__title')).toBe('Couldn’t save “a.ts”')
-    expect(textOf(h.view, '.viewer-alert__message')).toBe(
-      'Read-only file system. Your changes are still here, so you can fix the problem and save again.',
-    )
+    expect(alertTitle(h.view)).toBe('Couldn’t save “a.ts”')
+    expect(
+      queryByText(getByRole(h.view.el, 'alertdialog'), 'Read-only file system. Your changes are still here, so you can fix the problem and save again.'),
+    ).not.toBeNull()
     expect(alertButtons(h.view)).toEqual(['OK'])
 
-    click(h.view, '.viewer-alert__button', 'OK')
+    clickAlertButton(h.view, 'OK')
     await tick()
     expect(titles(h.view)).toEqual(['a.ts'])
-    expect(h.view.el.querySelector('.tab__dot')).not.toBeNull()
+    expect(dirtyDot(h.view)).not.toBeNull()
     expect(h.saves).toHaveLength(1)
   })
 
@@ -1042,12 +1061,12 @@ describe('FileViewerView saving', () => {
     edit(h, 'mine')
     await tick()
 
-    click(h.view, '.tab__close')
+    closeFirstTab(h.view)
     await tick()
-    expect(textOf(h.view, '.viewer-alert__title')).toBe('Do you want to save the changes you made to a.ts?')
+    expect(alertTitle(h.view)).toBe('Do you want to save the changes you made to a.ts?')
     expect(alertButtons(h.view)).toEqual(['Save', 'Don’t Save', 'Cancel'])
 
-    click(h.view, '.viewer-alert__button', 'Don’t Save')
+    clickAlertButton(h.view, 'Don’t Save')
     await tick()
     expect(titles(h.view)).toEqual([])
     expect(h.saves).toEqual([])
@@ -1063,7 +1082,7 @@ describe('FileViewerView saving', () => {
     await tick()
     edit(h, 'mine')
     await tick()
-    click(h.view, '.tab__close')
+    closeFirstTab(h.view)
     await tick()
 
     h.fire('menu:save')
@@ -1081,9 +1100,9 @@ describe('FileViewerView saving', () => {
     edit(h, 'mine')
     await tick()
 
-    click(h.view, '.tab__close')
+    closeFirstTab(h.view)
     await tick()
-    click(h.view, '.viewer-alert__button', 'Save')
+    clickAlertButton(h.view, 'Save')
     await tick()
     expect(h.saves).toEqual([{ path: '/root/a.ts', text: 'mine', force: false }])
     expect(titles(h.view)).toEqual([])
@@ -1112,9 +1131,9 @@ describe('FileViewerView saving', () => {
     edit(h, 'b edited')
     await tick()
 
-    const bTab = [...h.view.el.querySelectorAll('.tab')].find((el) => el.getAttribute('data-path') === '/root/b.ts')
+    const bTab = queryAllByRole(tablist(h.view), 'tab').find((el) => el.getAttribute('data-path') === '/root/b.ts')
     bTab?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    const closeAll = [...document.querySelectorAll('.file-tree-menu__item')].find(
+    const closeAll = queryAllByRole(document.body, 'menuitem').find(
       (el) => el.textContent === 'Close All',
     )
     if (!(closeAll instanceof HTMLElement)) throw new Error('no Close All')
@@ -1123,16 +1142,16 @@ describe('FileViewerView saving', () => {
 
     // The clean tab is gone already; the first dirty one is being asked about.
     expect(titles(h.view)).toEqual(['b.ts', 'c.ts'])
-    expect(textOf(h.view, '.viewer-alert__title')).toBe('Do you want to save the changes you made to b.ts?')
+    expect(alertTitle(h.view)).toBe('Do you want to save the changes you made to b.ts?')
 
-    click(h.view, '.viewer-alert__button', 'Don’t Save')
+    clickAlertButton(h.view, 'Don’t Save')
     await tick()
-    expect(textOf(h.view, '.viewer-alert__title')).toBe('Do you want to save the changes you made to c.ts?')
+    expect(alertTitle(h.view)).toBe('Do you want to save the changes you made to c.ts?')
 
-    click(h.view, '.viewer-alert__button', 'Don’t Save')
+    clickAlertButton(h.view, 'Don’t Save')
     await tick()
     expect(titles(h.view)).toEqual([])
-    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
   })
 
   it('stops the whole bulk close on one Cancel', async () => {
@@ -1148,19 +1167,19 @@ describe('FileViewerView saving', () => {
     edit(h, 'b edited')
     await tick()
 
-    const aTab = [...h.view.el.querySelectorAll('.tab')].find((el) => el.getAttribute('data-path') === '/root/a.ts')
+    const aTab = queryAllByRole(tablist(h.view), 'tab').find((el) => el.getAttribute('data-path') === '/root/a.ts')
     aTab?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    const closeAll = [...document.querySelectorAll('.file-tree-menu__item')].find(
+    const closeAll = queryAllByRole(document.body, 'menuitem').find(
       (el) => el.textContent === 'Close All',
     )
     if (!(closeAll instanceof HTMLElement)) throw new Error('no Close All')
     closeAll.click()
     await tick()
 
-    click(h.view, '.viewer-alert__button', 'Cancel')
+    clickAlertButton(h.view, 'Cancel')
     await tick()
     expect(titles(h.view)).toEqual(['a.ts', 'b.ts'])
-    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
   })
 
   it('closes the tab when the close-path conflict alert keeps the disk version', async () => {
@@ -1174,14 +1193,14 @@ describe('FileViewerView saving', () => {
     edit(h, 'mine')
     await tick()
 
-    click(h.view, '.tab__close')
+    closeFirstTab(h.view)
     await tick()
-    click(h.view, '.viewer-alert__button', 'Save')
+    clickAlertButton(h.view, 'Save')
     await tick()
-    click(h.view, '.viewer-alert__button', 'Keep Disk Version')
+    clickAlertButton(h.view, 'Keep Disk Version')
     await tick()
     expect(titles(h.view)).toEqual([])
-    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
   })
 
   // The close path's own conflict goes to a second alert, not the failure one, and one Cancel
@@ -1197,15 +1216,15 @@ describe('FileViewerView saving', () => {
     edit(h, 'mine')
     await tick()
 
-    click(h.view, '.tab__close')
+    closeFirstTab(h.view)
     await tick()
-    click(h.view, '.viewer-alert__button', 'Save')
+    clickAlertButton(h.view, 'Save')
     await tick()
-    expect(textOf(h.view, '.viewer-alert__title')).toBe('“a.ts” changed on disk')
+    expect(alertTitle(h.view)).toBe('“a.ts” changed on disk')
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await tick()
-    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
     expect(titles(h.view)).toEqual(['a.ts'])
   })
 })
@@ -1307,9 +1326,9 @@ describe('FileViewerView diff tabs', () => {
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
 
-    const tab = h.view.el.querySelector('.tab')
+    const tab = queryByRole(tablist(h.view), 'tab')
     tab?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    const copyPath = [...document.querySelectorAll('.file-tree-menu__item')].find(
+    const copyPath = queryAllByRole(document.body, 'menuitem').find(
       (el) => el.textContent === 'Copy Path',
     )
     if (!(copyPath instanceof HTMLElement)) throw new Error('no Copy Path')
@@ -1325,12 +1344,12 @@ describe('FileViewerView diff tabs', () => {
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
 
-    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(queryByRole(h.view.el, 'status')).not.toBeNull()
     expect(h.diffEditors[0]?.shown).toBeNull()
 
     pending.resolve(loadedDiff)
     await tick()
-    expect(h.view.el.querySelector('.viewer-loading')).toBeNull()
+    expect(queryByRole(h.view.el, 'status')).toBeNull()
     expect(h.diffEditors[0]?.shown?.modified.text).toBe('new')
   })
 
@@ -1351,7 +1370,7 @@ describe('FileViewerView diff tabs', () => {
 
     h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true, refsChanged: false })
     await tickPastDiffDebounce()
-    expect(h.view.el.querySelector('.viewer-loading')).toBeNull()
+    expect(queryByRole(h.view.el, 'status')).toBeNull()
     expect(h.diffEditors[0]?.shown?.original.text).toBe('old')
 
     second.resolve({ ...loadedDiff, original: { title: 'HEAD', text: 'older' } })
@@ -1404,7 +1423,7 @@ describe('FileViewerView diff tabs', () => {
 
     h.view.openDiff('src/a.ts', 'staged')
     await tick()
-    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(queryByRole(h.view.el, 'status')).not.toBeNull()
     expect(h.diffEditors[0]?.shown).toBeNull()
     expect(titles(h.view)).toEqual(['a.ts (staged)'])
   })
@@ -1421,7 +1440,7 @@ describe('FileViewerView diff tabs', () => {
     h.view.openDiff('src/b.ts', 'unstaged')
     await tick()
 
-    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(queryByRole(h.view.el, 'status')).not.toBeNull()
     expect(h.diffEditors[0]?.shown).toBeNull()
   })
 
@@ -1459,8 +1478,8 @@ describe('FileViewerView diff tabs', () => {
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
 
-    expect(textOf(h.view, '.viewer-message__title')).toBe('No Changes')
-    expect(textOf(h.view, '.viewer-message__detail')).toBe('a.ts has no unstaged changes.')
+    expect(messageTitle(h.view)).toBe('No Changes')
+    expect(messageDetail(h.view)).toBe('a.ts has no unstaged changes.')
     expect(h.diffCalls).toEqual([])
   })
 
@@ -1469,7 +1488,7 @@ describe('FileViewerView diff tabs', () => {
     h.view.show(workspace())
     h.view.openDiff('src/a.ts', 'staged')
     await tick()
-    expect(textOf(h.view, '.viewer-message__detail')).toBe('a.ts has no staged changes.')
+    expect(messageDetail(h.view)).toBe('a.ts has no staged changes.')
   })
 
   /** A failed status read reports empty groups too, so reading it as "no changes" would be a lie. */
@@ -1478,7 +1497,7 @@ describe('FileViewerView diff tabs', () => {
     h.view.show(workspace())
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
-    expect(textOf(h.view, '.viewer-message__title')).toBe('Diff Unavailable')
+    expect(messageTitle(h.view)).toBe('Diff Unavailable')
   })
 
   it('shows git’s own message when the diff fails, not a generic one', async () => {
@@ -1489,8 +1508,8 @@ describe('FileViewerView diff tabs', () => {
     h.view.show(workspace())
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
-    expect(textOf(h.view, '.viewer-message__title')).toBe('Diff Unavailable')
-    expect(textOf(h.view, '.viewer-message__detail')).toBe('fatal: bad object HEAD')
+    expect(messageTitle(h.view)).toBe('Diff Unavailable')
+    expect(messageDetail(h.view)).toBe('fatal: bad object HEAD')
   })
 
   it('names the file in the binary and too-large states', async () => {
@@ -1498,14 +1517,14 @@ describe('FileViewerView diff tabs', () => {
     binary.view.show(workspace())
     binary.view.openDiff('src/a.ts', 'unstaged')
     await tick()
-    expect(textOf(binary.view, '.viewer-message__title')).toBe('Binary File')
-    expect(textOf(binary.view, '.viewer-message__detail')).toContain('a.ts')
+    expect(messageTitle(binary.view)).toBe('Binary File')
+    expect(messageDetail(binary.view)).toContain('a.ts')
 
     const big = open({ status: oneUnstaged, diff: () => Promise.resolve({ kind: 'tooLarge' }) })
     big.view.show(workspace())
     big.view.openDiff('src/a.ts', 'unstaged')
     await tick()
-    expect(textOf(big.view, '.viewer-message__title')).toBe('Diff Too Large')
+    expect(messageTitle(big.view)).toBe('Diff Too Large')
   })
 
   it('closes without a prompt — a diff is never dirty — and lets the models go', async () => {
@@ -1515,9 +1534,9 @@ describe('FileViewerView diff tabs', () => {
     await tick()
     expect(h.diffEditors[0]?.shown).not.toBeNull()
 
-    click(h.view, '.tab__close')
+    closeFirstTab(h.view)
     await tick()
-    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
     expect(titles(h.view)).toEqual([])
     expect(h.diffEditors[0]?.shown).toBeNull()
   })
@@ -1598,7 +1617,7 @@ describe('FileViewerView diff reads that land too late', () => {
 
     first.resolve(loadedDiff)
     await tick()
-    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(queryByRole(h.view.el, 'status')).not.toBeNull()
     expect(h.diffEditors[0]?.shown).toBeNull()
 
     second.resolve({ ...loadedDiff, modified: { title: 'worktree', text: 'b' } })
@@ -1648,7 +1667,7 @@ describe('FileViewerView diff reads that land too late', () => {
 
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
-    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(queryByRole(h.view.el, 'status')).not.toBeNull()
     expect(h.diffEditors[0]?.shown).toBeNull()
 
     second.resolve({ ...loadedDiff, original: { title: 'HEAD', text: 'fresh' } })
@@ -1672,7 +1691,7 @@ describe('FileViewerView diff reads that land too late', () => {
     h.view.show(workspace('w1'))
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
-    expect(h.view.el.querySelector('.viewer-loading')).not.toBeNull()
+    expect(queryByRole(h.view.el, 'status')).not.toBeNull()
     expect(h.diffEditors[0]?.shown).toBeNull()
   })
 })
@@ -1760,15 +1779,15 @@ describe('FileViewerView Browser and Pull Request views', () => {
   }
 
   function chip(view: FileViewerView, kind: 'browser' | 'pullRequest'): HTMLElement | null {
-    return view.el.querySelector(`.special-tab[data-special="${kind}"]`)
+    return queryByRole(view.el, 'tab', { name: kind === 'browser' ? 'Browser' : 'Pull Request' })
   }
 
   function pickers(paneEl: HTMLElement): (string | null)[] {
-    return [...paneEl.querySelectorAll('.browser-pane__menu')].map((el) => el.getAttribute('aria-label'))
+    return [...paneEl.querySelectorAll('[aria-haspopup="menu"]')].map((el) => el.getAttribute('aria-label'))
   }
 
   function shownPane(view: FileViewerView): HTMLElement | null {
-    return view.el.querySelector('.browser-pane:not([hidden])')
+    return queryAllByRole(view.el, 'region', { name: /^(Browser|Pull Request)$/ }).find((pane) => !pane.hidden) ?? null
   }
 
   function bodyHidden(view: FileViewerView): boolean {
@@ -1793,7 +1812,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
     expect(h.view.specialTab).toBe('browser')
     expect(bodyHidden(h.view)).toBe(true)
     expect(shownPane(h.view)).not.toBeNull()
-    expect(chip(h.view, 'browser')!.classList.contains('special-tab--active')).toBe(true)
+    expect(chip(h.view, 'browser')!.getAttribute('aria-selected') === 'true').toBe(true)
     expect(guests).toHaveLength(1)
     expect(guests[0]!.calls).toEqual(['load http://localhost:3000/'])
   })
@@ -1810,7 +1829,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
       () => h.view.open('/root/a.ts'),
       () => h.view.openPinned('/root/b.ts'),
       () => h.view.openDiff('a.ts', 'unstaged'),
-      () => click(h.view, '.tab[data-path="/root/a.ts"]'),
+      () => getByRole(tablist(h.view), 'tab', { name: 'a.ts' }).click(),
     ]) {
       h.view.showSpecial('browser')
       expect(h.view.specialTab).toBe('browser')
@@ -1820,7 +1839,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
     }
 
     h.view.showSpecial('browser')
-    click(h.view, '.tab[data-path="/root/b.ts"] .tab__close')
+    getByRole(h.view.el, 'button', { name: 'Close b.ts' }).click()
     await tick()
     expect(titles(h.view)).not.toContain('b.ts')
     expect(h.view.specialTab).toBe('browser')
@@ -1832,7 +1851,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
     h.view.openPinned('/root/a.ts')
     await tick()
     h.view.showSpecial('browser')
-    expect(h.view.el.querySelector('.tab--active')).toBeNull()
+    expect(tablist(h.view).querySelector('[aria-selected="true"]')).toBeNull()
   })
 
   it('does nothing to a special view on ⌘W, which falls through to the window', async () => {
@@ -1853,7 +1872,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
     const { h } = withBrowser({ pullRequests: feed })
     h.view.show(workspace())
     expect(chip(h.view, 'pullRequest')).not.toBeNull()
-    expect([...h.view.el.querySelectorAll('.special-tab')].map((el) => el.getAttribute('data-special'))).toEqual([
+    expect(queryAllByRole(h.view.el, 'tab').map((el) => el.getAttribute('data-special'))).toEqual([
       'pullRequest',
       'browser',
     ])
@@ -2080,7 +2099,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
     h.view.showSpecial('browser')
     const controller = h.view.browserSession('w1').browser.controller
     controller.load('file:///etc/hosts')
-    expect(shownPane(h.view)!.querySelector('.browser-pane__failure-title')?.textContent).toBe('Not a Valid Address')
+    expect(getByRole(shownPane(h.view)!, 'heading').textContent).toBe('Not a Valid Address')
     h.view.open('/root/a.ts')
     expect(controller.addressError).toBeNull()
   })
@@ -2096,14 +2115,14 @@ describe('FileViewerView Browser and Pull Request views', () => {
     h.fire('menu:save')
     await tick()
     expect(h.saves).toEqual([])
-    expect(h.view.el.querySelector('.tab__dot')).not.toBeNull()
+    expect(dirtyDot(h.view)).not.toBeNull()
   })
 
   it('takes ⌘L only with ⌘ alone, not a plain l or ⌘ with another modifier', async () => {
     const { h } = withBrowser()
     h.view.show({ ...workspace(), browserURL: 'http://localhost:3000' })
     h.view.showSpecial('browser')
-    const input = shownPane(h.view)!.querySelector('.browser-pane__address') as HTMLInputElement
+    const input = getByRole(shownPane(h.view)!, 'textbox', { name: 'Address' }) as HTMLInputElement
     for (const modifiers of [{}, { metaKey: true, ctrlKey: true }, { metaKey: true, altKey: true }, { metaKey: true, shiftKey: true }]) {
       const event = new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true, ...modifiers })
       document.dispatchEvent(event)
@@ -2116,7 +2135,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
     const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
     h.view.show({ ...workspace(), browserURL: 'http://localhost:3000' })
     h.view.showSpecial('browser')
-    const input = shownPane(h.view)!.querySelector('.browser-pane__address') as HTMLInputElement
+    const input = getByRole(shownPane(h.view)!, 'textbox', { name: 'Address' }) as HTMLInputElement
 
     h.fire('menu:focusAddressBar')
     expect(document.activeElement).toBe(input)
@@ -2132,7 +2151,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
     const { h } = withBrowser()
     h.view.show({ ...workspace(), browserURL: 'http://localhost:3000' })
     h.view.showSpecial('browser')
-    const input = shownPane(h.view)!.querySelector('.browser-pane__address') as HTMLInputElement
+    const input = getByRole(shownPane(h.view)!, 'textbox', { name: 'Address' }) as HTMLInputElement
     const press = (): KeyboardEvent => {
       const event = new KeyboardEvent('keydown', { key: 'l', metaKey: true, bubbles: true, cancelable: true })
       document.dispatchEvent(event)
@@ -2173,8 +2192,8 @@ describe('FileViewerView markdown preview', () => {
     return h
   }
 
-  const toggle = (view: FileViewerView): HTMLElement | null => view.el.querySelector('[data-testid="markdown-preview-toggle"]')
-  const frame = (view: FileViewerView): HTMLIFrameElement | null => view.el.querySelector('.markdown-preview__frame')
+  const toggle = (view: FileViewerView): HTMLElement | null => queryByRole(view.el, 'button', { name: 'Preview Markdown' })
+  const frame = (view: FileViewerView): HTMLIFrameElement | null => view.el.querySelector('iframe[title="Markdown preview"]')
   const frameText = (view: FileViewerView): string => frame(view)?.contentDocument?.body?.textContent ?? ''
 
   async function turnOn(h: Harness): Promise<void> {
@@ -2243,7 +2262,7 @@ describe('FileViewerView markdown preview', () => {
     expect(chip.title).toBe('Hide the rendered markdown preview')
     const split = h.view.el.querySelector('.viewer-body > .splitter--columns')!
     expect(split.firstElementChild).toBe(editor.el)
-    expect(split.lastElementChild?.querySelector('.markdown-preview__frame')).toBe(frame(h.view))
+    expect(split.lastElementChild?.querySelector('iframe[title="Markdown preview"]')).toBe(frame(h.view))
     expect(frame(h.view)!.getAttribute('sandbox')).toBe('allow-same-origin')
     expect(editor.shown?.path).toBe(README)
 
@@ -2279,7 +2298,7 @@ describe('FileViewerView markdown preview', () => {
       activeURL: README,
     })
 
-    click(h.view, '.tab--active .tab__close')
+    getByRole(tablist(h.view).querySelector<HTMLElement>('[aria-selected="true"]')!, 'button').click()
     await tick()
     h.view.openPinned(README)
     await tick()
@@ -2416,19 +2435,19 @@ describe('the unsaved buffers main asks about', () => {
     const pending = h.view.saveDocuments([{ path: '/root/a.ts', name: 'a.ts', workspaceID: 'w1' }])
     await tick()
     // `a.ts` belongs to `w1`, and `w2` is on screen, so the title says whose file it is.
-    expect(textOf(h.view, '.viewer-alert__title')).toBe('“a.ts” in “frontend” changed on disk')
-    click(h.view, '.viewer-alert__button', 'Overwrite')
+    expect(alertTitle(h.view)).toBe('“a.ts” in “frontend” changed on disk')
+    clickAlertButton(h.view, 'Overwrite')
     expect(await pending).toEqual({ cancelled: false, failed: [] })
     expect(h.saves.at(-1)).toEqual({ path: '/root/a.ts', text: 'one+', force: true })
-    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
   })
 
   it('names no workspace for a conflict in the workspace on screen', async () => {
     const h = await twoDirtyStores(() => ({ outcome: 'conflict' }))
     const pending = h.view.saveDocuments([{ path: '/root/b.ts', name: 'b.ts', workspaceID: 'w2' }])
     await tick()
-    expect(textOf(h.view, '.viewer-alert__title')).toBe('“b.ts” changed on disk')
-    click(h.view, '.viewer-alert__button', 'Cancel')
+    expect(alertTitle(h.view)).toBe('“b.ts” changed on disk')
+    clickAlertButton(h.view, 'Cancel')
     await pending
   })
 
@@ -2436,15 +2455,15 @@ describe('the unsaved buffers main asks about', () => {
     const h = await twoDirtyStores(() => ({ outcome: 'conflict' }))
     const cancelled = h.view.saveDocuments(h.view.dirtyDocuments(null))
     await tick()
-    click(h.view, '.viewer-alert__button', 'Cancel')
+    clickAlertButton(h.view, 'Cancel')
     expect(await cancelled).toEqual({ cancelled: true, failed: [] })
     expect(h.saves).toHaveLength(1)
 
     const kept = h.view.saveDocuments(h.view.dirtyDocuments(null))
     await tick()
-    click(h.view, '.viewer-alert__button', 'Keep Disk Version')
+    clickAlertButton(h.view, 'Keep Disk Version')
     await tick()
-    click(h.view, '.viewer-alert__button', 'Keep Disk Version')
+    clickAlertButton(h.view, 'Keep Disk Version')
     expect(await kept).toEqual({ cancelled: false, failed: [] })
     expect(h.saves.every((save) => !save.force)).toBe(true)
   })
@@ -2477,14 +2496,14 @@ describe('the unsaved buffers main asks about', () => {
     const h = open({ reads })
     h.view.show(workspace('w1'))
     h.view.show(workspace('w2'))
-    expect(h.view.el.querySelectorAll('.browser-pane')).toHaveLength(4)
+    expect(queryAllByRole(h.view.el, 'region', { name: /^(Browser|Pull Request)$/ })).toHaveLength(4)
 
     h.view.evict('w1')
 
-    expect(h.view.el.querySelectorAll('.browser-pane')).toHaveLength(2)
+    expect(queryAllByRole(h.view.el, 'region', { name: /^(Browser|Pull Request)$/ })).toHaveLength(2)
     // A workspace of the same id added again gets fresh panes, not the disposed ones.
     h.view.show(workspace('w1'))
-    expect(h.view.el.querySelectorAll('.browser-pane')).toHaveLength(4)
+    expect(queryAllByRole(h.view.el, 'region', { name: /^(Browser|Pull Request)$/ })).toHaveLength(4)
   })
 
   it('evict of the workspace on screen empties the viewer and forgets its buffers', async () => {
@@ -2493,7 +2512,7 @@ describe('the unsaved buffers main asks about', () => {
     h.view.evict('w2')
 
     expect(h.view.dirtyDocuments(null)).toEqual([{ path: '/root/a.ts', name: 'a.ts', workspaceID: 'w1' }])
-    expect(h.view.el.querySelector('.tab')).toBeNull()
+    expect(queryByRole(tablist(h.view), 'tab')).toBeNull()
     // Back to `w1`: its own buffer survived the eviction of the other workspace.
     h.view.show({ ...workspace('w1'), name: 'frontend' })
     expect(h.view.dirtyDocuments(['w1'])).toEqual([{ path: '/root/a.ts', name: 'a.ts', workspaceID: 'w1' }])
@@ -2505,6 +2524,6 @@ describe('the unsaved buffers main asks about', () => {
     await tick()
     h.view.show(workspace('w1'))
     expect(await pending).toEqual({ cancelled: true, failed: [] })
-    expect(h.view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
   })
 })

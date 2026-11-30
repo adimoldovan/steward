@@ -8,6 +8,7 @@ import {
   type RemoteListSource,
 } from '../../../src/renderer/remoteListPane.ts'
 import type { RemoteListRead } from '../../../src/shared/remoteList.ts'
+import { getByRole, getByText, queryAllByRole, queryByRole } from '../helpers/query.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -96,7 +97,7 @@ function harness(): Harness {
       },
       row: (item) => {
         const el = document.createElement('div')
-        el.className = 'test-row'
+        el.setAttribute('role', 'listitem')
         el.textContent = item
         return el
       },
@@ -107,8 +108,11 @@ function harness(): Harness {
 }
 
 const q = (view: RemoteListPaneView<string>, selector: string): HTMLElement | null => view.el.querySelector(selector)
-const rows = (view: RemoteListPaneView<string>): string[] => [...view.el.querySelectorAll('.test-row')].map((el) => el.textContent ?? '')
-const messageTitle = (view: RemoteListPaneView<string>): string | null => q(view, '.remote-list__message-title')?.textContent ?? null
+const rows = (view: RemoteListPaneView<string>): string[] => queryAllByRole(view.el, 'listitem').map((el) => el.textContent ?? '')
+const refreshButton = (view: RemoteListPaneView<string>): HTMLButtonElement | null =>
+  queryByRole(view.el, 'button', { name: /^Refresh / }) as HTMLButtonElement | null
+const browseButton = (view: RemoteListPaneView<string>): HTMLButtonElement | null =>
+  queryByRole(view.el, 'button', { name: 'Open things' }) as HTMLButtonElement | null
 
 describe('content states, in branch order', () => {
   it('shows the unconfigured message at once — before, not instead of, a blank not-loaded frame — and fetches nothing', () => {
@@ -120,12 +124,12 @@ describe('content states, in branch order', () => {
         presentation: { unconfiguredState: { icon: 'layers-dot', title: 'No Board', message: 'Set one.' } },
       }),
     )
-    expect(messageTitle(view)).toBe('No Board')
-    expect(q(view, '.remote-list__message-body')?.textContent).toBe('Set one.')
+    expect(getByText(view.el, 'No Board')).not.toBeNull()
+    expect(getByText(view.el, 'Set one.')).not.toBeNull()
     expect(q(view, '.codicon-layers-dot')).not.toBeNull()
     expect(fetches).toHaveLength(0)
     expect(q(view, '.remote-list__spinner')).toBeNull()
-    expect(q(view, '.remote-list__refresh')).toBeNull()
+    expect(refreshButton(view)).toBeNull()
   })
 
   it('leaves the content blank before the first read, with the spinner and a disabled refresh button', () => {
@@ -133,7 +137,7 @@ describe('content states, in branch order', () => {
     view.show(source())
     expect(q(view, '.remote-list__content')!.children).toHaveLength(0)
     expect(q(view, '.remote-list__spinner')).not.toBeNull()
-    expect((q(view, '.remote-list__refresh') as HTMLButtonElement).disabled).toBe(true)
+    expect(refreshButton(view)!.disabled).toBe(true)
   })
 
   it('shows the empty state for an empty list, with no count badge', async () => {
@@ -141,8 +145,8 @@ describe('content states, in branch order', () => {
     view.show(source())
     fetches[0]!.resolve({ status: 'ok', items: [] })
     await tick()
-    expect(messageTitle(view)).toBe('No Things')
-    expect(q(view, '.remote-list__count')).toBeNull()
+    expect(getByText(view.el, 'No Things')).not.toBeNull()
+    expect(queryByRole(view.el, 'status')).toBeNull()
     expect(q(view, '.remote-list__spinner')).toBeNull()
   })
 
@@ -152,8 +156,8 @@ describe('content states, in branch order', () => {
     fetches[0]!.resolve({ status: 'ok', items: ['one', 'two'] })
     await tick()
     expect(rows(view)).toEqual(['one', 'two'])
-    expect(q(view, '.remote-list__count')?.textContent).toBe('n=2')
-    expect((q(view, '.remote-list__refresh') as HTMLButtonElement).disabled).toBe(false)
+    expect(queryByRole(view.el, 'status')?.textContent).toBe('n=2')
+    expect(refreshButton(view)!.disabled).toBe(false)
   })
 
   it('shows the fixed unavailable title with the read’s own message', async () => {
@@ -161,8 +165,8 @@ describe('content states, in branch order', () => {
     view.show(source())
     fetches[0]!.resolve({ status: 'unavailable', message: "Couldn't run gh. Is the GitHub CLI installed?" })
     await tick()
-    expect(messageTitle(view)).toBe('Things Unavailable')
-    expect(q(view, '.remote-list__message-body')?.textContent).toBe("Couldn't run gh. Is the GitHub CLI installed?")
+    expect(getByText(view.el, 'Things Unavailable')).not.toBeNull()
+    expect(getByText(view.el, "Couldn't run gh. Is the GitHub CLI installed?")).not.toBeNull()
     expect(q(view, '.codicon-report')).not.toBeNull()
   })
 })
@@ -171,11 +175,11 @@ describe('the header', () => {
   it('names the refresh button by the noun, and the browse button by its help once a link resolves', async () => {
     const { view, browses, source } = harness()
     view.show(source())
-    expect(q(view, '.remote-list__refresh')?.title).toBe('Refresh things')
-    expect(q(view, '.remote-list__browse')).toBeNull()
+    expect(refreshButton(view)?.title).toBe('Refresh things')
+    expect(browseButton(view)).toBeNull()
     browses[0]!.resolve('https://github.com/o/r/issues')
     await tick()
-    const browse = q(view, '.remote-list__browse') as HTMLButtonElement
+    const browse = browseButton(view)!
     expect(browse.title).toBe('Open things')
     browse.click()
     expect(opened).toEqual(['https://github.com/o/r/issues'])
@@ -184,8 +188,8 @@ describe('the header', () => {
   it('shows the title and icon', () => {
     const { view, source } = harness()
     view.show(source())
-    expect(q(view, '.remote-list__title')?.textContent).toBe('Things')
-    expect(q(view, '.remote-list__header .codicon-issues')).not.toBeNull()
+    expect(getByRole(view.el, 'heading').textContent).toBe('Things')
+    expect(getByRole(view.el, 'heading').parentElement!.querySelector('.codicon-issues')).not.toBeNull()
   })
 })
 
@@ -195,9 +199,9 @@ describe('a rejected fetch', () => {
     view.show(source({ fetch: () => Promise.reject(new Error('bridge gone')) }))
     await tick()
     expect(q(view, '.remote-list__spinner')).toBeNull()
-    expect((q(view, '.remote-list__refresh') as HTMLButtonElement).disabled).toBe(false)
-    expect(messageTitle(view)).toBe('Things Unavailable')
-    expect(q(view, '.remote-list__message-body')?.textContent).toBe('bridge gone')
+    expect(refreshButton(view)!.disabled).toBe(false)
+    expect(getByText(view.el, 'Things Unavailable')).not.toBeNull()
+    expect(getByText(view.el, 'bridge gone')).not.toBeNull()
   })
 })
 
@@ -207,7 +211,7 @@ describe('refresh', () => {
     view.show(source())
     fetches[0]!.resolve({ status: 'ok', items: ['old'] })
     await tick()
-    ;(q(view, '.remote-list__refresh') as HTMLButtonElement).click()
+    ;refreshButton(view)!.click()
     expect(fetches).toHaveLength(2)
     expect(rows(view)).toEqual(['old'])
     expect(q(view, '.remote-list__spinner')).not.toBeNull()
@@ -296,7 +300,7 @@ describe('the cache', () => {
     clock.now += BROWSE_URL_FRESHNESS_MS - 1
     view.show(source())
     expect(browses).toHaveLength(1)
-    expect(q(view, '.remote-list__browse')).not.toBeNull()
+    expect(browseButton(view)).not.toBeNull()
 
     view.show(null)
     clock.now += 1
@@ -325,10 +329,10 @@ describe('an identity change', () => {
     fetches[0]!.resolve({ status: 'ok', items: [] })
     browses[0]!.resolve('https://github.com/o/r/issues')
     await tick()
-    expect(q(view, '.remote-list__browse')).not.toBeNull()
+    expect(browseButton(view)).not.toBeNull()
 
     view.show(source({ presentation: { identity: 'id-2' } }))
-    expect(q(view, '.remote-list__browse')).toBeNull()
+    expect(browseButton(view)).toBeNull()
 
     view.show(
       source({
@@ -339,7 +343,7 @@ describe('an identity change', () => {
     )
     browses[1]!.resolve('https://github.com/o/r/issues')
     await tick()
-    expect(q(view, '.remote-list__browse')).toBeNull()
+    expect(browseButton(view)).toBeNull()
   })
 
   it('resets everything: the old list goes, and the old read landing late is dropped', async () => {
@@ -352,7 +356,7 @@ describe('an identity change', () => {
     view.show(source({ presentation: { identity: 'id-2', title: 'Other' } }))
     expect(rows(view)).toEqual([])
     expect(q(view, '.remote-list__content')!.children).toHaveLength(0)
-    expect(q(view, '.remote-list__title')?.textContent).toBe('Other')
+    expect(getByRole(view.el, 'heading').textContent).toBe('Other')
     expect(fetches).toHaveLength(3)
     expect(browses).toHaveLength(2)
 
@@ -360,7 +364,7 @@ describe('an identity change', () => {
     fetches[1]!.resolve({ status: 'ok', items: ['stale'] })
     await tick()
     expect(rows(view)).toEqual([])
-    expect(q(view, '.remote-list__browse')).toBeNull()
+    expect(browseButton(view)).toBeNull()
 
     fetches[2]!.resolve({ status: 'ok', items: ['second'] })
     await tick()

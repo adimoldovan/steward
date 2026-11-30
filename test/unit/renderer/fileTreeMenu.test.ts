@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openContextMenu } from '../../../src/renderer/fileTreeMenu.ts'
+import { getAllByRole, getByRole, queryByRole } from '../helpers/query.ts'
 
 /**
  * Direct tests of `openContextMenu`'s own `disabled` handling — away from any caller-side guard
@@ -22,7 +23,7 @@ describe('openContextMenu', () => {
     const run = vi.fn()
     openContextMenu(contextMenuEvent(), [{ label: 'X', disabled: true, run }])
 
-    document.body.querySelector('.file-tree-menu__item')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    getByRole(document.body, 'menuitem', { name: 'X' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
     expect(run).not.toHaveBeenCalled()
   })
@@ -31,10 +32,10 @@ describe('openContextMenu', () => {
     const run = vi.fn()
     openContextMenu(contextMenuEvent(), [{ label: 'X', run }])
 
-    document.body.querySelector('.file-tree-menu__item')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    getByRole(document.body, 'menuitem', { name: 'X' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
     expect(run).toHaveBeenCalledTimes(1)
-    expect(document.body.querySelector('.file-tree-menu')).toBeNull()
+    expect(queryByRole(document.body, 'menu')).toBeNull()
   })
 
   it('marks a disabled item aria-disabled and tab-unreachable; an enabled one gets neither', () => {
@@ -42,7 +43,7 @@ describe('openContextMenu', () => {
       { label: 'A', disabled: true, run: () => {} },
       { label: 'B', run: () => {} },
     ])
-    const [a, b] = [...document.body.querySelectorAll('.file-tree-menu__item')]
+    const [a, b] = getAllByRole(document.body, 'menuitem')
 
     expect(a?.getAttribute('aria-disabled')).toBe('true')
     expect(a?.getAttribute('tabindex')).toBe('-1')
@@ -59,13 +60,13 @@ describe('openContextMenu', () => {
       { label: 'None', checked: false, run: () => {} },
     ])
 
-    const menu = document.body.querySelector('.file-tree-menu')!
+    const menu = getByRole(document.body, 'menu')
     expect([...menu.children].map((child) => child.getAttribute('role'))).toEqual([
       'menuitem',
       'separator',
       'menuitem',
     ])
-    const [work, none] = [...menu.querySelectorAll('.file-tree-menu__item')]
+    const [work, none] = getAllByRole(menu, 'menuitem')
     expect(work?.getAttribute('aria-checked')).toBe('true')
     expect(work?.querySelector('.codicon-check')).not.toBeNull()
     expect(none?.getAttribute('aria-checked')).toBe('false')
@@ -80,15 +81,14 @@ describe('openContextMenu', () => {
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
-    expect(document.body.querySelector('.file-tree-menu')).toBeNull()
+    expect(queryByRole(document.body, 'menu')).toBeNull()
   })
 
   it('hands the picking click to run, so an item can open a second menu at itself', () => {
     const run = vi.fn()
     openContextMenu(contextMenuEvent(), [{ label: 'Group', run }])
 
-    document.body
-      .querySelector('.file-tree-menu__item')!
+    getByRole(document.body, 'menuitem', { name: 'Group' })
       .dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 42, clientY: 7 }))
 
     expect(run.mock.calls[0]?.[0]).toMatchObject({ clientX: 42, clientY: 7 })

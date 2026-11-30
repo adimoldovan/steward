@@ -53,10 +53,9 @@ test('Rename through the sidebar writes the new name to workspaces.json', async 
     // No fixture row is named this, so the wait below cannot pass against the wrong row.
     const newName = 'renamed-via-e2e'
     await workspaceRow(window, 'billing-worker').click({ button: 'right' })
-    const menu = window.locator('.file-tree-menu__item')
-    await menu.filter({ hasText: 'Rename…' }).click()
+    await window.getByRole('menuitem', { name: 'Rename…' }).click()
 
-    const field = window.locator('.name-prompt__field')
+    const field = window.getByRole('dialog').getByRole('textbox')
     await field.fill(newName)
     await field.press('Enter')
 

@@ -29,16 +29,18 @@ test('Cmd+K lists the workspace commands, filters by typing, runs the highlighte
     await expect.poll(() => paneText(window, 'shell'), { timeout: 20_000 }).not.toMatch(/^\s*$/)
 
     await window.keyboard.press('Meta+K')
-    const palette = window.locator('.command-palette')
+    const palette = window.getByRole('dialog', { name: 'Command Palette' })
     await expect(palette).toBeVisible()
-    await expect(palette.locator('.command-palette__row-title')).toHaveText(['Print Marker'])
+    await expect(palette.getByRole('option')).toHaveCount(1)
+    await expect(palette.getByRole('option')).toHaveAccessibleName('Print Marker')
 
-    const field = palette.locator('.command-palette__field')
+    const field = palette.getByLabel('Search commands & files')
     await field.fill('nomatch-xyz')
-    await expect(palette.locator('.command-palette__empty')).toHaveText('No matching commands or files.')
+    await expect(palette.getByText('No matching commands or files.', { exact: true })).toBeVisible()
 
     await field.fill('Print')
-    await expect(palette.locator('.command-palette__row-title')).toHaveText(['Print Marker'])
+    await expect(palette.getByRole('option')).toHaveCount(1)
+    await expect(palette.getByRole('option')).toHaveAccessibleName('Print Marker')
     await field.press('Enter')
 
     await expect(palette).toBeHidden()
@@ -75,13 +77,14 @@ test('a file result opens and pins it, the same path as the file browser double-
     await expect.poll(() => paneText(window, 'shell'), { timeout: 20_000 }).not.toMatch(/^\s*$/)
 
     await window.keyboard.press('Meta+K')
-    const palette = window.locator('.command-palette')
-    await palette.locator('.command-palette__field').fill('notes')
-    await expect(palette.locator('.command-palette__row-title')).toHaveText(['notes.md'])
-    await palette.locator('.command-palette__field').press('Enter')
+    const palette = window.getByRole('dialog', { name: 'Command Palette' })
+    await palette.getByLabel('Search commands & files').fill('notes')
+    await expect(palette.getByRole('option')).toHaveCount(1)
+    await expect(palette.getByRole('option')).toHaveAccessibleName('notes.md')
+    await palette.getByLabel('Search commands & files').press('Enter')
 
     await expect(palette).toBeHidden()
-    const tab = window.locator('.tab', { hasText: 'notes.md' })
+    const tab = window.getByRole('tab', { name: 'notes.md' })
     await expect(tab).toBeVisible()
     // Pinned, not the file browser's single-click preview tab.
     await expect(tab).not.toHaveClass(/tab--preview/)
@@ -100,9 +103,9 @@ test('the title bar search button opens the palette, and is disabled until a wor
     await workspaceRow(window, 'frontend').click()
     await expect(search).toBeEnabled()
     await search.click()
-    const palette = window.locator('.command-palette')
+    const palette = window.getByRole('dialog', { name: 'Command Palette' })
     await expect(palette).toBeVisible()
-    await expect(palette.locator('.command-palette__field')).toBeFocused()
+    await expect(palette.getByLabel('Search commands & files')).toBeFocused()
 
     await window.keyboard.press('Escape')
     await expect(palette).toBeHidden()
@@ -112,7 +115,7 @@ test('the title bar search button opens the palette, and is disabled until a wor
 
     await window.keyboard.press('Escape')
     await expect(palette).toBeHidden()
-    await window.locator('.sidebar-nav [title="Home"]').click()
+    await window.getByRole('button', { name: 'Home', exact: true }).click()
     await expect(search).toBeDisabled()
   } finally {
     await close()

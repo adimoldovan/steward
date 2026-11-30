@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AUTOSAVE_DELAY, changedFields, orderedTasks, TasksPageView } from '../../../src/renderer/tasksPage.ts'
 import type { Task, TaskChanges } from '../../../src/shared/tasks.ts'
+import { getByLabel, getByRole, getByText, queryAllByRole } from '../helpers/query.ts'
 
 const task = (overrides: Partial<Task> = {}): Task => ({ id: 1, project: 'w1', name: 'First', description: '', status: 'todo', ...overrides })
 const workspace = (id: string, name: string, parentID: string | null = null, archivedAt: number | null = null) => ({
@@ -38,12 +39,15 @@ async function shown(): Promise<TasksPageView> {
   return made
 }
 
-const row = (id: number): HTMLElement => view!.el.querySelector<HTMLElement>(`[data-testid="task-${id}"]`)!
-const emptyText = (): HTMLElement => view!.el.querySelector<HTMLElement>('.my-pulls-section__empty')!
-const problem = (): HTMLElement => view!.el.querySelector<HTMLElement>('[role="alert"]')!
-const field = <T extends HTMLElement>(selector: string): T => view!.el.querySelector<T>(selector)!
+const TASK_ROW = /^s-\d+ /
+const row = (id: number): HTMLElement => getByRole(view!.el, 'button', { name: new RegExp(`^s-${id} `) })
+const emptyText = (): HTMLElement => getByText(view!.el, 'No tasks.')
+const problem = (): HTMLElement => getByRole(view!.el, 'alert')
+const field = <T extends HTMLElement>(label: string): T => getByLabel(view!.el, label) as T
+const form = (): HTMLFormElement => view!.el.querySelector('form')!
+const submitButton = (): HTMLButtonElement => getByRole(view!.el, 'button', { name: 'Add Task' }) as HTMLButtonElement
 const submit = async (): Promise<void> => {
-  field('form').dispatchEvent(new Event('submit', { cancelable: true }))
+  form().dispatchEvent(new Event('submit', { cancelable: true }))
   await settle()
 }
 
@@ -52,13 +56,12 @@ const change = async (el: HTMLElement): Promise<void> => {
   el.dispatchEvent(new Event('change', { bubbles: true }))
   await settle()
 }
-const nameField = (): HTMLInputElement => field<HTMLInputElement>('input[aria-label="Name"]')
-const savedNotice = (): HTMLElement => field('.tasks-detail__saved')
+const nameField = (): HTMLInputElement => field<HTMLInputElement>('Name')
+const savedNotice = (): HTMLElement => getByRole(view!.el, 'status')
 
 async function menuItem(id: number, label: string): Promise<void> {
   row(id).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-  const item = [...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')].find((el) => el.textContent === label)!
-  item.click()
+  getByRole(document.body, 'menuitem', { name: label }).click()
   await settle()
 }
 
@@ -140,7 +143,7 @@ describe('TasksPageView', () => {
 
   it('keeps a refused save on the page through a reload', async () => {
     await shown()
-    field<HTMLInputElement>('input[aria-label="Name"]').value = 'New task'
+    field<HTMLInputElement>('Name').value = 'New task'
     await submit()
     window.dispatchEvent(new Event('focus'))
     await settle()
@@ -149,8 +152,8 @@ describe('TasksPageView', () => {
 
   it('takes one save at a time, and takes the next one after a failure', async () => {
     await shown()
-    const button = field<HTMLButtonElement>('button[type="submit"]')
-    field<HTMLInputElement>('input[aria-label="Name"]').value = 'New task'
+    const button = submitButton()
+    field<HTMLInputElement>('Name').value = 'New task'
     let fail!: (error: Error) => void
     addAnswer = new Promise((_resolve, reject) => (fail = reject))
     await submit()
@@ -169,7 +172,7 @@ describe('TasksPageView', () => {
   it('offers no project that is gone in the add form', async () => {
     workspaces = [...workspaces, workspace('w2', 'other')]
     await shown()
-    const project = field<HTMLSelectElement>('select[aria-label="Project"]')
+    const project = field<HTMLSelectElement>('Project')
     project.value = 'w2'
     workspaces = [workspace('w1', 'project')]
     window.dispatchEvent(new Event('focus'))
@@ -217,14 +220,14 @@ describe('TasksPageView', () => {
 
   it('opens a row from the keyboard, and saves a changed field without the project when it did not change', async () => {
     tasks = [task({ project: 'gone' })]
-    const view = await shown()
+    await shown()
     expect(row(1).getAttribute('tabindex')).toBe('0')
     row(1).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     const name = nameField()
     expect(name.value).toBe('First')
-    expect(view.el.querySelector<HTMLSelectElement>('select[aria-label="Project"]')!.value).toBe('gone')
-    expect(field('.tasks-detail__heading').textContent).toBe('s-1')
-    expect(field<HTMLButtonElement>('button[type="submit"]').hidden).toBe(true)
+    expect(field<HTMLSelectElement>('Project').value).toBe('gone')
+    expect(getByRole(form(), 'heading').textContent).toBe('s-1')
+    expect(submitButton().hidden).toBe(true)
     expect(row(1).getAttribute('aria-current')).toBe('true')
     name.value = 'Renamed'
     await change(name)
@@ -267,7 +270,7 @@ describe('TasksPageView', () => {
     await shown()
     row(1).click()
     nameField().value = '  '
-    field<HTMLTextAreaElement>('textarea').value = 'why'
+    field<HTMLTextAreaElement>('Description').value = 'why'
     await change(nameField())
     expect(updates).toEqual([[1, { description: 'why' }]])
   })
@@ -301,8 +304,8 @@ describe('TasksPageView', () => {
     window.dispatchEvent(new Event('focus'))
     await settle()
     expect(name.value).toBe('Mine')
-    expect(field<HTMLSelectElement>('select[aria-label="Project"]').value).toBe('w2')
-    expect(field<HTMLTextAreaElement>('textarea').value).toBe('new plan')
+    expect(field<HTMLSelectElement>('Project').value).toBe('w2')
+    expect(field<HTMLTextAreaElement>('Description').value).toBe('new plan')
     await change(name)
     expect(updates).toEqual([[1, { name: 'Mine' }]])
   })
@@ -324,20 +327,20 @@ describe('TasksPageView', () => {
   it('adds one Unknown project option however often the task is opened, and New Task takes it away', async () => {
     tasks = [task({ project: 'gone' })]
     await shown()
-    const options = (): string[] => [...field<HTMLSelectElement>('select[aria-label="Project"]').options].map((option) => option.value)
+    const options = (): string[] => [...field<HTMLSelectElement>('Project').options].map((option) => option.value)
     row(1).click()
     row(1).click()
     expect(options()).toEqual(['w1', 'gone'])
-    field<HTMLButtonElement>('.tasks-page__header button').click()
+    getByRole(view!.el, 'button', { name: 'New Task' }).click()
     expect(options()).toEqual(['w1'])
-    expect(field<HTMLSelectElement>('select[aria-label="Project"]').value).toBe('w1')
-    expect(field('.tasks-detail__heading').textContent).toBe('New task')
+    expect(field<HTMLSelectElement>('Project').value).toBe('w1')
+    expect(getByRole(form(), 'heading').textContent).toBe('New task')
     expect(row(1).getAttribute('aria-current')).toBe('false')
   })
 
   it('keeps the form and says so when a save is refused, and empties it when the save works', async () => {
     await shown()
-    const name = field<HTMLInputElement>('input[aria-label="Name"]')
+    const name = field<HTMLInputElement>('Name')
     name.value = 'New task'
     await submit()
     expect(name.value).toBe('New task')
@@ -356,16 +359,16 @@ describe('TasksPageView', () => {
     await settle()
     expect(document.activeElement).toBe(row(1))
 
-    row(1).querySelector('select')!.focus()
+    getByLabel(row(1), 'Status of s-1').focus()
     window.dispatchEvent(new Event('focus'))
     await settle()
-    expect(document.activeElement).toBe(row(1).querySelector('select'))
+    expect(document.activeElement).toBe(getByLabel(row(1), 'Status of s-1'))
   })
 
   it('opens the edit form for Space on the row, and not for a key on its status menu', async () => {
     await shown()
-    const name = field<HTMLInputElement>('input[aria-label="Name"]')
-    row(1).querySelector('select')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    const name = field<HTMLInputElement>('Name')
+    getByLabel(row(1), 'Status of s-1').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(name.value).toBe('')
     row(1).dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
     expect(name.value).toBe('First')
@@ -374,7 +377,7 @@ describe('TasksPageView', () => {
   it('empties the form when its task is gone, and on a reset', async () => {
     tasks = [task(), task({ id: 2, name: 'Second' })]
     const view = await shown()
-    const name = field<HTMLInputElement>('input[aria-label="Name"]')
+    const name = field<HTMLInputElement>('Name')
     row(1).click()
     tasks = [task({ id: 2, name: 'Second' })]
     window.dispatchEvent(new Event('focus'))
@@ -385,15 +388,15 @@ describe('TasksPageView', () => {
     expect(name.value).toBe('Second')
     view.reset()
     expect(name.value).toBe('')
-    expect(view.el.querySelectorAll('[data-testid]')).toHaveLength(0)
+    expect(queryAllByRole(view.el, 'button', { name: TASK_ROW })).toHaveLength(0)
     expect(emptyText().hidden).toBe(true)
-    expect(field<HTMLButtonElement>('button[type="submit"]').hidden).toBe(false)
+    expect(submitButton().hidden).toBe(false)
   })
 
   it('says so when the task it changes is gone', async () => {
     await shown()
     tasks = []
-    const status = row(1).querySelector('select')!
+    const status = getByLabel(row(1), 'Status of s-1') as HTMLSelectElement
     status.value = 'done'
     status.dispatchEvent(new Event('change'))
     await settle()

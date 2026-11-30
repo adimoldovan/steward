@@ -16,7 +16,8 @@ function gitLogo(): SVGSVGElement {
   const svg = document.createElementNS(ns, 'svg')
   svg.setAttribute('class', 'sidebar-git-badge')
   svg.setAttribute('viewBox', '0 0 92 92')
-  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('role', 'img')
+  svg.setAttribute('aria-label', 'Git repository')
   const path = document.createElementNS(ns, 'path')
   path.setAttribute('d', GIT_LOGO_PATH)
   svg.append(path)
@@ -32,7 +33,9 @@ function workStatusBadge(status: WorkStatus | null): HTMLElement | null {
   if (status === null) return null
   return h('i', {
     class: `codicon codicon-${WORK_STATUS_ICON[status]} sidebar-work-status-badge sidebar-work-status-badge--${status}`,
+    role: 'img',
     title: WORK_STATUS_LABEL[status],
+    'aria-label': WORK_STATUS_LABEL[status],
   })
 }
 
@@ -47,12 +50,14 @@ function autoPullBadge(status: AutoPullStatus | null): HTMLElement | null {
   if (status.kind === 'inProgress') {
     return h('i', {
       class: 'codicon codicon-sync codicon-modifier-spin sidebar-auto-pull-badge',
+      role: 'img',
       title: 'Auto-pulling this branch from origin…',
       'aria-label': 'Auto-pull in progress',
     })
   }
   return h('i', {
     class: 'codicon codicon-warning sidebar-auto-pull-badge sidebar-auto-pull-badge--failed',
+    role: 'img',
     title: status.message,
     'aria-label': `Auto-pull failed: ${status.message}`,
   })
@@ -138,13 +143,14 @@ export function groupHeaderRow(
       title: label,
       draggable: options.draggable,
       role: 'button',
+      'data-kind': 'group',
       tabindex: 0,
       'aria-expanded': String(!options.collapsed),
       onClick: options.onToggle,
       onKeydown: onEnterOrSpace(options.onToggle),
     },
     h('i', { class: `codicon codicon-chevron-${options.collapsed ? 'right' : 'down'} sidebar-row__icon` }),
-    h('span', { class: `sidebar-row__label name-${style}` }, label),
+    h('span', { class: `sidebar-row__label name-${style}`, 'data-state': style }, label),
   )
   return basicView(el)
 }
@@ -234,12 +240,14 @@ export function workspaceRow(
     'div',
     {
       class: `sidebar-row sidebar-row--workspace${options.selected ? ' sidebar-row--selected' : ''}`,
+      'aria-current': options.selected ? 'true' : null,
       // The letter the box falls back to when there is no logo, in both sidebar states. A worktree
       // has no box: it shows its own icon in the rail and nothing in the expanded sidebar.
       'data-initial': [...item.workspace.name.trim()].at(0)?.toUpperCase() ?? '•',
       title: item.workspace.name,
       draggable: options.draggable,
       role: 'button',
+      'data-kind': 'workspace',
       tabindex: 0,
       onClick: options.onSelect,
       onKeydown: onEnterOrSpace(options.onSelect),
@@ -255,7 +263,7 @@ export function workspaceRow(
         'div',
         { class: 'sidebar-row__main' },
         foldControl(item, options),
-        h('span', { class: `sidebar-name name-${options.style}` }, item.workspace.name),
+        h('span', { class: `sidebar-name name-${options.style}`, 'data-state': options.style }, item.workspace.name),
         autoPullBadge(options.autoPullStatus),
         workStatusBadge(item.workspace.workStatus),
         options.isGitRepo ? gitLogo() : null,
@@ -354,7 +362,7 @@ export function worktreeRow(
           'div',
           { class: 'sidebar-row__pr' },
           pullRequestBadge(pr),
-          h('span', { class: `sidebar-pr-number name-${options.style}` }, labels.pullRequest),
+          h('span', { class: `sidebar-pr-number name-${options.style}`, 'data-state': options.style }, labels.pullRequest),
           labels.pullRequestTitle !== null ? h('span', { class: 'sidebar-pr-title' }, labels.pullRequestTitle) : null,
         )
   const author = labels.pullRequestAuthor
@@ -385,8 +393,10 @@ export function worktreeRow(
     'div',
     {
       class: `sidebar-row sidebar-row--worktree${options.selected ? ' sidebar-row--selected' : ''}`,
+      'aria-current': options.selected ? 'true' : null,
       title: labels.primary,
       role: 'button',
+      'data-kind': 'worktree',
       tabindex: 0,
       onClick: options.onSelect,
       onKeydown: onEnterOrSpace(options.onSelect),
@@ -397,7 +407,7 @@ export function worktreeRow(
       'div',
       { class: 'sidebar-row__main' },
       worktreeIcon(item.workspace.plainWorktree, pr, options.ciStatus),
-      h('span', { class: `sidebar-name name-${options.style}` }, labels.primary),
+      h('span', { class: `sidebar-name name-${options.style}`, 'data-state': options.style }, labels.primary),
       autoPullBadge(options.autoPullStatus),
       approvalBadge(options.approval),
       // My own approval discharges the reminder; an approval of my own PR does not.

@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { allowsRequest, PDF_VIEWER_ORIGIN } from '../../src/main/markdownResources.ts'
 import { markdownResourceURL } from '../../src/shared/markdownResourceURL.ts'
@@ -24,7 +24,6 @@ test.describe.configure({ mode: 'parallel' })
 
 const WORKSPACE = { id: 'alpha1', name: 'frontend' }
 const FRAME = '.markdown-preview__frame'
-const TOGGLE = '[data-testid="markdown-preview-toggle"]'
 
 /** An 8×8 opaque red PNG. */
 const PNG = Buffer.from(
@@ -48,14 +47,22 @@ function fixtureWorkspace(workspaces: readonly FixtureWorkspace[]): FixtureWorks
 }
 
 function treeRow(window: Page, path: string): Locator {
-  return window.locator(`.file-row[data-path="${path}"] .file-row__main`)
+  return window.locator(`[role="treeitem"][data-path="${path}"]`).getByText(basename(path), { exact: true })
+}
+
+function fileTab(window: Page, path: string, active = false): Locator {
+  return window.getByRole('tab', active ? { selected: true } : {}).and(window.locator(`[data-path="${path}"]`))
+}
+
+function previewToggle(window: Page): Locator {
+  return window.getByRole('button', { name: 'Preview Markdown', exact: true })
 }
 
 /** Pinned, so a link followed from the preview opens beside it instead of replacing it. */
 async function openPinned(window: Page, path: string): Promise<void> {
   await workspaceRow(window, WORKSPACE.name).click()
   await treeRow(window, path).dblclick()
-  await expect(window.locator(`.tab--active[data-path="${path}"]`), `${path} never became the active pinned tab`).toHaveCount(1)
+  await expect(fileTab(window, path, true), `${path} never became the active pinned tab`).toHaveCount(1)
 }
 
 /**
@@ -355,7 +362,7 @@ async function sendFrameTo(window: Page, url: string): Promise<void> {
 }
 
 async function turnPreviewOn(window: Page, marker: string): Promise<void> {
-  const toggle = window.locator(TOGGLE)
+  const toggle = previewToggle(window)
   await expect(toggle, 'the preview toggle is not offered for a markdown tab').toHaveCount(1)
   await expect(toggle).toHaveAttribute('aria-pressed', 'false')
   await toggle.click()
@@ -763,14 +770,14 @@ test('the preview renders a document that can do nothing but be looked at', asyn
     expect(await frameScrollTop(window), 'the render after an edit moved the frame').toBe(300)
 
     // Off and on again: the editor takes the whole body, then the frame comes back showing the document.
-    await window.locator(TOGGLE).click()
+    await previewToggle(window).click()
     await expect(window.locator(FRAME), 'turning the preview off left the frame').toHaveCount(0)
-    await window.locator(TOGGLE).click()
+    await previewToggle(window).click()
     await expectFrameShows(window, 'EDIT-MARKER', 'turning the preview off and on')
 
     // Re-parented under it: hiding the file tree rebuilds the columns and moves the viewer, frame included.
     await clickMenuItem(app, ['View', 'Show File Tree'])
-    await expect(window.locator('.file-row'), 'the file tree did not hide').toHaveCount(0)
+    await expect(window.getByRole('treeitem', { includeHidden: true }), 'the file tree did not hide').toHaveCount(0)
     await expectFrameShows(window, 'EDIT-MARKER', 'the columns were rebuilt around the frame')
     await clickMenuItem(app, ['View', 'Show File Tree'])
     await expect(treeRow(window, readme), 'the file tree did not come back').toHaveCount(1)
@@ -779,12 +786,12 @@ test('the preview renders a document that can do nothing but be looked at', asyn
     // A link to a project file opens it as a tab beside the document.
     await setFrameScrollTop(window, 0)
     await clickInFrame(window, 'other file')
-    await expect(window.locator(`.tab--active[data-path="${file('other.md')}"]`), 'the file link did not open other.md as the active tab').toHaveCount(1)
-    await expect(window.locator(`.tab[data-path="${readme}"]`), 'following the link closed the document').toHaveCount(1)
+    await expect(fileTab(window, file('other.md'), true), 'the file link did not open other.md as the active tab').toHaveCount(1)
+    await expect(fileTab(window, readme), 'following the link closed the document').toHaveCount(1)
     await expect(window.locator(FRAME), 'other.md shows a preview it was never asked for').toHaveCount(0)
 
     // And back: the document's own toggle is still on, and the frame shows it, not a blank page.
-    await window.locator(`.tab[data-path="${readme}"]`).click()
+    await fileTab(window, readme).click()
     await expectFrameShows(window, 'EDIT-MARKER', 'switching tabs away and back')
   } finally {
     await close()
@@ -933,7 +940,7 @@ test('a document that shadows DOM members still renders, scrolls to a fragment, 
     expect(pageErrors, 'the click listener threw on a form whose members are shadowed').toEqual([])
 
     await clickInFrame(window, 'form link')
-    await expect(window.locator(`.tab--active[data-path="${other}"]`), 'the link inside the shadowing form did not open target.md').toHaveCount(1)
+    await expect(fileTab(window, other, true), 'the link inside the shadowing form did not open target.md').toHaveCount(1)
     expect(pageErrors, 'the page reported an error while routing through a shadowing document').toEqual([])
   } finally {
     await close()
@@ -1008,7 +1015,7 @@ test('the split drags from either edge of the divider, resets on a double-click,
       ).toHaveCount(1, { timeout: 1_000 })
     }).toPass({ timeout: 10_000 })
 
-    await window.locator(TOGGLE).click()
+    await previewToggle(window).click()
     await expect(split, 'turning the preview off left the split').toHaveCount(0)
     const alone = await width(window.locator('.viewer-body > .editor-pane'), 'editor')
     expect(Math.abs(alone - bodyWidth), `the editor is ${alone}px of a ${bodyWidth}px body with the preview off`).toBeLessThan(2)
@@ -1062,7 +1069,7 @@ test('the PDF preview still loads its viewer under the frame request rule', asyn
           const column = document.querySelector('.file-viewer')
           return {
             embeds: document.querySelectorAll('embed.viewer-pdf').length,
-            activeTab: document.querySelector('.tab--active')?.getAttribute('data-path') ?? null,
+            activeTab: document.querySelector('[role="tab"][aria-selected="true"][data-path]')?.getAttribute('data-path') ?? null,
             viewerText: (column?.querySelector('.viewer-body') as HTMLElement | null)?.innerText ?? null,
             classes: Array.from(column?.querySelectorAll('.viewer-body *') ?? [], (element) => element.className).filter((name) => typeof name === 'string' && name !== ''),
           }
@@ -1190,7 +1197,7 @@ function copiedDocument(contents: ClipboardContents): boolean {
 
 async function menuItems(window: Page): Promise<Array<{ label: string; disabled: boolean }>> {
   return await window.evaluate(() =>
-    Array.from(document.querySelectorAll('.file-tree-menu__item'), (item) => ({
+    Array.from(document.querySelectorAll('[role="menuitem"]'), (item) => ({
       label: item.textContent ?? '',
       disabled: item.getAttribute('aria-disabled') === 'true',
     })),
@@ -1275,8 +1282,8 @@ test('the preview copies its rendered HTML through the Edit menu roles, ⌘A and
         { label: 'Select All', disabled: false },
       ])
 
-      await window.locator('.file-tree-menu__item', { hasText: 'Select All' }).click()
-      await expect(window.locator('.file-tree-menu'), 'picking Select All left the menu open').toHaveCount(0)
+      await window.getByRole('menuitem', { name: 'Select All' }).click()
+      await expect(window.getByRole('menu', { includeHidden: true }), 'picking Select All left the menu open').toHaveCount(0)
       const selectedByMenu = await eventually(
         () => frameSelection(window),
         (state) => state.selected.includes('COPY-HEADING') && state.selected.includes('Copy body words'),
@@ -1298,7 +1305,7 @@ test('the preview copies its rendered HTML through the Edit menu roles, ⌘A and
         { label: 'Select All', disabled: false },
       ])
       expect((await clipboardContents(app)).text, 'the clipboard changed before Copy was picked').toBe(CLIPBOARD_SENTINEL)
-      await window.locator('.file-tree-menu__item', { hasText: 'Copy' }).click()
+      await window.getByRole('menuitem', { name: 'Copy', exact: true }).click()
       const byMenu = await eventually(() => clipboardContents(app), copiedDocument, 5_000)
       expect(
         copiedDocument(byMenu),

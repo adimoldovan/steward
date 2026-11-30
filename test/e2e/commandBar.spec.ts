@@ -20,14 +20,14 @@ test('clicking a command-bar button runs it in the shell pane, the same rooted l
     await workspaceRow(window, 'frontend').click()
     await expect.poll(() => paneText(window, 'shell'), { timeout: 20_000 }).not.toMatch(/^\s*$/)
 
-    const button = window.locator('.command-bar__command', { hasText: 'Print Marker' })
+    const button = window.getByRole('group', { name: 'Commands' }).getByRole('button', { name: 'Print Marker' })
     await expect(button).toBeVisible()
     await button.click()
 
     await expectPaneTextUnwrapped(window, 'shell', `( cd '${frontend.path}' && echo PALETTE-MARKER )`)
     await expectPaneText(window, 'shell', 'PALETTE-MARKER')
     // The bar's own button, not the palette, did this.
-    await expect(window.locator('.command-palette')).toBeHidden()
+    await expect(window.getByRole('dialog', { name: 'Command Palette' })).toBeHidden()
   } finally {
     await close()
   }
@@ -45,13 +45,13 @@ test('⇧⌘K runs its bound command instead of opening the palette', async () =
 
     await expectPaneTextUnwrapped(window, 'shell', `( cd '${billing.path}' && echo SHIFTCMDK-MARKER )`)
     await expectPaneText(window, 'shell', 'SHIFTCMDK-MARKER')
-    await expect(window.locator('.command-palette')).toBeHidden()
+    await expect(window.getByRole('dialog', { name: 'Command Palette' })).toBeHidden()
 
     // Bare ⌘K is unaffected: it still opens the palette, not a command.
     await window.keyboard.press('Meta+K')
-    await expect(window.locator('.command-palette')).toBeVisible()
+    await expect(window.getByRole('dialog', { name: 'Command Palette' })).toBeVisible()
     await window.keyboard.press('Escape')
-    await expect(window.locator('.command-palette')).toBeHidden()
+    await expect(window.getByRole('dialog', { name: 'Command Palette' })).toBeHidden()
   } finally {
     await close()
   }

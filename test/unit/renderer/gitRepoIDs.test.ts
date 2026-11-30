@@ -4,6 +4,7 @@ import { SidebarView } from '../../../src/renderer/sidebar.ts'
 import { WorkspaceColumnsView, type TerminalsColumn } from '../../../src/renderer/workspaceColumns.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
+import { queryByRole } from '../helpers/query.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
 function tick(): Promise<void> {
@@ -261,7 +262,7 @@ describe('sharing one store between the sidebar and the changed-files pane', () 
     // One bridge call total — not one each for the sidebar and the pane.
     expect(stubs.callCount).toBe(1)
     // Both consumers agree 'a' is a repo: the pane mounted its changes split...
-    expect(columns.el.querySelector('.changed-files')).not.toBeNull()
+    expect(queryByRole(columns.el, 'region', { name: 'Changed files' })).not.toBeNull()
 
     sidebar.dispose()
     columns.dispose()
@@ -278,14 +279,14 @@ describe('sharing one store between the sidebar and the changed-files pane', () 
     columns.show(workspace({ id: 'a', path: '/a' }))
     await tick()
     // Not a repo yet, per the empty first answer.
-    expect(columns.el.querySelector('.changed-files')).toBeNull()
+    expect(queryByRole(columns.el, 'region', { name: 'Changed files' })).toBeNull()
 
     stubs.ids = ['a']
     window.dispatchEvent(new Event('focus'))
     await tick()
 
     expect(stubs.callCount).toBe(2)
-    expect(columns.el.querySelector('.changed-files')).not.toBeNull()
+    expect(queryByRole(columns.el, 'region', { name: 'Changed files' })).not.toBeNull()
 
     sidebar.dispose()
     columns.dispose()

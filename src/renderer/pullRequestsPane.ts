@@ -112,8 +112,9 @@ function pullRequestRow(pullRequest: GitHubPullRequest, actions: PullRequestRowA
     reference: `#${pullRequest.number}`,
     // The icon keeps its shape; only a draft dims it.
     stateClass: `codicon-git-pull-request remote-list-row__state--${pullRequest.isDraft ? 'draft' : 'open'}`,
+    stateLabel: pullRequest.isDraft ? 'Draft' : 'Open',
     title: `#${pullRequest.number} ${pullRequest.title}`,
-    secondLine: pieces.length === 0 ? null : h('div', { class: 'remote-list-row__labels' }, ...pieces),
+    secondLine: pieces.length === 0 ? null : h('div', { class: 'remote-list-row__labels', role: 'group' }, ...pieces),
     muted: hasWorktree,
     openURL: actions.openURL,
     copy: actions.copy,

@@ -32,13 +32,13 @@ async function editFile(launched: LaunchedApp): Promise<string> {
   const path = join(workspacePath(launched), 'edit.txt')
   writeFileSync(path, 'original', 'utf8')
   await workspaceRow(window, WORKSPACE.name).click()
-  await window.locator(`.file-row[data-path="${path}"] .file-row__main`).click()
+  await window.getByRole('tree').locator(`[data-path="${path}"]`).getByText('edit.txt', { exact: true }).click()
   await expect(window.locator('.editor-pane .monaco-editor')).toBeVisible()
   await expect.poll(() => window.locator('.editor-pane .view-line').first().textContent()).toContain('original')
   await window.locator('.editor-pane .view-line').first().click()
   await window.keyboard.press('Meta+ArrowRight')
   await window.keyboard.type('-EDITED')
-  await expect(window.locator('.tab .tab__dot')).toHaveCount(1)
+  await expect(window.getByRole('tab').getByRole('img', { name: 'Unsaved changes' })).toHaveCount(1)
   return path
 }
 
@@ -74,7 +74,7 @@ test('Quit asks about an edited buffer: Cancel keeps the app and the buffer, Don
     // Longer than a drain could take, so a quit that went on anyway would have ended the process.
     await window.waitForTimeout(4_000)
     expect(hasExited(app)).toBe(false)
-    await expect(window.locator('.tab .tab__dot')).toHaveCount(1)
+    await expect(window.getByRole('tab').getByRole('img', { name: 'Unsaved changes' })).toHaveCount(1)
     expect((await terminalState(window)).running).toEqual([WORKSPACE.id])
 
     await answerMessageBoxes(app, ['Don’t Save'])
@@ -126,7 +126,7 @@ test('closing the window asks about an edited buffer: Cancel keeps the window, D
     await expect.poll(() => answeredMessageBoxes(app), { timeout: 20_000 }).toEqual([PROMPT])
     await window.waitForTimeout(1_000)
     expect(await windowCount(app)).toBe(1)
-    await expect(window.locator('.tab .tab__dot')).toHaveCount(1)
+    await expect(window.getByRole('tab').getByRole('img', { name: 'Unsaved changes' })).toHaveCount(1)
 
     await answerMessageBoxes(app, ['Don’t Save'])
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())

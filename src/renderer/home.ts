@@ -44,7 +44,7 @@ export class HomeView implements View {
     })
     this.el = h(
       'div',
-      { class: 'home-view' },
+      { class: 'home-view', role: 'region', 'aria-label': 'Home' },
       h(
         'div',
         { class: 'home-view__content' },

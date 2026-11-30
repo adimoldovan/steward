@@ -3,6 +3,7 @@ import { metaLine, MyPullRequestsView, OWNER_FILTER_DELAY_MS } from '../../../sr
 import type { PullRequestMapSource } from '../../../src/renderer/pullRequestMaps.ts'
 import type { PullRequestMap } from '../../../src/shared/worktreePullRequest.ts'
 import type { MyPullRequest, MyPullRequests, MyPullRequestsSection, MyPullRequestsQuery } from '../../../src/shared/myPullRequests.ts'
+import { getAllByRole, getByRole, getByText, queryAllByRole, queryAllByText, queryByRole, queryByText } from '../helpers/query.ts'
 
 function pullRequest(overrides: Partial<MyPullRequest> = {}): MyPullRequest {
   return {
@@ -57,12 +58,19 @@ afterEach(() => {
 
 const settle = () => vi.advanceTimersByTimeAsync(0)
 const afterFilterDelay = () => vi.advanceTimersByTimeAsync(OWNER_FILTER_DELAY_MS)
-const ownerBoxes = (view: MyPullRequestsView) => [...view.el.querySelectorAll<HTMLInputElement>('.my-pulls__owner input')]
-const titles = (view: MyPullRequestsView, section: MyPullRequestsSection) =>
-  [...view.el.querySelectorAll(`[data-section="${section}"] .my-pulls-row__title`)].map((el) => el.textContent)
+const sectionOf = (view: MyPullRequestsView, section: MyPullRequestsSection) => view.el.querySelector<HTMLElement>(`[data-section="${section}"]`)!
+const ownerBoxes = (view: MyPullRequestsView) => queryAllByRole(view.el, 'checkbox') as HTMLInputElement[]
+const rowTitles = (root: HTMLElement) => queryAllByRole(root, 'heading').filter((el) => el.getAttribute('aria-level') === '3')
+const titles = (view: MyPullRequestsView, section: MyPullRequestsSection) => rowTitles(sectionOf(view, section)).map((el) => el.textContent)
+const sortPicker = (view: MyPullRequestsView, section: 'created' | 'review') => getByRole(sectionOf(view, section), 'combobox') as HTMLSelectElement
+const moreButton = (view: MyPullRequestsView, section: MyPullRequestsSection) =>
+  queryByRole(sectionOf(view, section), 'button', { name: / more on GitHub$/ }) as HTMLButtonElement | null
+const status = (view: MyPullRequestsView) => getByRole(view.el, 'status')
+const rows = (view: MyPullRequestsView) => queryAllByRole(view.el, 'link')
+const META = /^O\/R#7 • |^Review requested from /
 
 function pickSort(view: MyPullRequestsView, section: 'created' | 'review', value: 'created' | 'updated'): void {
-  const select = view.el.querySelector<HTMLSelectElement>(`[data-section="${section}"] select`)!
+  const select = sortPicker(view, section)
   select.value = value
   select.dispatchEvent(new Event('change'))
 }
@@ -78,11 +86,11 @@ describe('MyPullRequestsView', () => {
       closed: list([]),
     })
     await settle()
-    const review = (section: MyPullRequestsSection) => view.el.querySelector(`[data-section="${section}"] .my-pulls-row__review`)!.textContent
+    const review = (section: MyPullRequestsSection) => queryByText(sectionOf(view, section), /^(Approved|Changes requested) by /)?.textContent ?? ''
     expect(review('created')).toBe('Approved by ann, bob')
     expect(review('review')).toBe('Changes requested by cy')
     expect(review('team')).toBe('')
-    expect(view.el.querySelector('[data-section="created"] .my-pulls-row__decision')!.getAttribute('title')).toBe('Approved by ann, bob')
+    expect(getByText(sectionOf(view, 'created'), 'Approved by ann, bob').getAttribute('title')).toBe('Approved by ann, bob')
   })
 
   it('reloads only the section whose order changed, and keeps the other sections', async () => {
@@ -135,7 +143,7 @@ describe('MyPullRequestsView', () => {
     await settle()
 
     expect(titles(view, 'created')).toEqual(['created 2'])
-    expect(view.el.querySelector<HTMLSelectElement>('[data-section="created"] select')!.value).toBe('created')
+    expect(sortPicker(view, 'created').value).toBe('created')
   })
 
   it('keeps a picked order on its picker while another section answers first', async () => {
@@ -149,7 +157,7 @@ describe('MyPullRequestsView', () => {
     reads[2]!.resolve({ review: list([pullRequest({ title: 'review by creation' })]) })
     await settle()
 
-    expect(view.el.querySelector<HTMLSelectElement>('[data-section="created"] select')!.value).toBe('created')
+    expect(sortPicker(view, 'created').value).toBe('created')
   })
 
   it('links More on GitHub to the order on screen while a new order loads', async () => {
@@ -159,7 +167,7 @@ describe('MyPullRequestsView', () => {
     await settle()
 
     pickSort(view, 'created', 'created')
-    view.el.querySelector<HTMLButtonElement>('[data-section="created"] .my-pulls-section__more')!.click()
+    moreButton(view, 'created')!.click()
     expect(decodeURIComponent(opened[0]!)).toContain('author:@me sort:updated-desc')
   })
 
@@ -247,7 +255,7 @@ describe('MyPullRequestsView', () => {
     reads[0]!.resolve(all([pullRequest({ repository: 'acme/r' })]))
     await settle()
     window.steward.myPullRequests.read = () => Promise.reject(new Error('gone'))
-    const box = view.el.querySelector<HTMLInputElement>('.my-pulls__owner input')!
+    const box = ownerBoxes(view)[0]!
     box.click()
     await afterFilterDelay()
     expect(box.checked).toBe(true)
@@ -274,18 +282,17 @@ describe('MyPullRequestsView', () => {
   it('hides the owner list until an answer names an owner', () => {
     const view = new MyPullRequestsView()
     view.show()
-    expect(view.el.querySelector<HTMLElement>('.my-pulls__owners')!.hidden).toBe(true)
+    expect(getByRole(view.el, 'group', { name: 'Repository owners' }).hidden).toBe(true)
   })
 
   it('keeps Loading… up when a stale answer lands first', async () => {
     const view = new MyPullRequestsView()
-    const status = view.el.querySelector<HTMLElement>('.my-pulls__status')!
     view.show()
     view.show()
     reads[0]!.resolve(all([pullRequest()]))
     await settle()
-    expect(status.hidden).toBe(false)
-    expect(status.textContent).toBe('Loading…')
+    expect(status(view).hidden).toBe(false)
+    expect(status(view).textContent).toBe('Loading…')
   })
 
   it('shows the lists before the workspace map answers', async () => {
@@ -303,27 +310,25 @@ describe('MyPullRequestsView', () => {
     const read = window.steward.myPullRequests.read
     window.steward.myPullRequests.read = () => Promise.reject(new Error('gone'))
     const view = new MyPullRequestsView()
-    const status = view.el.querySelector<HTMLElement>('.my-pulls__status')!
     view.show()
     await settle()
-    expect([status.hidden, status.textContent]).toEqual([false, "Couldn't read your pull requests."])
+    expect([status(view).hidden, status(view).textContent]).toEqual([false, "Couldn't read your pull requests."])
 
     window.steward.myPullRequests.read = read
     view.show()
-    expect(status.textContent).toBe('Loading…')
+    expect(status(view).textContent).toBe('Loading…')
   })
 
   it('ignores a failure of a read that a newer read replaced', async () => {
     let fail = (): void => {}
     window.steward.myPullRequests.read = () => new Promise((_resolve, reject) => (fail = () => reject(new Error('gone'))))
     const view = new MyPullRequestsView()
-    const status = view.el.querySelector<HTMLElement>('.my-pulls__status')!
     view.show()
     const failFirst = fail
     view.show()
     failFirst()
     await settle()
-    expect(status.textContent).toBe('Loading…')
+    expect(status(view).textContent).toBe('Loading…')
   })
 
   it('enables the worktree items when the workspace map lands after the lists, and keeps only the newest map', async () => {
@@ -340,9 +345,9 @@ describe('MyPullRequestsView', () => {
     maps[0]!({})
     await settle()
 
-    view.el.querySelector<HTMLElement>('.my-pulls-row')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    const open = [...document.body.querySelectorAll('.file-tree-menu__item')].find((el) => el.textContent === 'Open in New Worktree')!
-    expect(open.classList.contains('file-tree-menu__item--disabled')).toBe(false)
+    rows(view)[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    const open = getByRole(document.body, 'menuitem', { name: 'Open in New Worktree' })
+    expect(open.getAttribute('aria-disabled') === 'true').toBe(false)
   })
 
   it('puts the picker back on the shown order when a sort change fails', async () => {
@@ -355,7 +360,7 @@ describe('MyPullRequestsView', () => {
     pickSort(view, 'review', 'created')
     await settle()
 
-    expect(view.el.querySelector<HTMLSelectElement>('[data-section="review"] select')!.value).toBe('updated')
+    expect(sortPicker(view, 'review').value).toBe('updated')
     expect(titles(view, 'review')).toEqual(['first'])
   })
 
@@ -365,8 +370,8 @@ describe('MyPullRequestsView', () => {
     reads[0]!.resolve({ ...all([pullRequest()], 20), closed: list([pullRequest()], 11) })
     await settle()
 
-    expect(view.el.querySelector('[data-section="created"] .my-pulls-section__more')).toBeNull()
-    const more = view.el.querySelector<HTMLButtonElement>('[data-section="closed"] .my-pulls-section__more')!
+    expect(moreButton(view, 'created')).toBeNull()
+    const more = moreButton(view, 'closed')!
     expect(more.textContent).toBe('10 more on GitHub')
     more.click()
     expect(opened[0]).toMatch(/^https:\/\/github\.com\/pulls\?q=is%3Apr%20is%3Aclosed/)
@@ -389,13 +394,13 @@ describe('MyPullRequestsView', () => {
       review: list([]), team: list([]), closed: list([]),
     })
     await settle()
-    const chips = () => [...view.el.querySelectorAll<HTMLButtonElement>('.my-pulls-row__worktree-chip')]
+    const chips = () => queryAllByRole(view.el, 'button', { name: 'Open the worktree' })
     expect(chips()).toHaveLength(0)
 
     const detected = { url: 'https://github.com/o/r/pull/7' } as PullRequestMap[string]
     worktrees.value = { 'wt-1': detected }
     listeners.forEach((listener) => listener(worktrees.value))
-    const rowWith = (chip: HTMLElement) => chip.closest('.my-pulls-row')!.querySelector('.my-pulls-row__title')!.textContent
+    const rowWith = (chip: HTMLElement) => rowTitles(chip.closest<HTMLElement>('[role="link"]')!)[0]!.textContent
     expect(chips().map(rowWith)).toEqual(['checked out'])
 
     chips()[0]!.click()
@@ -416,16 +421,16 @@ describe('MyPullRequestsView', () => {
     view.show()
     reads[0]!.resolve(all([pullRequest()]))
     await settle()
-    const row = view.el.querySelector('.my-pulls-row')
+    const row = rows(view)[0]
 
     worktrees.value = { 'wt-1': { url: 'https://github.com/o/r/pull/7', title: 'new' } as PullRequestMap[string] }
     listeners.forEach((listener) => listener(worktrees.value))
-    expect(view.el.querySelector('.my-pulls-row')).toBe(row)
+    expect(rows(view)[0]).toBe(row)
 
     // The positive control: a new URL does redraw.
     worktrees.value = { 'wt-2': { url: 'https://github.com/o/r/pull/9' } as PullRequestMap[string] }
     listeners.forEach((listener) => listener(worktrees.value))
-    expect(view.el.querySelector('.my-pulls-row')).not.toBe(row)
+    expect(rows(view)[0]).not.toBe(row)
   })
 
   it('offers the worktree items only for an open pull request in a repository a workspace holds', async () => {
@@ -440,12 +445,12 @@ describe('MyPullRequestsView', () => {
     await settle()
 
     const disabled = (title: string): boolean[] => {
-      const row = [...view.el.querySelectorAll<HTMLElement>('.my-pulls-row')].find((el) => el.textContent?.includes(title))!
+      const row = getAllByRole(view.el, 'link').find((el) => el.textContent?.includes(title))!
       row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-      const items = [...document.body.querySelectorAll('.file-tree-menu__item')].filter((el) => el.textContent?.includes('Worktree'))
-      const answer = items.map((el) => el.classList.contains('file-tree-menu__item--disabled'))
-      document.body.querySelector<HTMLElement>('.file-tree-menu')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-      document.body.querySelectorAll('.file-tree-menu, .file-tree-menu-scrim').forEach((el) => el.remove())
+      const items = queryAllByRole(document.body, 'menuitem', { name: /Worktree/ })
+      const answer = items.map((el) => el.getAttribute('aria-disabled') === 'true')
+      queryByRole(document.body, 'menu')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      queryAllByRole(document.body, 'menu').forEach((el) => el.remove())
       return answer
     }
     expect(disabled('mapped')).toEqual([false, false, false])
@@ -460,7 +465,7 @@ describe('avatars', () => {
     view.show()
     reads[0]!.resolve(all([pullRequest({ ownerAvatar: 'https://a/owner', authorAvatar: 'https://a/ann' })]))
     await settle()
-    const meta = view.el.querySelector<HTMLElement>('[data-section="created"] .my-pulls-row__meta')!
+    const meta = getByText(sectionOf(view, 'created'), META)
     const images = [...meta.querySelectorAll('img')]
     expect(images.map((img) => [img.getAttribute('src'), img.nextSibling?.textContent])).toEqual([
       ['https://a/owner', 'O/R#7'],
@@ -483,7 +488,7 @@ describe('avatars', () => {
     })
     await settle()
     const round = (section: MyPullRequestsSection) =>
-      view.el.querySelector(`[data-section="${section}"] .my-pulls-row__avatar`)!.classList.contains('my-pulls-row__avatar--round')
+      sectionOf(view, section).querySelector('img')!.classList.contains('my-pulls-row__avatar--round')
     expect([round('created'), round('review')]).toEqual([false, true])
   })
 
@@ -497,7 +502,7 @@ describe('avatars', () => {
       pullRequest({ repository: 'zed/r', ownerAvatar: null }),
     ]))
     await settle()
-    const owners = () => [...view.el.querySelectorAll<HTMLElement>('.my-pulls__owner')]
+    const owners = () => ownerBoxes(view).map((box) => box.closest('label')!)
     const logos = () => owners().map((owner) => owner.querySelector('img')?.getAttribute('src') ?? null)
     expect(owners().map((owner) => owner.textContent)).toEqual(['acme', 'ann', 'zed'])
     expect(logos()).toEqual(['https://a/acme', 'https://a/ann', null])
@@ -522,7 +527,7 @@ describe('avatars', () => {
     view.show()
     reads[0]!.resolve(all([pullRequest({ author: null, authorAvatar: 'https://a/ghost', ownerAvatar: 'https://a/owner' })]))
     await settle()
-    const meta = view.el.querySelector<HTMLElement>('[data-section="created"] .my-pulls-row__meta')!
+    const meta = getByText(sectionOf(view, 'created'), META)
     expect([...meta.querySelectorAll('img')].map((img) => img.getAttribute('src'))).toEqual(['https://a/owner'])
     expect(meta.textContent).toMatch(/^O\/R#7 • Updated /)
     expect(meta.title.split('\n')[0]).toBe(meta.textContent)
@@ -537,7 +542,7 @@ describe('the reason line', () => {
     reads[0]!.resolve(all([pullRequest({ teams: ['o/qa', 'o/design'] })]))
     await settle()
     const lines = (section: MyPullRequestsSection) =>
-      [...view.el.querySelectorAll(`[data-section="${section}"] .my-pulls-row__meta`)].map((el) => el.textContent)
+      queryAllByText(sectionOf(view, section), META).map((el) => el.textContent)
     expect(lines('team')).toEqual(['O/R#7 • ann • Updated yesterday', 'Review requested from o/qa, o/design'])
     expect(lines('review')).toEqual(['O/R#7 • ann • Updated yesterday', 'Review requested from you'])
     expect(lines('created')).toEqual(['O/R#7 • ann • Updated yesterday'])

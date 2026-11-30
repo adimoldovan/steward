@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openSettingsPrompt } from '../../../src/renderer/settingsPrompt.ts'
 import type { PullRequestFilter } from '../../../src/shared/githubPullRequest.ts'
 import type { IssueSource, WorkspaceCommand } from '../../../src/shared/workspace.ts'
+import { getAllByRole, getByLabel, getByRole, getByText, nameOf, queryAllByRole, queryByRole } from '../helpers/query.ts'
 
 /**
  * The settings prompt's Commands section, driven through `openSettingsPrompt` directly —
@@ -41,7 +42,7 @@ describe('settings prompt Default URL', () => {
   }
 
   function warning(): HTMLElement {
-    return document.querySelector('.settings-prompt__browser-warning') as HTMLElement
+    return getByRole(document.body, 'alert')
   }
 
   function enter(input: HTMLInputElement): void {
@@ -54,22 +55,23 @@ describe('settings prompt Default URL', () => {
 
   it('labels the field Default URL with an about:blank placeholder, seeded with the stored value', () => {
     openWith(' localhost:3000 ')
-    const input = field('about:blank')
+    const input = field('Default URL')
     expect(input.value).toBe(' localhost:3000 ')
+    expect(input.placeholder).toBe('about:blank')
     expect(input.getAttribute('aria-label')).toBe('Default URL')
-    expect([...document.querySelectorAll('.settings-prompt__label')].map((el) => el.textContent)).toContain('Default URL')
+    expect(getByText(document.body, 'Default URL').tagName).toBe('LABEL')
     expect(warning().hidden).toBe(true)
   })
 
   it('warns inline about an address that will not load, and refuses to save it', () => {
     const onCommit = openWith('')
-    const input = field('about:blank')
+    const input = field('Default URL')
     setValue(input, 'file:///etc/hosts')
     expect(warning().hidden).toBe(false)
     expect(warning().textContent).toBe('Not a valid address. Try something like http://localhost:3000, or leave blank for about:blank.')
     enter(input)
     expect(onCommit).not.toHaveBeenCalled()
-    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+    expect(dialog()).not.toBeNull()
 
     setValue(input, 'localhost:3000')
     expect(warning().hidden).toBe(true)
@@ -79,27 +81,35 @@ describe('settings prompt Default URL', () => {
 
   it('saves a blank field, which means about:blank', () => {
     const onCommit = openWith('http://localhost:3000')
-    const input = field('about:blank')
+    const input = field('Default URL')
     setValue(input, '   ')
     enter(input)
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ browserURL: '   ' }))
   })
 })
 
-function field(placeholder: string): HTMLInputElement {
-  const el = document.querySelector(`input[placeholder="${placeholder}"]`)
-  expect(el, `expected an input with placeholder "${placeholder}"`).not.toBeNull()
-  return el as HTMLInputElement
+function field(label: string): HTMLInputElement {
+  return getByLabel(document.body, label) as HTMLInputElement
+}
+
+function dialog(): HTMLElement | null {
+  return queryByRole(document.body, 'dialog', { name: 'Workspace Settings' })
 }
 
 function autoPullCheckbox(): HTMLInputElement {
-  return document.querySelector('.settings-prompt__checkbox-input') as HTMLInputElement
+  return getByRole(document.body, 'checkbox', { name: 'Auto-pull from origin on activate' }) as HTMLInputElement
+}
+
+function editor(): HTMLElement {
+  return getByRole(document.body, 'group', { name: 'Command editor' })
+}
+
+function commandList(): HTMLElement {
+  return getByRole(document.body, 'list', { name: 'Commands' })
 }
 
 function buttonLabelled(text: string): HTMLButtonElement {
-  const found = [...document.querySelectorAll('button')].find((candidate) => candidate.textContent === text)
-  expect(found, `expected a button labelled "${text}"`).not.toBeUndefined()
-  return found as HTMLButtonElement
+  return getByRole(editor(), 'button', { name: text }) as HTMLButtonElement
 }
 
 function setValue(input: HTMLInputElement, value: string): void {
@@ -108,34 +118,34 @@ function setValue(input: HTMLInputElement, value: string): void {
 }
 
 function openAddEditor(): void {
-  buttonLabelled('+ Add Command').click()
+  getByRole(document.body, 'button', { name: '+ Add Command' }).click()
 }
 
 function editCommandAt(index: number): void {
-  document.querySelectorAll('.settings-prompt__command-edit')[index]!.dispatchEvent(
+  getAllByRole(commandList(), 'button', { name: 'Edit' })[index]!.dispatchEvent(
     new MouseEvent('click', { bubbles: true }),
   )
 }
 
 function deleteCommandAt(index: number): void {
-  document.querySelectorAll('.settings-prompt__command-delete')[index]!.dispatchEvent(
+  getAllByRole(commandList(), 'button', { name: 'Delete' })[index]!.dispatchEvent(
     new MouseEvent('click', { bubbles: true }),
   )
 }
 
 function errorMessage(): string {
-  return document.querySelector('.settings-prompt__command-error')?.textContent ?? ''
+  return getByRole(editor(), 'alert').textContent ?? ''
 }
 
 function saveDisabled(): boolean {
-  return (document.querySelector('.settings-prompt__command-save') as HTMLButtonElement).disabled
+  return (getByRole(editor(), 'button', { name: /^(Add|Save)$/ }) as HTMLButtonElement).disabled
 }
 
 /** Commits the whole prompt the same way the existing two-field behavior already does — Enter in
  * the claude-command field — so the commands editor is proven through the real commit path, not a
  * side door. */
 function commitPrompt(): void {
-  field('claude').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  field('Claude Command').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 }
 
 afterEach(() => {
@@ -175,10 +185,10 @@ describe('settings prompt Commands section', () => {
       { name: 'test', command: 'make test', shortcut: null },
     ])
 
-    const names = [...document.querySelectorAll('.settings-prompt__command-name')].map((el) => el.textContent)
+    const names = queryAllByRole(commandList(), 'listitem').map(nameOf)
     expect(names).toEqual(['build', 'test'])
-    expect(document.querySelectorAll('.settings-prompt__command-edit')).toHaveLength(2)
-    expect(document.querySelectorAll('.settings-prompt__command-delete')).toHaveLength(2)
+    expect(queryAllByRole(commandList(), 'button', { name: 'Edit' })).toHaveLength(2)
+    expect(queryAllByRole(commandList(), 'button', { name: 'Delete' })).toHaveLength(2)
   })
 
   // The HTML `title` doubles as the tooltip and the accessible name, so it carries the row's name.
@@ -188,8 +198,8 @@ describe('settings prompt Commands section', () => {
       { name: 'test', command: 'make test', shortcut: null },
     ])
 
-    const editTitles = [...document.querySelectorAll('.settings-prompt__command-edit')].map((el) => el.getAttribute('title'))
-    const deleteTitles = [...document.querySelectorAll('.settings-prompt__command-delete')].map((el) => el.getAttribute('title'))
+    const editTitles = getAllByRole(commandList(), 'button', { name: 'Edit' }).map((el) => el.getAttribute('title'))
+    const deleteTitles = getAllByRole(commandList(), 'button', { name: 'Delete' }).map((el) => el.getAttribute('title'))
     expect(editTitles).toEqual(['Edit build', 'Edit test'])
     expect(deleteTitles).toEqual(['Delete build', 'Delete test'])
   })
@@ -199,8 +209,9 @@ describe('settings prompt Commands section', () => {
   it('ignores an unparseable stored shortcut on the read path instead of erroring', () => {
     open([{ name: 'build', command: 'make build', shortcut: 'not a shortcut!!' }])
 
-    expect(document.querySelector('.settings-prompt__command-shortcut')).toBeNull()
-    expect(document.querySelector('.settings-prompt__command-name')?.textContent).toBe('build')
+    const row = getByRole(commandList(), 'listitem', { name: 'build' })
+    expect(row.querySelector('.settings-prompt__command-shortcut')).toBeNull()
+    expect(getByText(row, 'build').textContent).toBe('build')
   })
 
   // MUTATION: collapsing one of these branches into another's message leaves its row red.
@@ -214,7 +225,7 @@ describe('settings prompt Commands section', () => {
     openAddEditor()
     setValue(field('Name'), 'build')
     setValue(field('Command'), 'make build')
-    setValue(field('Shortcut (optional)'), shortcut)
+    setValue(field('Shortcut'), shortcut)
 
     expect(errorMessage()).toBe(message)
     expect(saveDisabled()).toBe(true)
@@ -225,7 +236,7 @@ describe('settings prompt Commands section', () => {
     openAddEditor()
     setValue(field('Name'), 'test')
     setValue(field('Command'), 'make test')
-    setValue(field('Shortcut (optional)'), 'cmd+shift+b')
+    setValue(field('Shortcut'), 'cmd+shift+b')
 
     expect(errorMessage()).toBe('That shortcut is already used by another command.')
     expect(saveDisabled()).toBe(true)
@@ -250,7 +261,7 @@ describe('settings prompt Commands section', () => {
     setValue(field('Command'), 'make build')
     buttonLabelled('Cancel').click()
 
-    expect(document.querySelector('.settings-prompt__commands-empty')).not.toBeNull()
+    expect(getByText(document.body, 'No commands yet.')).not.toBeNull()
     commitPrompt()
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
   })
@@ -263,10 +274,10 @@ describe('settings prompt Commands section', () => {
     setValue(field('Name'), 'build')
     setValue(field('Command'), 'make build')
     buttonLabelled('Add').click()
-    field('claude').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    field('Claude Command').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
     expect(onCommit).not.toHaveBeenCalled()
-    expect(document.querySelector('.settings-prompt')).toBeNull()
+    expect(dialog()).toBeNull()
   })
 
   // MUTATION: binding Escape to the two top-level fields alone (as this used to) instead of the
@@ -278,7 +289,7 @@ describe('settings prompt Commands section', () => {
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
-    expect(document.querySelector('.settings-prompt')).toBeNull()
+    expect(dialog()).toBeNull()
     expect(onCommit).not.toHaveBeenCalled()
   })
 
@@ -292,8 +303,8 @@ describe('settings prompt Commands section', () => {
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
-    expect(document.querySelector('.settings-prompt')).not.toBeNull()
-    expect(document.querySelector('.settings-prompt__commands-empty')).not.toBeNull()
+    expect(dialog()).not.toBeNull()
+    expect(getByText(document.body, 'No commands yet.')).not.toBeNull()
     commitPrompt()
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
   })
@@ -305,7 +316,7 @@ describe('settings prompt Commands section', () => {
     openAddEditor()
     setValue(field('Name'), '  build  ')
     setValue(field('Command'), '  make build  ')
-    setValue(field('Shortcut (optional)'), '  cmd+shift+b  ')
+    setValue(field('Shortcut'), '  cmd+shift+b  ')
     buttonLabelled('Add').click()
     commitPrompt()
 
@@ -393,8 +404,8 @@ describe('settings prompt Commands section', () => {
     setValue(field('Command'), 'make build')
     field('Name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
-    expect(document.querySelector('.settings-prompt')).not.toBeNull()
-    expect(document.querySelector('.settings-prompt__commands-empty')).not.toBeNull()
+    expect(dialog()).not.toBeNull()
+    expect(getByText(document.body, 'No commands yet.')).not.toBeNull()
     commitPrompt()
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
   })
@@ -406,19 +417,20 @@ describe('settings prompt Commands section', () => {
     openAddEditor()
     field('Name').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
 
-    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+    expect(dialog()).not.toBeNull()
   })
 
   // The root is the full-window scrim, so the outside-click boundary has to be the panel inside it.
   // MUTATION: dropping `boundary: panelEl` leaves this red — the scrim contains its own click.
   it('closes on a mousedown on the scrim around the panel, and not on the panel', () => {
     open([])
-    const scrim = document.querySelector('.settings-prompt') as HTMLElement
-    ;(scrim.querySelector('.settings-prompt__panel') as HTMLElement).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    expect(document.querySelector('.settings-prompt')).not.toBeNull()
+    const panel = dialog()!
+    const scrim = panel.parentElement!
+    panel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(dialog()).not.toBeNull()
 
     scrim.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    expect(document.querySelector('.settings-prompt')).toBeNull()
+    expect(dialog()).toBeNull()
   })
 
   // Opening the editor moves focus to its first field; Cancel and Save return it to `claudeInput`,
@@ -429,26 +441,25 @@ describe('settings prompt Commands section', () => {
     expect(document.activeElement).toBe(field('Name'))
 
     buttonLabelled('Cancel').click()
-    expect(document.activeElement).toBe(field('claude'))
+    expect(document.activeElement).toBe(field('Claude Command'))
   })
 })
 
 describe('the issue settings rows', () => {
-  const issuesToggle = (): HTMLInputElement => document.querySelector('.settings-prompt__issues') as HTMLInputElement
+  const issuesToggle = (): HTMLInputElement => getByRole(document.body, 'checkbox', { name: 'Issues' }) as HTMLInputElement
   const source = (name: IssueSource): HTMLInputElement =>
-    document.querySelector(`.settings-prompt__source--${name}`) as HTMLInputElement
-  const boardRow = (): HTMLElement => document.querySelector('.settings-prompt__board') as HTMLElement
-  const footer = (): string => document.querySelector('.settings-prompt__issues-footer')?.textContent ?? ''
+    getByRole(getByRole(document.body, 'radiogroup', { name: 'Source' }), 'radio', { name: name === 'github' ? 'GitHub' : 'Fizzy' }) as HTMLInputElement
+  const boardRow = (): HTMLElement => getByRole(document.body, 'group', { name: 'Board ID' })
+  const footer = (): string => getByText(document.body, /^The issues pane lists/).textContent ?? ''
 
   it('shows the Issues toggle, the two sources and the Board ID field under their labels', () => {
     open()
-    const labels = [...document.querySelectorAll('.settings-prompt__label')].map((el) => el.textContent)
-    expect(labels).toEqual(expect.arrayContaining(['Issues & Pull Requests', 'Source', 'Board ID']))
+    for (const label of ['Issues & Pull Requests', 'Source', 'Board ID']) expect(getByText(document.body, label)).not.toBeNull()
     expect(issuesToggle().checked).toBe(true)
     expect(source('github').checked).toBe(true)
     expect(source('fizzy').checked).toBe(false)
     expect(field('Fizzy board ID')).not.toBeNull()
-    expect(document.querySelector('.settings-prompt__issues')?.parentElement?.textContent).toBe('Issues')
+    expect(issuesToggle().parentElement?.textContent).toBe('Issues')
   })
 
   it('shows the Board ID row only while Fizzy is the source', () => {
@@ -493,14 +504,16 @@ describe('the issue settings rows', () => {
 
 describe('the pull requests picker', () => {
   const option = (filter: PullRequestFilter): HTMLInputElement =>
-    document.querySelector(`.settings-prompt__pull-requests--${filter}`) as HTMLInputElement
+    getByRole(getByRole(document.body, 'radiogroup', { name: 'Pull Requests' }), 'radio', {
+      name: { all: 'All', mine: 'Mine', noPullRequests: 'None' }[filter],
+    }) as HTMLInputElement
   const base = { issuesEnabled: true, issueSource: 'github' as const, fizzyBoardID: '' }
 
   it('offers All, Mine and None under its label, in that order', () => {
     open()
-    const group = document.querySelector('[role="radiogroup"][aria-label="Pull Requests"]')!
-    expect(group.querySelector('.settings-prompt__label')?.textContent).toBe('Pull Requests')
-    expect([...group.querySelectorAll('label')].map((el) => el.textContent)).toEqual(['All', 'Mine', 'None'])
+    const group = getByRole(document.body, 'radiogroup', { name: 'Pull Requests' })
+    expect(getByText(group, 'Pull Requests')).not.toBeNull()
+    expect(queryAllByRole(group, 'radio').map(nameOf)).toEqual(['All', 'Mine', 'None'])
   })
 
   it.each(['all', 'mine', 'noPullRequests'] as const)('starts on the initial filter %s', (filter) => {

@@ -128,7 +128,7 @@ const homeButton = h(
     'aria-current': 'true',
     onClick: () => showPage('home'),
   },
-  h('i', { class: 'codicon codicon-home' }),
+  h('i', { class: 'codicon codicon-home', 'aria-hidden': 'true' }),
   h('span', { class: 'sidebar-nav-item__label' }, 'Home'),
 )
 const pullsButton = h(
@@ -140,7 +140,7 @@ const pullsButton = h(
     'aria-current': 'false',
     onClick: () => showPage('pulls'),
   },
-  h('i', { class: 'codicon codicon-git-pull-request' }),
+  h('i', { class: 'codicon codicon-git-pull-request', 'aria-hidden': 'true' }),
   h('span', { class: 'sidebar-nav-item__label' }, 'Pull Requests'),
 )
 const tasksButton = h(
@@ -151,7 +151,7 @@ const tasksButton = h(
     title: 'Tasks',
     onClick: () => showPage('tasks'),
   },
-  h('i', { class: 'codicon codicon-checklist' }),
+  h('i', { class: 'codicon codicon-checklist', 'aria-hidden': 'true' }),
   h('span', { class: 'sidebar-nav-item__label' }, 'Tasks'),
 )
 // Never disposed, like `sidebar` and `columns`: they live as long as the window.
@@ -261,7 +261,7 @@ const settingsButton: HTMLElement = h(
       ])
     },
   },
-  h('i', { class: 'codicon codicon-settings-gear' }),
+  h('i', { class: 'codicon codicon-settings-gear', 'aria-hidden': 'true' }),
 )
 
 const updateButton = h(
@@ -273,7 +273,7 @@ const updateButton = h(
     hidden: true,
     onClick: () => window.steward.lifecycle.restart(),
   },
-  h('i', { class: 'codicon codicon-debug-restart' }),
+  h('i', { class: 'codicon codicon-debug-restart', 'aria-hidden': 'true' }),
   h('span', { class: 'sidebar-nav-item__label' }, 'Restart to Update'),
 )
 const showUpdateButton = (): void => {
@@ -346,7 +346,7 @@ const sidebarShell = h(
     'div',
     { class: 'sidebar-footer' },
     updateButton,
-    h('span', { class: 'sidebar-footer__build' }, STEWARD_BUILD),
+    h('span', { class: 'sidebar-footer__build', role: 'note', 'aria-label': `Build ${STEWARD_BUILD}` }, STEWARD_BUILD),
     settingsButton,
   ),
 )

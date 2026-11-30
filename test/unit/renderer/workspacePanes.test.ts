@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspacePanesView } from '../../../src/renderer/workspacePanes.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { getByRole, queryAllByRole } from '../helpers/query.ts'
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -103,14 +104,14 @@ describe('WorkspacePanesView', () => {
     const mutable = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
     document.body.append(mutable.el)
     mutable.show(workspace({ id: 'a' }))
-    expect((document.querySelector('.command-bar__add') as HTMLButtonElement).disabled).toBe(false)
+    expect((getByRole(document, 'button', { name: 'Manage commands' }) as HTMLButtonElement).disabled).toBe(false)
     mutable.dispose()
     document.body.replaceChildren()
 
     const frozen = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => false, onTyped: () => {} })
     document.body.append(frozen.el)
     frozen.show(workspace({ id: 'b' }))
-    expect((document.querySelector('.command-bar__add') as HTMLButtonElement).disabled).toBe(true)
+    expect((getByRole(document, 'button', { name: 'Manage commands' }) as HTMLButtonElement).disabled).toBe(true)
     frozen.dispose()
   })
 
@@ -124,7 +125,7 @@ describe('WorkspacePanesView', () => {
     panes.show(workspace({ commands: [{ name: 'build', command: 'make build', shortcut: null }] }))
     const shellSideBefore = document.querySelector('.workspace-panes__shell-side')
     const commandLabels = (): string[] =>
-      [...document.querySelectorAll('.command-bar__command')].map((el) => el.textContent ?? '')
+      queryAllByRole(getByRole(document, 'group', { name: 'Commands' }), 'button').map((el) => el.textContent ?? '')
     expect(commandLabels()).toEqual(['build'])
 
     panes.show(
@@ -153,7 +154,7 @@ describe('WorkspacePanesView', () => {
     panes.show(workspace({ path: '/code/steward' }))
 
     panes.show(workspace({ path: '/code/steward-renamed' }))
-    document.querySelector('.command-bar__command')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    getByRole(document, 'button', { name: 'build' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
     expect(write).toHaveBeenCalledTimes(1)
     expect(write.mock.calls[0]![1] as string).toContain('/code/steward-renamed')
@@ -171,7 +172,7 @@ describe('WorkspacePanesView', () => {
     panes.show(workspace({ claudeCommand: 'claude' }))
 
     panes.show(workspace({ claudeCommand: 'claude --resume' }))
-    document.querySelector('.command-bar__add')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    getByRole(document, 'button', { name: 'Manage commands' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
     expect(onOpenSettings).toHaveBeenCalledTimes(1)
     expect(onOpenSettings.mock.calls[0]![0]).toMatchObject({ claudeCommand: 'claude --resume' })
@@ -187,12 +188,12 @@ describe('WorkspacePanesView', () => {
     const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => mutable, onTyped: () => {} })
     document.body.append(panes.el)
     panes.show(workspace())
-    expect((document.querySelector('.command-bar__add') as HTMLButtonElement).disabled).toBe(false)
+    expect((getByRole(document, 'button', { name: 'Manage commands' }) as HTMLButtonElement).disabled).toBe(false)
 
     mutable = false
     panes.show(workspace())
 
-    expect((document.querySelector('.command-bar__add') as HTMLButtonElement).disabled).toBe(true)
+    expect((getByRole(document, 'button', { name: 'Manage commands' }) as HTMLButtonElement).disabled).toBe(true)
     panes.dispose()
   })
 })

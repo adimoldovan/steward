@@ -102,20 +102,20 @@ test('creating a plain worktree launches its Claude pane with a session id diffe
 
     // A git worktree gets no Claude space at all.
 
-    await workspaceRow(window, 'scratch').locator('.sidebar-add-worktree').click()
-    const sheet = window.locator('.new-worktree-sheet__panel[aria-label="New Worktree"]')
+    await workspaceRow(window, 'scratch').getByRole('button', { name: 'Add worktree' }).click()
+    const sheet = window.getByRole('dialog', { name: 'New Worktree' })
     await expect(sheet).toBeVisible()
     // Only the selected tab's pane shows: an author `display` rule must not beat the `hidden` attribute.
-    const panes = sheet.locator('.new-worktree-sheet__content > .new-worktree-sheet__tab-content')
-    const promptPane = panes.filter({ has: window.locator('textarea') })
+    const panes = sheet.getByRole('tabpanel', { includeHidden: true })
+    const promptPane = sheet.getByRole('tabpanel', { name: 'Prompt', exact: true, includeHidden: true })
     await expect(promptPane).toBeVisible()
-    await sheet.locator('.new-worktree-sheet__tab').filter({ hasText: 'Blank' }).click()
+    await sheet.getByRole('tab', { name: 'Blank' }).click()
     await expect(promptPane).toBeHidden()
-    await sheet.locator('.new-worktree-sheet__tab').filter({ hasText: 'Linear' }).click()
+    await sheet.getByRole('tab', { name: 'Linear' }).click()
     await expect(panes.filter({ visible: true })).toHaveCount(1)
-    await sheet.locator('.new-worktree-sheet__tab').filter({ hasText: 'Blank' }).click()
+    await sheet.getByRole('tab', { name: 'Blank' }).click()
     await expect(panes.filter({ visible: true })).toHaveCount(1)
-    await sheet.locator('.new-worktree-sheet__confirm').click()
+    await sheet.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(sheet).toBeHidden()
 
     const gitChild = await waitForChild(configDir, GIT_WORKSPACE_ID, knownIDs)
@@ -147,10 +147,10 @@ test('creating a plain worktree launches its Claude pane with a session id diffe
     // panes actually resolved to, independent of these sidecar reads, so a defect in *where* a
     // sidecar lives cannot suppress evidence of a defect in *what session id a pane launches with*.
 
-    await workspaceRow(window, 'billing-worker').locator('.sidebar-add-worktree').click()
+    await workspaceRow(window, 'billing-worker').getByRole('button', { name: 'Add worktree' }).click()
     await expect(sheet).toBeVisible()
-    await sheet.locator('.new-worktree-sheet__tab').filter({ hasText: 'Blank' }).click()
-    await sheet.locator('.new-worktree-sheet__confirm').click()
+    await sheet.getByRole('tab', { name: 'Blank' }).click()
+    await sheet.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(sheet).toBeHidden()
 
     const plainChild = await waitForChild(configDir, PARENT_ID, knownIDs)
@@ -211,10 +211,10 @@ test('a wrapped command marks a new worktree launched on the first keystroke, no
     writeFileSync(configPath, JSON.stringify(file, null, 2), 'utf8')
     const knownIDs = new Set(readWorkspaces(configDir).map((record) => record.id))
 
-    await workspaceRow(window, 'scratch').locator('.sidebar-add-worktree').click()
-    const sheet = window.locator('.new-worktree-sheet__panel[aria-label="New Worktree"]')
-    await sheet.locator('.new-worktree-sheet__tab').filter({ hasText: 'Blank' }).click()
-    await sheet.locator('.new-worktree-sheet__confirm').click()
+    await workspaceRow(window, 'scratch').getByRole('button', { name: 'Add worktree' }).click()
+    const sheet = window.getByRole('dialog', { name: 'New Worktree' })
+    await sheet.getByRole('tab', { name: 'Blank' }).click()
+    await sheet.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(sheet).toBeHidden()
     const child = await waitForChild(configDir, GIT_WORKSPACE_ID, knownIDs)
 

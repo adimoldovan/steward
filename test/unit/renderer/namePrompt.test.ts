@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openNamePrompt } from '../../../src/renderer/namePrompt.ts'
+import { getByRole, queryByRole } from '../helpers/query.ts'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -15,18 +16,19 @@ describe('openNamePrompt', () => {
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
-    expect(document.body.querySelector('.name-prompt')).toBeNull()
+    expect(queryByRole(document.body, 'dialog', { name: 'Name' })).toBeNull()
     expect(onCommit).not.toHaveBeenCalled()
   })
 
   // MUTATION: dropping `boundary: panelEl` leaves this red — the scrim contains its own click.
   it('closes on a mousedown on the scrim around the panel, and not on the panel', () => {
     openNamePrompt({ initial: '', placeholder: 'Name', onCommit: () => {} })
-    const scrim = document.querySelector('.name-prompt') as HTMLElement
-    ;(scrim.querySelector('.name-prompt__panel') as HTMLElement).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    expect(document.querySelector('.name-prompt')).not.toBeNull()
+    const panel = getByRole(document.body, 'dialog', { name: 'Name' })
+    const scrim = panel.parentElement!
+    panel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(queryByRole(document.body, 'dialog', { name: 'Name' })).not.toBeNull()
 
     scrim.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    expect(document.querySelector('.name-prompt')).toBeNull()
+    expect(queryByRole(document.body, 'dialog', { name: 'Name' })).toBeNull()
   })
 })

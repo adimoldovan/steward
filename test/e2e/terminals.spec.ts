@@ -34,12 +34,12 @@ test('both panes run in the workspace directory, and a live workspace reads runn
 
     // Off the selection, so the running colour is the row's own rather than the selection's.
     await workspaceRow(window, 'docs-site').click()
-    const frontendName = workspaceRow(window, 'frontend').locator('.sidebar-name')
-    await expect(frontendName).toHaveClass(/name-running/)
+    const frontendName = workspaceRow(window, 'frontend').locator('[data-state]')
+    await expect(frontendName).toHaveAttribute('data-state', 'running')
     await expect(frontendName).toHaveCSS('color', await tokenColor(window, '--fg'))
 
-    const idleName = workspaceRow(window, 'billing-api').locator('.sidebar-name')
-    await expect(idleName).toHaveClass(/name-idle/)
+    const idleName = workspaceRow(window, 'billing-api').locator('[data-state]')
+    await expect(idleName).toHaveAttribute('data-state', 'idle')
     await expect(idleName).toHaveCSS('color', await tokenColor(window, '--fg-muted'))
   } finally {
     await close()

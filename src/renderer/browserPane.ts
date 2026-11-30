@@ -134,7 +134,7 @@ function iconButton(icon: string, label: string, onClick: () => void): HTMLButto
  * document loses its guest — so the viewer hides it rather than detaching it.
  */
 export class BrowserPaneView implements View {
-  readonly el = h('div', { class: 'browser-pane' })
+  readonly el: HTMLElement
   readonly addressInput = h('input', {
     class: 'browser-pane__address',
     type: 'text',
@@ -164,7 +164,9 @@ export class BrowserPaneView implements View {
   constructor(
     readonly controller: BrowserController,
     private readonly deviceControls = true,
+    label = 'Browser',
   ) {
+    this.el = h('div', { class: 'browser-pane', role: 'region', 'aria-label': label })
     this.backButton = iconButton('arrow-left', 'Back', () => controller.goBack())
     this.forwardButton = iconButton('arrow-right', 'Forward', () => controller.goForward())
     this.reloadButton = iconButton('refresh', 'Reload', () => controller.reloadOrStop())
@@ -172,12 +174,14 @@ export class BrowserPaneView implements View {
       class: 'browser-pane__menu',
       type: 'button',
       'aria-label': 'User Agent',
+      'aria-haspopup': 'menu',
       onClick: onlyMouse((event) => this.openUserAgentMenu(event)),
     })
     this.viewportButton = h('button', {
       class: 'browser-pane__menu',
       type: 'button',
       'aria-label': 'Responsive viewport',
+      'aria-haspopup': 'menu',
       onClick: onlyMouse((event) => this.openViewportMenu(event)),
     })
 
@@ -305,7 +309,7 @@ export class BrowserPaneView implements View {
           )
     this.overlayEl.replaceChildren(
       h('i', { class: 'codicon codicon-warning browser-pane__failure-icon' }),
-      h('div', { class: 'viewer-message__title browser-pane__failure-title' }, failure.title),
+      h('div', { class: 'viewer-message__title browser-pane__failure-title', role: 'heading', 'aria-level': 2 }, failure.title),
       h('div', { class: 'viewer-message__detail browser-pane__failure-message' }, failure.message),
       action,
     )

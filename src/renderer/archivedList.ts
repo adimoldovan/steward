@@ -45,7 +45,7 @@ export function retentionCaption(
 export const ARCHIVED_PAGE_SIZE = 10
 
 function failureRow(message: string): HTMLElement {
-  return h('div', { class: 'archived-failure' }, h('i', { class: 'codicon codicon-warning' }), h('span', {}, message))
+  return h('div', { class: 'archived-failure', role: 'alert' }, h('i', { class: 'codicon codicon-warning' }), h('span', {}, message))
 }
 export class ArchivedWorktreesView implements View {
   readonly el: HTMLElement
@@ -70,7 +70,7 @@ export class ArchivedWorktreesView implements View {
     this.listEl = h('div', { class: 'archived-list' })
     this.el = h(
       'section',
-      { class: 'archived-section', 'aria-label': 'Archived Worktrees' },
+      { class: 'archived-section', role: 'region', 'aria-label': 'Archived Worktrees' },
       h('h2', { class: 'home-view__heading' }, 'Archived Worktrees'),
       this.listEl,
     )
@@ -115,7 +115,7 @@ export class ArchivedWorktreesView implements View {
             h(
               'div',
               { class: 'archived-empty' },
-              h('div', { class: 'archived-empty__title' }, 'No Archived Worktrees'),
+              h('div', { class: 'archived-empty__title', role: 'heading', 'aria-level': 3 }, 'No Archived Worktrees'),
               h('div', { class: 'archived-empty__detail' }, 'Archive a worktree from the sidebar to keep it here.'),
             ),
           ]
@@ -149,13 +149,14 @@ export class ArchivedWorktreesView implements View {
   private row(worktree: Workspace, workspaces: readonly Workspace[]): HTMLElement {
     const parent = workspaces.find((candidate) => candidate.id === worktree.parentID)
     const removing = this.removingIDs.has(worktree.id)
+    const nameID = crypto.randomUUID()
     return h(
       'div',
-      { class: 'archived-row' },
+      { class: 'archived-row', role: 'group', 'aria-labelledby': nameID },
       h(
         'div',
         { class: 'archived-row__main' },
-        h('span', { class: 'archived-row__name' }, worktree.name),
+        h('span', { class: 'archived-row__name', id: nameID }, worktree.name),
         // Nothing at all when the parent is gone — a hand-edited orphan still has to be removable.
         parent === undefined ? null : h('span', { class: 'archived-row__parent' }, parent.name),
         worktree.archivedAt === null

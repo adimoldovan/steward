@@ -14,6 +14,7 @@ import {
 import { markdownHTML } from '../../../src/shared/markdownHTML.ts'
 import { markdownResourceURL } from '../../../src/shared/markdownResourceURL.ts'
 import { until } from '../helpers/wait.ts'
+import { getByRole, queryAllByRole, queryByRole } from '../helpers/query.ts'
 
 /*
  * happy-dom enforces neither CSP nor `sandbox`, loads no image and runs no navigation. These tests prove the
@@ -793,15 +794,14 @@ describe('MarkdownPreviewView: the context menu', () => {
   }
 
   function items(): Array<{ label: string; disabled: boolean }> {
-    return Array.from(document.querySelectorAll('.file-tree-menu__item'), (item) => ({
+    return queryAllByRole(document.body, 'menuitem').map((item) => ({
       label: item.textContent ?? '',
       disabled: item.getAttribute('aria-disabled') === 'true',
     }))
   }
 
   function pick(label: string): void {
-    const item = Array.from(document.querySelectorAll('.file-tree-menu__item')).find((element) => element.textContent === label)!
-    item.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    getByRole(document.body, 'menuitem', { name: label }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
   }
 
   it('offers Copy, disabled with nothing selected, and Select All', async () => {
@@ -826,7 +826,7 @@ describe('MarkdownPreviewView: the context menu', () => {
     ])
     pick('Copy')
     expect(commands.map(({ name, doc }) => [name, doc === harness.doc()])).toEqual([['copy', true]])
-    expect(document.querySelector('.file-tree-menu')).toBeNull()
+    expect(queryByRole(document.body, 'menu')).toBeNull()
   })
 
   it('selects all in the frame document', async () => {
@@ -839,7 +839,7 @@ describe('MarkdownPreviewView: the context menu', () => {
   it('opens nothing for an event a script built', async () => {
     const harness = await loaded('some words')
     const event = rightClick(frameBody(harness), {}, false)
-    expect(document.querySelector('.file-tree-menu')).toBeNull()
+    expect(queryByRole(document.body, 'menu')).toBeNull()
     expect(event.defaultPrevented).toBe(false)
   })
 
@@ -847,7 +847,7 @@ describe('MarkdownPreviewView: the context menu', () => {
     const harness = await loaded('some words')
     vi.spyOn(harness.frame(), 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 100, 400, 500))
     rightClick(frameBody(harness), { clientX: 20, clientY: 30 })
-    const menu = document.querySelector<HTMLElement>('.file-tree-menu')!
+    const menu = getByRole(document.body, 'menu')
     expect([menu.style.left, menu.style.top]).toEqual(['320px', '130px'])
   })
 
@@ -855,21 +855,21 @@ describe('MarkdownPreviewView: the context menu', () => {
     const harness = await loaded('some words')
     rightClick(frameBody(harness))
     frameBody(harness).dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
-    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(1)
+    expect(queryAllByRole(document.body, 'menu')).toHaveLength(1)
     frameBody(harness).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(0)
+    expect(queryAllByRole(document.body, 'menu')).toHaveLength(0)
   })
 
   it('closes on a press in the frame, on a second right-click, and on dispose', async () => {
     const harness = await loaded('some words')
     rightClick(frameBody(harness))
     frameBody(harness).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(0)
+    expect(queryAllByRole(document.body, 'menu')).toHaveLength(0)
     rightClick(frameBody(harness))
     rightClick(frameBody(harness))
-    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(1)
+    expect(queryAllByRole(document.body, 'menu')).toHaveLength(1)
     harness.view.dispose()
-    expect(document.querySelectorAll('.file-tree-menu')).toHaveLength(0)
+    expect(queryAllByRole(document.body, 'menu')).toHaveLength(0)
   })
 
   it('reads the selection and runs commands through the prototype when the document shadows them', async () => {

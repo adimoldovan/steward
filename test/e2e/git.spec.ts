@@ -44,8 +44,16 @@ async function paneRows(window: Page): Promise<readonly string[]> {
   })
 }
 
+function changedFiles(window: Page): Locator {
+  return window.getByRole('region', { name: 'Changed files' })
+}
+
+function commitHistoryHeader(window: Page): Locator {
+  return changedFiles(window).getByText(/^Commit history \(/)
+}
+
 function changedFileRow(window: Page, path: string, staged: boolean): Locator {
-  return window.locator(`.changed-file-row[data-path="${path}"][data-side="${staged ? 'staged' : 'unstaged'}"]`)
+  return changedFiles(window).locator(`[data-path="${path}"][data-side="${staged ? 'staged' : 'unstaged'}"]`)
 }
 
 /**
@@ -70,11 +78,9 @@ async function sideText(window: Page, side: 'original' | 'modified'): Promise<st
 /** Selects the git workspace and waits for its changed-files pane to have read status once. */
 async function openRepo(app: LaunchedApp): Promise<void> {
   await workspaceRow(app.window, WORKSPACE.name).click()
-  await expect(app.window.locator('.changed-files')).toBeVisible()
-  await expect(app.window.locator('.changed-file-row')).toHaveCount(3)
-  await expect(app.window.locator('.commit-history .changed-files-section__header span').first()).toHaveText(
-    'Commit history (1)',
-  )
+  await expect(changedFiles(app.window)).toBeVisible()
+  await expect(changedFiles(app.window).locator('[data-path][data-side]')).toHaveCount(3)
+  await expect(commitHistoryHeader(app.window)).toHaveText('Commit history (1)')
 }
 
 /**
@@ -173,9 +179,9 @@ test('Stage on a row’s context menu moves it from Unstaged to Staged', async (
     await expect(changedFileRow(window, 'fresh.txt', true)).toHaveCount(0)
 
     await changedFileRow(window, 'fresh.txt', false).click({ button: 'right' })
-    const menu = window.locator('.file-tree-menu__item')
-    await expect(menu.filter({ hasText: 'Stage' })).toHaveCount(1)
-    await menu.filter({ hasText: 'Stage' }).click()
+    const stage = window.getByRole('menuitem', { name: 'Stage' })
+    await expect(stage).toHaveCount(1)
+    await stage.click()
 
     // Waited for by the row's own arrival on the staged side, not by polling the whole pane for the
     // list below: that list's *first* sample is the pane as it stands before the write lands, so a
@@ -218,18 +224,18 @@ test('the Commits section marks the unpushed commit and opens a commit file’s 
     git(repo, 'commit', '-m', 'Unpushed change', '--', 'fold.js')
     const short = git(repo, 'rev-parse', '--short', 'HEAD')
 
-    const header = window.locator('.changed-files-section.commit-history .changed-files-section__header span').first()
+    const header = commitHistoryHeader(window)
     await expect(header, 'the Commits header never reached 2').toHaveText('Commit history (2)')
 
-    const unpushed = window.locator('.commit-row', { hasText: 'Unpushed change' })
-    const base = window.locator('.commit-row', { hasText: 'base' })
+    const unpushed = window.locator('[data-commit]', { hasText: 'Unpushed change' })
+    const base = window.locator('[data-commit]', { hasText: 'base' })
     await expect(unpushed.locator('.commit-row__dot')).toHaveClass(/commit-row__dot--unpushed/)
     await expect(base.locator('.commit-row__dot')).not.toHaveClass(/commit-row__dot--unpushed/)
     await expect(base.locator('.commit-row__tag')).toHaveText('origin/main')
 
     await unpushed.click()
-    await window.locator('.changed-file-row[data-side="commit"][data-path="fold.js"]').click()
-    await expect(window.locator('.tab__title', { hasText: `fold.js (${short})` })).toHaveCount(1)
+    await changedFiles(window).locator('[data-side="commit"][data-path="fold.js"]').click()
+    await expect(window.getByRole('tab', { name: `fold.js (${short})` })).toHaveCount(1)
     await expect.poll(() => sideText(window, 'original')).toBe(FOLD_HEAD_TEXT)
     expect(await sideText(window, 'modified')).toBe(FOLD_WORKTREE_TEXT)
   } finally {
@@ -270,14 +276,14 @@ test('committing in a linked worktree adds the commit to the Commits section whi
   })
   const { window } = app
   try {
-    await window.locator('.sidebar-row--worktree[title="feature"]').click()
-    const header = window.locator('.changed-files-section.commit-history .changed-files-section__header span').first()
+    await window.locator('[data-kind="worktree"][title="feature"]').click()
+    const header = commitHistoryHeader(window)
     await expect(header, 'the Commits header never reached 1').toHaveText('Commit history (1)')
 
     run(worktree, 'commit', '-q', '-m', 'ship')
 
     await expect(header, 'the worktree pane never saw the commit').toHaveText('Commit history (2)', { timeout: 10_000 })
-    await expect(window.locator('.commit-row', { hasText: 'ship' })).toHaveCount(1)
+    await expect(window.locator('[data-commit]', { hasText: 'ship' })).toHaveCount(1)
   } finally {
     await app.close()
     rmSync(outer, { recursive: true, force: true })

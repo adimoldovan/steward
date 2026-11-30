@@ -42,7 +42,7 @@ function itemElement(item: MenuItem, close: () => void): HTMLElement {
               close()
             }),
     },
-    item.checked === true ? h('i', { class: 'codicon codicon-check file-tree-menu__check' }) : null,
+    item.checked === true ? h('i', { class: 'codicon codicon-check file-tree-menu__check', 'aria-hidden': 'true' }) : null,
     item.label,
   )
 }

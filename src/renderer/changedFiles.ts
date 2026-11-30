@@ -139,7 +139,7 @@ export class ChangedFilesView implements View {
   constructor(private readonly callbacks: ChangedFilesOptions) {
     this.headerEl = h('div', { class: 'changed-files__header' })
     this.contentEl = h('div', { class: 'changed-files__content' })
-    this.el = h('div', { class: 'changed-files' }, this.headerEl, this.contentEl)
+    this.el = h('div', { class: 'changed-files', role: 'region', 'aria-label': 'Changed files' }, this.headerEl, this.contentEl)
     this.history = new CommitHistory({
       onChange: () => this.render(),
       onOpenCommitDiff: (commit, path) => callbacks.onOpenCommitDiff(commit, path),
@@ -321,6 +321,8 @@ export class ChangedFilesView implements View {
         'div',
         {
           class: 'changed-files-branch',
+          role: 'group',
+          'aria-label': 'Branch',
           title: branchTooltip(label, result.aheadCount, result.behindCount),
           onContextmenu: attachMenu ? onlyMouse((event) => this.showBranchMenu(event)) : null,
         },
@@ -356,7 +358,7 @@ export class ChangedFilesView implements View {
       ahead > 0
         ? h(
             'span',
-            { class: 'changed-files-branch__badge changed-files-branch__badge--ahead' },
+            { class: 'changed-files-branch__badge changed-files-branch__badge--ahead', role: 'img', 'aria-label': `${ahead} ahead` },
             h('i', { class: 'codicon codicon-arrow-up' }),
             String(ahead),
           )
@@ -364,7 +366,7 @@ export class ChangedFilesView implements View {
       behind > 0
         ? h(
             'span',
-            { class: 'changed-files-branch__badge changed-files-branch__badge--behind' },
+            { class: 'changed-files-branch__badge changed-files-branch__badge--behind', role: 'img', 'aria-label': `${behind} behind` },
             h('i', { class: 'codicon codicon-arrow-down' }),
             String(behind),
           )
@@ -432,7 +434,7 @@ export class ChangedFilesView implements View {
   }
 
   private message(title: string): HTMLElement {
-    return h('div', { class: 'changed-files-message' }, h('div', { class: 'changed-files-message__title' }, title))
+    return h('div', { class: 'changed-files-message', role: 'status' }, h('div', { class: 'changed-files-message__title' }, title))
   }
 
   private section(title: string, files: readonly GitFileStatus[], side: DiffSide): HTMLElement {

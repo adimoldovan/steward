@@ -18,11 +18,11 @@ function close(server: Server): Promise<void> {
 }
 
 function visiblePane(window: Page): Locator {
-  return window.locator('.browser-pane:not([hidden])')
+  return window.getByRole('region', { name: 'Browser', exact: true })
 }
 
 async function go(window: Page, address: string): Promise<void> {
-  const input = visiblePane(window).locator('.browser-pane__address')
+  const input = visiblePane(window).getByRole('textbox', { name: 'Address' })
   await input.fill(address)
   await input.press('Enter')
 }
@@ -70,11 +70,11 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
   const { app, window, close: closeApp } = await launchApp()
   try {
     await workspaceRow(window, 'frontend').click()
-    await window.locator('.special-tab[data-special="browser"]').click()
+    await window.getByRole('tab', { name: 'Browser', exact: true }).click()
     await expect(visiblePane(window)).toHaveCount(1)
 
     await go(window, `127.0.0.1:${port}`)
-    const address = visiblePane(window).locator('.browser-pane__address')
+    const address = visiblePane(window).getByRole('textbox', { name: 'Address' })
     await expect(address).toHaveValue(`http://127.0.0.1:${port}/`)
     await expect.poll(() => inGuest(app, 'document.body.innerText'), { timeout: 20_000 }).toContain(MARKER)
 
@@ -92,9 +92,7 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
       guest.sendInputEvent({ type: 'char', keyCode: 'l', modifiers: ['meta'] })
       guest.sendInputEvent({ type: 'keyUp', keyCode: 'l', modifiers: ['meta'] })
     })
-    await expect
-      .poll(() => window.evaluate(() => document.activeElement?.classList.contains('browser-pane__address') === true))
-      .toBe(true)
+    await expect(address).toBeFocused()
     expect(
       await window.evaluate(() => {
         const input = document.activeElement as HTMLInputElement
@@ -129,25 +127,25 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
     const webview = visiblePane(window).locator('webview')
     const guestBox = (await webview.boundingBox())!
     await expect.poll(async () => isPageBlue(await pixelAt(app, guestBox.x + guestBox.width - 10, guestBox.y + guestBox.height - 10))).toBe(true)
-    await visiblePane(window).locator('.browser-pane__menu[aria-label="Responsive viewport"]').click()
-    const menu = window.locator('.file-tree-menu')
+    await visiblePane(window).getByRole('button', { name: 'Responsive viewport' }).click()
+    const menu = window.getByRole('menu', { includeHidden: true })
     await expect(menu).toBeVisible()
     const menuBox = (await menu.boundingBox())!
     const x = menuBox.x + menuBox.width / 2
     const y = menuBox.y + menuBox.height - 6
     expect(y).toBeGreaterThan(guestBox.y)
-    expect(await window.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('.file-tree-menu') !== null, [x, y])).toBe(true)
+    expect(await window.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('[role="menu"]') !== null, [x, y])).toBe(true)
     await expect.poll(async () => isPageBlue(await pixelAt(app, x, y))).toBe(false)
     await window.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
 
     await go(window, `127.0.0.1:${closedPort}`)
-    await expect(visiblePane(window).locator('.browser-pane__failure-title')).toHaveText('Can’t Load Page', { timeout: 20_000 })
+    await expect(visiblePane(window).getByRole('heading', { level: 2 })).toHaveText('Can’t Load Page', { timeout: 20_000 })
 
     await go(window, 'file:///etc/hosts')
-    await expect(visiblePane(window).locator('.browser-pane__failure-title')).toHaveText('Not a Valid Address')
+    await expect(visiblePane(window).getByRole('heading', { level: 2 })).toHaveText('Not a Valid Address')
     await expect(visiblePane(window).locator('.browser-pane__failure-message')).toHaveText('Steward can’t open “file:///etc/hosts”.')
-    await visiblePane(window).locator('.browser-pane__dismiss').click()
+    await visiblePane(window).getByRole('button', { name: 'Dismiss' }).click()
 
     await go(window, `127.0.0.1:${port}`)
     await expect(visiblePane(window).locator('.browser-pane__failure')).toBeHidden({ timeout: 20_000 })
@@ -157,7 +155,7 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
     await workspaceRow(window, 'billing-api').click()
     await expect(visiblePane(window)).toHaveCount(0)
     await workspaceRow(window, 'frontend').click()
-    await window.locator('.special-tab[data-special="browser"]').click()
+    await window.getByRole('tab', { name: 'Browser', exact: true }).click()
     await expect(address).toHaveValue(`http://127.0.0.1:${port}/`)
     expect(await inGuest(app, 'document.body.innerText')).toContain(MARKER)
     expect(await inGuest(app, 'location.href')).toBe(`http://127.0.0.1:${port}/`)
@@ -167,10 +165,10 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
     // anything above it is re-parented, and hiding the file tree used to do exactly that — building
     // and disposing a splitter around the viewer — which left the pane blank with no way back.
     await clickMenuItem(app, ['View', 'Show File Tree'])
-    await expect(window.locator('.file-tree')).toHaveCount(0)
+    await expect(window.locator('[role="tree"]')).toHaveCount(0)
     expect(await inGuest(app, 'document.body.innerText')).toContain(MARKER)
     await clickMenuItem(app, ['View', 'Show File Tree'])
-    await expect(window.locator('.file-tree')).toHaveCount(1)
+    await expect(window.locator('[role="tree"]')).toHaveCount(1)
     expect(await inGuest(app, 'document.body.innerText')).toContain(MARKER)
     expect(requests).toBe(requestsBeforeSwitch)
   } finally {
@@ -210,7 +208,7 @@ test('a guest marked as a pull request opens links that leave the PR in the defa
     const opened = (): Promise<string[]> => app.evaluate(() => (globalThis as { opened?: string[] }).opened ?? [])
 
     await workspaceRow(window, 'frontend').click()
-    await window.locator('.special-tab[data-special="browser"]').click()
+    await window.getByRole('tab', { name: 'Browser', exact: true }).click()
     const pullRequest = `http://127.0.0.1:${port}/owner/repo/pull/1`
     await go(window, pullRequest)
     await expect.poll(() => inGuest(app, 'location.href'), { timeout: 20_000 }).toBe(pullRequest)

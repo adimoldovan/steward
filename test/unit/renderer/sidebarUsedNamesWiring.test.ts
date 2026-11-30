@@ -12,6 +12,7 @@ import type { NewWorktreeSheetOptions } from '../../../src/renderer/newWorktreeS
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
+import { getByRole } from '../helpers/query.ts'
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -81,7 +82,7 @@ async function openSheetWith(usedNames: () => Promise<string[] | null>, extra: E
   lastSidebar = sidebar
   await sidebar.ready
   await new Promise((resolve) => setTimeout(resolve, 0))
-  sidebar.el.querySelector('.sidebar-add-worktree')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  getByRole(sidebar.el, 'button', { name: 'Add worktree' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
   expect(openSpy).toHaveBeenCalledTimes(1)
   return openSpy.mock.calls[0]![0] as NewWorktreeSheetOptions
 }

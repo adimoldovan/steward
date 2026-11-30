@@ -18,8 +18,8 @@ test('a worktree row shows its details after a long hover, and takes them away a
   const handle = await launchApp()
 
   try {
-    const sheet = handle.window.locator('.worktree-sheet')
-    const fixNav = handle.window.locator('.sidebar-row--worktree').filter({ hasText: 'wt-fix-nav' })
+    const sheet = handle.window.getByRole('tooltip', { includeHidden: true })
+    const fixNav = handle.window.locator('[data-kind="worktree"]').filter({ hasText: 'wt-fix-nav' })
 
     // Nothing at all while the pointer is merely passing: the whole point of the wait. The waits
     // are real, not a `toHaveCount(0)` that would resolve on its first poll and pass against any
@@ -27,7 +27,7 @@ test('a worktree row shows its details after a long hover, and takes them away a
     await fixNav.hover()
     await handle.window.waitForTimeout(600)
     await expect(sheet).toHaveCount(0)
-    await handle.window.locator('.sidebar-row--worktree').filter({ hasText: 'redesign' }).hover()
+    await handle.window.locator('[data-kind="worktree"]').filter({ hasText: 'redesign' }).hover()
     await handle.window.waitForTimeout(600)
     await expect(sheet).toHaveCount(0)
 
@@ -35,11 +35,11 @@ test('a worktree row shows its details after a long hover, and takes them away a
     await expect(sheet).toHaveCount(1, { timeout: 10_000 })
     // The workspace's own name — `fix-nav` — not the row's label, which is the folder `wt-fix-nav`
     // while this fixture worktree has no branch.
-    await expect(sheet.locator('.worktree-sheet__name')).toHaveText('fix-nav')
-    await expect(sheet.locator('.worktree-sheet__branch')).toHaveText('No branch')
+    await expect(sheet.getByRole('heading')).toHaveText('fix-nav')
+    await expect(sheet.getByRole('group', { name: 'Branch' }).getByRole('definition')).toHaveText('No branch')
     // No `gh` in the fixture, so there is nothing to report about a pull request — and the card
     // says so rather than leaving the section blank.
-    await expect(sheet.locator('.worktree-sheet__empty')).toHaveText('None')
+    await expect(sheet.getByRole('group', { name: 'Pull request' }).getByRole('definition')).toHaveText('None')
 
     // Inside the window on every edge. The card is anchored to the row's right, which on a narrow
     // window would otherwise put it past the far edge.
@@ -56,7 +56,7 @@ test('a worktree row shows its details after a long hover, and takes them away a
     await handle.window.mouse.move(box.x + box.width / 2, box.y + 12, { steps: 5 })
     await handle.window.waitForTimeout(1000)
     await expect(sheet).toHaveCount(1)
-    await sheet.locator('.worktree-sheet__name').selectText()
+    await sheet.getByRole('heading').selectText()
     expect(await handle.window.evaluate(() => getSelection()?.toString())).toBe('fix-nav')
 
     // Leaving the card for the panes takes it away.

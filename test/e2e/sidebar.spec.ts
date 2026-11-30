@@ -43,15 +43,15 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
     await expect(window.locator('.sidebar')).not.toContainText('old-experiment')
     await expect(window.locator('.sidebar')).not.toContainText('wt-old-experiment')
 
-    await expect(window.locator('.panes-empty')).toHaveCount(1)
+    await expect(window.getByText('No workspace selected', { exact: true })).toHaveCount(1)
 
     const frontendRow = workspaceRow(window, 'frontend')
     await frontendRow.click()
     await expect(window.locator('.terminal-pane')).toHaveCount(2)
-    await expect(frontendRow).toHaveClass(/sidebar-row--selected/)
+    await expect(frontendRow).toHaveAttribute('aria-current', 'true')
 
     const selectedColor = await frontendRow
-      .locator('.sidebar-name')
+      .locator('[data-state]')
       .evaluate((element) => getComputedStyle(element).color)
     expect(selectedColor).toBe(await tokenColor(window, '--fg'))
 
@@ -81,7 +81,7 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
     // The native leg stays out of reach: an accelerator is consumed by the NSMenu from an event
     // stream Playwright's synthesised input never joins, so the key press belongs to the manual
     // walk-through and the binding is asserted above.
-    await expect(window.locator('.sidebar-row--selected')).toContainText('docs-site')
+    await expect(window.locator('[data-kind][aria-current="true"]')).toContainText('docs-site')
   } finally {
     await close()
   }

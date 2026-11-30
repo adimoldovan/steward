@@ -17,6 +17,7 @@ import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { BrowserGuest, GuestEvents } from '../../../src/renderer/browserController.ts'
 import { fakeGuests } from '../helpers/fakeGuest.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
+import { getByRole, getByText, nameOf, queryAllByRole, queryByRole, roleOf } from '../helpers/query.ts'
 
 const WIDTH = 1600
 /** Every store `mount` builds, disposed in `afterEach` regardless of whether the test disposed its view. */
@@ -290,13 +291,19 @@ function fireMenu(stubs: Stubs, channel: MenuChannel, checked: boolean): void {
 }
 
 function dragDivider(splitter: HTMLElement, from: number, to: number): void {
-  const divider = splitter.querySelector(':scope > .splitter__divider')
-  if (!(divider instanceof HTMLElement)) throw new Error('no divider')
+  const divider = dividerOf(splitter)
   divider.setPointerCapture = vi.fn()
   divider.releasePointerCapture = vi.fn()
   divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: from, pointerId: 1, bubbles: true }))
   divider.dispatchEvent(new PointerEvent('pointermove', { clientX: to, pointerId: 1, bubbles: true }))
   divider.dispatchEvent(new PointerEvent('pointerup', { clientX: to, pointerId: 1, bubbles: true }))
+}
+
+/** The splitter's own divider, not one of a splitter nested inside it. */
+function dividerOf(splitter: Element): HTMLElement {
+  const divider = [...splitter.children].find((el) => roleOf(el) === 'separator')
+  if (!(divider instanceof HTMLElement)) throw new Error('no divider')
+  return divider
 }
 
 function splitters(view: WorkspaceColumnsView): HTMLElement[] {
@@ -320,19 +327,32 @@ function fractionsOf(el: HTMLElement): number[] {
     .map((track) => Number(track.replace('fr', '')))
 }
 
-/** The click target inside a row: the handler sits on the icon-and-name half, not on the row. */
+/** The row's name: the click handler sits on the icon-and-name half, not on the row. */
 function rowFor(view: WorkspaceColumnsView, path: string): HTMLElement {
-  const row = view.el.querySelector(`.file-row[data-path="${path}"] .file-row__main`)
-  if (!(row instanceof HTMLElement)) throw new Error(`no row for ${path}`)
-  return row
+  const row = queryAllByRole(view.el, 'treeitem').find((el) => el.dataset.path === path)
+  if (row === undefined) throw new Error(`no row for ${path}`)
+  return getByText(row, path.slice(path.lastIndexOf('/') + 1))
+}
+
+function changedFileRow(view: WorkspaceColumnsView, name: string): HTMLElement {
+  return getByText(getByRole(view.el, 'region', { name: 'Changed files' }), name)
 }
 
 function click(el: HTMLElement, detail: number): void {
   el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
 }
 
+/** The file tabs, without the viewer's special tabs. */
+function fileTabs(view: WorkspaceColumnsView): HTMLElement[] {
+  return queryAllByRole(view.el, 'tab').filter((tab) => tab.hasAttribute('data-path'))
+}
+
+function activeTab(view: WorkspaceColumnsView): HTMLElement | undefined {
+  return fileTabs(view).find((tab) => tab.getAttribute('aria-selected') === 'true')
+}
+
 function tabPaths(view: WorkspaceColumnsView): string[] {
-  return [...view.el.querySelectorAll('.tab')].map((tab) => tab.getAttribute('data-path') ?? '')
+  return fileTabs(view).map((tab) => tab.getAttribute('data-path') ?? '')
 }
 
 beforeEach(() => {
@@ -383,7 +403,7 @@ describe('the three columns', () => {
 
     // Terminals are the first column now, so the divider is dragged *left* to squeeze them.
     const inner = splitters(view)[1]!
-    const divider = inner.querySelector(':scope > .splitter__divider') as HTMLElement
+    const divider = dividerOf(inner)
     divider.setPointerCapture = vi.fn()
     divider.releasePointerCapture = vi.fn()
     divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: 800, pointerId: 1, bubbles: true }))
@@ -408,7 +428,7 @@ describe('what the columns remember', () => {
 
     // The tree is the last column now: its divider sits 397px from the *right* edge.
     const outer = splitters(view)[0]!
-    const divider = outer.querySelector(':scope > .splitter__divider') as HTMLElement
+    const divider = dividerOf(outer)
     divider.setPointerCapture = vi.fn()
     divider.releasePointerCapture = vi.fn()
     divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: 1120, pointerId: 1, bubbles: true }))
@@ -469,15 +489,15 @@ describe('what the columns remember', () => {
     view.show(workspace('a', '/a'))
     await tick()
     expect(tabPaths(view)).toEqual(['/a/one.txt', '/a/two.txt'])
-    expect(view.el.querySelector('.tab--preview')?.getAttribute('data-path')).toBe('/a/two.txt')
-    expect(view.el.querySelector('.tab--active')?.getAttribute('data-path')).toBe('/a/two.txt')
+    expect(fileTabs(view).find((tab) => tab.classList.contains('tab--preview'))?.getAttribute('data-path')).toBe('/a/two.txt')
+    expect(activeTab(view)?.getAttribute('data-path')).toBe('/a/two.txt')
     view.dispose()
 
     const relaunched = mount(stubs)
     relaunched.show(workspace('a', '/a'))
     await tick()
     expect(tabPaths(relaunched)).toEqual(['/a/one.txt', '/a/two.txt'])
-    expect(relaunched.el.querySelector('.tab--preview')?.getAttribute('data-path')).toBe('/a/two.txt')
+    expect(fileTabs(relaunched).find((tab) => tab.classList.contains('tab--preview'))?.getAttribute('data-path')).toBe('/a/two.txt')
 
     relaunched.dispose()
   })
@@ -501,8 +521,8 @@ describe('what the columns remember', () => {
     await tick()
 
     expect(tabPaths(view)).toEqual(['/a/one.txt', '/a/two.txt'])
-    expect(view.el.querySelector('.tab--active')?.getAttribute('data-path')).toBe('/a/two.txt')
-    expect(view.el.querySelector('.viewer-message__title')?.textContent).not.toBe('No File Selected')
+    expect(activeTab(view)?.getAttribute('data-path')).toBe('/a/two.txt')
+    expect(queryByRole(view.el, 'heading', { name: 'No File Selected' })).toBeNull()
 
     view.dispose()
   })
@@ -519,7 +539,7 @@ describe('what the columns remember', () => {
     await tick()
 
     expect(tabPaths(view)).toEqual([])
-    expect(view.el.querySelector('.viewer-alert')).toBeNull()
+    expect(queryByRole(view.el, 'alertdialog')).toBeNull()
     // And the empty set it is showing must not be written back over what is stored.
     expect(stubs.tabWrites).toEqual([])
 
@@ -573,7 +593,7 @@ describe('the tree and the viewer', () => {
     click(rowFor(view, '/a/one.txt'), 1)
     await tick()
     expect(tabPaths(view)).toEqual(['/a/one.txt'])
-    expect(view.el.querySelector('.tab')?.className).toContain('tab--preview')
+    expect(fileTabs(view)[0]?.className).toContain('tab--preview')
 
     // A second file takes the one preview slot rather than adding a tab.
     click(rowFor(view, '/a/two.txt'), 1)
@@ -585,7 +605,7 @@ describe('the tree and the viewer', () => {
     click(rowFor(view, '/a/one.txt'), 2)
     await tick()
     expect(tabPaths(view)).toEqual(['/a/one.txt'])
-    expect(view.el.querySelector('.tab')?.className).not.toContain('tab--preview')
+    expect(fileTabs(view)[0]?.className).not.toContain('tab--preview')
 
     view.dispose()
   })
@@ -629,12 +649,12 @@ describe('a read that lands after the reader has already acted', () => {
 
     fireMenu(stubs, 'menu:toggleFileTree', true)
     await tick()
-    expect(view.el.querySelector('.file-tree')).not.toBeNull()
+    expect(queryByRole(view.el, 'tree')).not.toBeNull()
 
     stubs.releaseTreeVisible!()
     await tick()
 
-    expect(view.el.querySelector('.file-tree')).not.toBeNull()
+    expect(queryByRole(view.el, 'tree')).not.toBeNull()
 
     view.dispose()
   })
@@ -656,7 +676,7 @@ describe('unsaved edits across a workspace switch', () => {
     click(rowFor(view, '/a/one.txt'), 2)
     await tick()
     buffers.get('/a/one.txt')!.setValue('unsaved work')
-    expect(view.el.querySelector('.tab__dot')).not.toBeNull()
+    expect(queryByRole(view.el, 'img', { name: 'Unsaved changes' })).not.toBeNull()
 
     view.show(workspace('b', '/b'))
     await tick()
@@ -667,7 +687,7 @@ describe('unsaved edits across a workspace switch', () => {
     expect(buffers.get('/a/one.txt')!.getValue()).toBe('unsaved work')
     // The dot is the whole point: a buffer kept alive that the column reports as clean would let
     // the next close throw the edits away with no prompt.
-    expect(view.el.querySelector('.tab__dot')).not.toBeNull()
+    expect(queryByRole(view.el, 'img', { name: 'Unsaved changes' })).not.toBeNull()
     // And the buffer was never rebuilt: a second one for the same path would have loaded the disk
     // text, so counting creations is what separates "kept" from "reloaded and lucky".
     expect(created).toEqual(['/a/one.txt'])
@@ -692,16 +712,16 @@ describe('the conflict alert', () => {
     await tick()
     // Dirty, so closing the tab raises "Save changes to one.txt?" instead of closing it.
     buffers.get('/a/one.txt')!.setValue('edited')
-    view.viewer.el.querySelector('.tab__close')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    getByRole(view.viewer.el, 'button', { name: 'Close one.txt' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await tick()
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toContain('one.txt')
+    expect(nameOf(getByRole(view.el, 'alertdialog'))).toContain('one.txt')
     expect(tabPaths(view)).toEqual(['/a/one.txt'])
 
     click(rowFor(view, '/a/two.txt'), 1)
     click(rowFor(view, '/a/two.txt'), 2)
     await tick()
     expect(tabPaths(view)).toEqual(['/a/one.txt'])
-    expect(view.el.querySelector('.viewer-alert__title')?.textContent).toContain('one.txt')
+    expect(nameOf(getByRole(view.el, 'alertdialog'))).toContain('one.txt')
 
     view.dispose()
   })
@@ -718,8 +738,8 @@ describe('hiding the left column', () => {
     fireMenu(stubs, 'menu:toggleFileTree', false)
     await tick()
 
-    expect(view.el.querySelector('.file-tree')).toBeNull()
-    expect(view.el.querySelector('.file-row')).toBeNull()
+    expect(queryByRole(view.el, 'tree')).toBeNull()
+    expect(queryAllByRole(view.el, 'treeitem')).toHaveLength(0)
     // Two columns now — but by collapsing the outer split, not by pulling the viewer out of it:
     // that move is what used to leave every browser in the window blank.
     const [outer, inner] = splitters(view)
@@ -731,7 +751,7 @@ describe('hiding the left column', () => {
     fireMenu(stubs, 'menu:toggleFileTree', true)
     await tick()
 
-    expect(view.el.querySelector('.file-tree')).not.toBeNull()
+    expect(queryByRole(view.el, 'tree')).not.toBeNull()
     expect(rowFor(view, '/a/one.txt')).not.toBeNull()
 
     view.dispose()
@@ -768,7 +788,7 @@ describe('hiding the left column', () => {
 
     view.show(workspace('a', '/a'))
     await tick()
-    expect(view.el.querySelector('.file-tree')).toBeNull()
+    expect(queryByRole(view.el, 'tree')).toBeNull()
     expect(stubs.watchCalls).toEqual(['a'])
 
     view.show(workspace('b', '/b'))
@@ -833,13 +853,13 @@ describe('the changed-files pane', () => {
 
     // The gitRepos answer hasn't landed yet, so the column is still just the bare tree.
     expect(splitters(view)).toHaveLength(3)
-    expect(view.el.querySelector('.changed-files')).toBeNull()
+    expect(queryByRole(view.el, 'region', { name: 'Changed files' })).toBeNull()
 
     stubs.releaseGitRepos!()
     await tick()
 
     expect(splitters(view)).toHaveLength(4)
-    expect(view.el.querySelector('.changed-files')).not.toBeNull()
+    expect(queryByRole(view.el, 'region', { name: 'Changed files' })).not.toBeNull()
 
     view.dispose()
   })
@@ -852,15 +872,15 @@ describe('the changed-files pane', () => {
 
     view.show(workspace('a', '/a'))
     await tick()
-    expect(view.el.querySelector('.changed-files')).not.toBeNull()
+    expect(queryByRole(view.el, 'region', { name: 'Changed files' })).not.toBeNull()
 
     view.show(workspace('b', '/b'))
     await tick()
-    expect(view.el.querySelector('.changed-files')).toBeNull()
+    expect(queryByRole(view.el, 'region', { name: 'Changed files' })).toBeNull()
 
     view.show(workspace('a', '/a'))
     await tick()
-    expect(view.el.querySelector('.changed-files')).not.toBeNull()
+    expect(queryByRole(view.el, 'region', { name: 'Changed files' })).not.toBeNull()
 
     view.dispose()
   })
@@ -868,14 +888,12 @@ describe('the changed-files pane', () => {
 
 describe('Reveal in File Browser', () => {
   function revealTab(view: WorkspaceColumnsView): void {
-    view.el.querySelector('.tab')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    const item = [...document.querySelectorAll('.file-tree-menu__item')].find((el) => el.textContent === 'Reveal in File Browser')
-    if (!(item instanceof HTMLElement)) throw new Error('no Reveal in File Browser item')
-    item.click()
+    fileTabs(view)[0]!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    getByRole(document, 'menuitem', { name: 'Reveal in File Browser' }).click()
   }
 
   function selectedPaths(view: WorkspaceColumnsView): string[] {
-    return [...view.el.querySelectorAll('.file-row--selected')].map((el) => el.getAttribute('data-path') ?? '')
+    return queryAllByRole(view.el, 'treeitem').filter((el) => el.getAttribute('aria-selected') === 'true').map((el) => el.getAttribute('data-path') ?? '')
   }
 
   it('shows a hidden tree through main, then selects the tab’s file in it', async () => {
@@ -888,7 +906,7 @@ describe('Reveal in File Browser', () => {
     await tick()
     fireMenu(stubs, 'menu:toggleFileTree', false)
     await tick()
-    expect(view.el.querySelector('.file-tree')).toBeNull()
+    expect(queryByRole(view.el, 'tree')).toBeNull()
 
     revealTab(view)
     await tick()
@@ -915,7 +933,7 @@ describe('Reveal in File Browser', () => {
     await tick()
     view.show(workspace('a', '/a'))
     await tick()
-    ;(view.el.querySelector('.changed-file-row') as HTMLElement).click()
+    changedFileRow(view, 'one.txt').click()
     await tick()
 
     revealTab(view)
@@ -944,8 +962,8 @@ describe('Reveal in File Browser', () => {
     await tick()
     view.show(workspace('a', '/a'))
     await tick()
-    view.el.querySelector('.changed-file-row')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    ;([...document.querySelectorAll('.file-tree-menu__item')].find((el) => el.textContent === 'Open Source') as HTMLElement).click()
+    changedFileRow(view, 'one.txt').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+    getByRole(document, 'menuitem', { name: 'Open Source' }).click()
     await tick()
     expect(tabPaths(view)).toEqual(['/private/a/one.txt'])
     fireMenu(stubs, 'menu:toggleFileTree', false)
@@ -954,7 +972,7 @@ describe('Reveal in File Browser', () => {
     revealTab(view)
     await tick()
 
-    expect(view.el.querySelector('.file-tree')).toBeNull()
+    expect(queryByRole(view.el, 'tree')).toBeNull()
     expect(stubs.treeVisibleWrites).toEqual([])
     view.dispose()
   })
@@ -979,12 +997,10 @@ describe('the changed-files pane and the viewer', () => {
     view.show(workspace('a', '/a'))
     await tick()
 
-    const row = view.el.querySelector('.changed-file-row')
-    if (!(row instanceof HTMLElement)) throw new Error('no changed-file row')
-    row.click()
+    changedFileRow(view, 'one.txt').click()
     await tick()
 
-    expect([...view.el.querySelectorAll('.tab__title')].map((el) => el.textContent)).toEqual(['one.txt (unstaged)'])
+    expect(fileTabs(view).map((tab) => nameOf(tab))).toEqual(['one.txt (unstaged)'])
     expect(stubs.diffCalls).toEqual([
       { status: { kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }, side: 'unstaged' },
     ])

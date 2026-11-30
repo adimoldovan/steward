@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clampRatio, tracksTemplate, SplitterView, type SplitterOptions } from '../../../src/renderer/splitter.ts'
+import { getByRole, queryByRole } from '../helpers/query.ts'
 
 const HEIGHT = 600
 const DIVIDER = 6
@@ -43,7 +44,7 @@ function mount(
 }
 
 function divider(splitter: SplitterView): HTMLElement {
-  const el = splitter.el.querySelector('.splitter__divider')
+  const el = queryByRole(splitter.el, 'separator')
   if (!(el instanceof HTMLElement)) throw new Error('no divider')
   el.setPointerCapture = vi.fn()
   el.releasePointerCapture = vi.fn()
@@ -167,7 +168,7 @@ describe('SplitterView', () => {
   it('commits the ratio when the drag is cancelled rather than released', () => {
     const onCommit = vi.fn()
     const splitter = mount(0.5, onCommit)
-    const el = splitter.el.querySelector('.splitter__divider')!
+    const el = getByRole(splitter.el, 'separator')
     el.releasePointerCapture = vi.fn(() => {
       throw new DOMException('no such pointer', 'NotFoundError')
     })

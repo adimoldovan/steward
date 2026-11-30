@@ -18,7 +18,7 @@ function isParked(configDir: string, id: string): boolean {
 }
 
 async function pickMenu(window: Page, label: string): Promise<void> {
-  await window.locator('.file-tree-menu__item', { hasText: new RegExp(`^${label}$`) }).click()
+  await window.getByRole('menuitem', { name: label, exact: true }).click()
 }
 
 test('Park stops a workspace and hides it until the filter shows Parked, across a relaunch', async () => {
@@ -36,7 +36,7 @@ test('Park stops a workspace and hides it until the filter shows Parked, across 
     await expect.poll(async () => (await terminalState(window)).running, { timeout: 20_000 }).toEqual(['alpha2'])
     await expect(workspaceRow(window, 'frontend')).toHaveCount(0)
 
-    await window.locator('.sidebar-filter').click()
+    await window.getByRole('button', { name: 'Filter workspaces by state' }).click()
     await pickMenu(window, 'Parked')
     await expect(workspaceRow(window, 'frontend')).toHaveCount(1)
 
@@ -46,11 +46,11 @@ test('Park stops a workspace and hides it until the filter shows Parked, across 
     await expect(workspaceRow(window, 'docs-site')).toHaveCount(1)
     await expect(workspaceRow(window, 'frontend')).toHaveCount(0)
 
-    await window.locator('.sidebar-filter').click()
+    await window.getByRole('button', { name: 'Filter workspaces by state' }).click()
     await pickMenu(window, 'Parked')
     await workspaceRow(window, 'frontend').click({ button: 'right' })
     await pickMenu(window, 'Unpark')
-    await window.locator('.sidebar-filter').click()
+    await window.getByRole('button', { name: 'Filter workspaces by state' }).click()
     await pickMenu(window, 'Parked')
     await expect(workspaceRow(window, 'frontend')).toHaveCount(1)
   } finally {
@@ -62,11 +62,11 @@ test('Typing in a parked workspace asks once per selection to unpark it', async 
   const launched = await launchApp()
   try {
     const { window, configDir } = launched
-    const prompt = window.locator('.viewer-alert', { hasText: 'Unpark “frontend”?' })
+    const prompt = window.getByRole('alertdialog', { name: 'Unpark “frontend”?' })
     await workspaceRow(window, 'frontend').click({ button: 'right' })
     await pickMenu(window, 'Park')
     await expect.poll(() => isParked(configDir, 'alpha1')).toBe(true)
-    await window.locator('.sidebar-filter').click()
+    await window.getByRole('button', { name: 'Filter workspaces by state' }).click()
     await pickMenu(window, 'Parked')
     await window.keyboard.press('Escape')
     await workspaceRow(window, 'frontend').click()
@@ -108,13 +108,13 @@ test('Typing in a worktree of a parked workspace asks to unpark the workspace', 
     await workspaceRow(window, 'docs-site').click({ button: 'right' })
     await pickMenu(window, 'Park')
     await expect.poll(() => isParked(configDir, 'alpha2')).toBe(true)
-    await window.locator('.sidebar-filter').click()
+    await window.getByRole('button', { name: 'Filter workspaces by state' }).click()
     await pickMenu(window, 'Parked')
     await window.keyboard.press('Escape')
-    await window.locator('.sidebar-row--worktree').filter({ hasText: 'wt-fix-nav' }).click()
+    await window.locator('[data-kind="worktree"]').filter({ hasText: 'wt-fix-nav' }).click()
 
     await runInPane(window, 'shell', 'x')
-    const prompt = window.locator('.viewer-alert', { hasText: 'Unpark “docs-site”?' })
+    const prompt = window.getByRole('alertdialog', { name: 'Unpark “docs-site”?' })
     await expect(prompt).toBeVisible()
     await prompt.getByRole('button', { name: 'Unpark' }).click()
     await expect.poll(() => isParked(configDir, 'alpha2')).toBe(false)
