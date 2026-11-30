@@ -50,23 +50,25 @@ function stateIcon(pullRequest: MyPullRequest): string {
   return pullRequest.isDraft ? 'git-pull-request-draft my-pulls-row__icon--draft' : 'git-pull-request my-pulls-row__icon--open'
 }
 
-/** The second line after the repository and the author: when it last moved, and why it is on this list. */
-function metaDetails(pullRequest: MyPullRequest, section: MyPullRequestsSection, now: number): string[] {
-  const when =
-    pullRequest.state === 'MERGED' && pullRequest.closedAt !== null
-      ? `Merged ${ago(pullRequest.closedAt, now)}`
-      : pullRequest.state === 'CLOSED' && pullRequest.closedAt !== null
-        ? `Closed ${ago(pullRequest.closedAt, now)}`
-        : `Updated ${ago(pullRequest.updatedAt, now)}`
-  const parts = [when]
-  if (section === 'review') parts.push('Review requested from you')
-  if (section === 'team' && pullRequest.teams.length > 0) parts.push(`Review requested from ${pullRequest.teams.join(', ')}`)
-  return parts
+/** When it last moved. */
+function lastMoved(pullRequest: MyPullRequest, now: number): string {
+  return pullRequest.state === 'MERGED' && pullRequest.closedAt !== null
+    ? `Merged ${ago(pullRequest.closedAt, now)}`
+    : pullRequest.state === 'CLOSED' && pullRequest.closedAt !== null
+      ? `Closed ${ago(pullRequest.closedAt, now)}`
+      : `Updated ${ago(pullRequest.updatedAt, now)}`
 }
 
-/** The second line as text: where it lives, who wrote it, when it last moved, and why it is on this list. */
+/** Why it is on this list, if the section does not already say. */
+function listReason(pullRequest: MyPullRequest, section: MyPullRequestsSection): string | null {
+  if (section === 'review') return 'Review requested from you'
+  if (section === 'team' && pullRequest.teams.length > 0) return `Review requested from ${pullRequest.teams.join(', ')}`
+  return null
+}
+
+/** The meta text in one line: where it lives, who wrote it, when it last moved, and why it is on this list. */
 export function metaLine(pullRequest: MyPullRequest, section: MyPullRequestsSection, now = Date.now()): string {
-  return [`${pullRequest.repository}#${pullRequest.number}`, pullRequest.author, ...metaDetails(pullRequest, section, now)]
+  return [`${pullRequest.repository}#${pullRequest.number}`, pullRequest.author, lastMoved(pullRequest, now), listReason(pullRequest, section)]
     .filter((part) => part !== null)
     .join(' • ')
 }
@@ -96,12 +98,18 @@ function metaRow(pullRequest: MyPullRequest, section: MyPullRequestsSection): HT
   if (pullRequest.author !== null) {
     parts.push(h('span', {}, avatar(pullRequest.authorAvatar, true), pullRequest.author))
   }
-  parts.push(...metaDetails(pullRequest, section, now))
+  parts.push(lastMoved(pullRequest, now))
   return h(
     'div',
     { class: 'my-pulls-row__meta', title: `${metaLine(pullRequest, section, now)}\n${pullRequest.url}` },
     ...parts.flatMap((part, index) => (index === 0 ? [part] : [' • ', part])),
   )
+}
+
+/** The reason gets its own line: a long team list would push it past the meta line's ellipsis. */
+function reasonRow(pullRequest: MyPullRequest, section: MyPullRequestsSection): HTMLElement | null {
+  const reason = listReason(pullRequest, section)
+  return reason === null ? null : h('div', { class: 'my-pulls-row__meta my-pulls-row__reason', title: reason }, reason)
 }
 
 /** The workspace pull requests pane's menu. The worktree items need an open pull request and a workspace that holds its repository. */
@@ -180,6 +188,7 @@ function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
             ),
       ),
       metaRow(pullRequest, section),
+      reasonRow(pullRequest, section),
     ),
     h(
       'div',

@@ -529,6 +529,21 @@ describe('avatars', () => {
   })
 })
 
+describe('the reason line', () => {
+  it('puts why a pull request is on the list on a line of its own, and only in the sections that need one', async () => {
+    vi.setSystemTime(Date.parse('2026-11-05T00:00:00Z'))
+    const view = new MyPullRequestsView()
+    view.show()
+    reads[0]!.resolve(all([pullRequest({ teams: ['o/qa', 'o/design'] })]))
+    await settle()
+    const lines = (section: MyPullRequestsSection) =>
+      [...view.el.querySelectorAll(`[data-section="${section}"] .my-pulls-row__meta`)].map((el) => el.textContent)
+    expect(lines('team')).toEqual(['O/R#7 • ann • Updated yesterday', 'Review requested from o/qa, o/design'])
+    expect(lines('review')).toEqual(['O/R#7 • ann • Updated yesterday', 'Review requested from you'])
+    expect(lines('created')).toEqual(['O/R#7 • ann • Updated yesterday'])
+  })
+})
+
 describe('metaLine', () => {
   it('says why a pull request is on the list', () => {
     const now = Date.parse('2026-11-05T00:00:00Z')
