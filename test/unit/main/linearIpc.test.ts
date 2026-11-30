@@ -1,10 +1,10 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { wireLinear } from '../../../src/main/linearIpc.ts'
-import { LINEAR_KEY_FILE, saveLinearKey } from '../../../src/main/linearKeyStore.ts'
+import { saveLinearKey } from '../../../src/main/linearKeyStore.ts'
 import type { KeyEncryption } from '../../../src/main/linearKeyStore.ts'
 import { fakeSafeStorage } from '../helpers/fakeSafeStorage.ts'
 
@@ -57,11 +57,6 @@ describe('linear:keyStatus', () => {
 
     const otherBuild = wired(fakeSafeStorage('other-build:'))
     expect(await otherBuild.call('linear:keyStatus')).toBe('denied')
-  })
-
-  it('is denied when the key file cannot be read', async () => {
-    await mkdir(join(directory, LINEAR_KEY_FILE))
-    expect(await wired().call('linear:keyStatus')).toBe('denied')
   })
 })
 

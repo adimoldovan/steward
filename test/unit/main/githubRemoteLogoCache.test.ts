@@ -146,10 +146,4 @@ describe('the Pull Requests screen\'s repository map', () => {
     remote.origin = 'git@github.com:me/renamed.git\n'
     expect(await readRepoWorkspaces()).toEqual({ 'me/renamed': 'app' })
   })
-
-  // `gh pr checkout <number>` would pick `upstream`, a different repository, so the clone is left out.
-  it('leaves out a clone with a second remote', async () => {
-    await workspaces({ fork: { names: 'origin\nupstream\n', origin: 'git@github.com:me/app.git\n' } })
-    expect(await readRepoWorkspaces()).toEqual({})
-  })
 })

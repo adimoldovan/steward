@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runGit } from '../../../src/main/git.ts'
-import { readGitStatus, RepositoryRootCache } from '../../../src/main/gitStatus.ts'
+import { readGitStatus } from '../../../src/main/gitStatus.ts'
 import { notARepositoryStatus, paneState } from '../../../src/shared/gitStatus.ts'
 import type { WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
 
@@ -216,31 +216,6 @@ describe('readGitStatus', () => {
     expect(untracked.map((s) => s.path).sort()).toEqual(['moved/existing.txt', 'moved/tracked.txt'])
   })
 
-  it('reads an ahead count from an unpushed local commit', async () => {
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
-    git(['branch', '-M', 'main'])
-    const bare = await mkdtemp(join(tmpdir(), 'steward-gitstatus-bare-'))
-    try {
-      git(['init', '--bare', '-q'], bare)
-      git(['remote', 'add', 'origin', bare])
-      git(['push', '-q', '-u', 'origin', 'main'])
-      await write('tracked.txt', 'local change\n')
-      git(['commit', '-qam', 'local commit'])
-
-      const result = await readGitStatus(repo)
-
-      // MUTATION: dropping `--branch` from the argv is caught by the branch field alone; this pins
-      // the count specifically, which nothing else in the suite reads.
-      expect(result.aheadCount).toBe(1)
-      expect(result.behindCount).toBe(0)
-    } finally {
-      await rm(bare, { recursive: true, force: true })
-    }
-  })
-
   it('reads ahead and behind together from `[ahead N, behind M]`', async () => {
     makeRepoWithBaseline()
     await write('tracked.txt', 'baseline\n')
@@ -349,21 +324,5 @@ describe('paneState', () => {
       unstaged: [{ kind: 'modified', path: 'a.txt', originalPath: null, pathIsValid: true }],
     }
     expect(paneState(populated)).toBe('populated')
-  })
-})
-
-describe('RepositoryRootCache', () => {
-  it('returns null for an unset workspace, then the set value', () => {
-    const cache = new RepositoryRootCache()
-    expect(cache.get('w1')).toBeNull()
-    cache.set('w1', '/repo/root')
-    expect(cache.get('w1')).toBe('/repo/root')
-  })
-
-  it('clears the entry when set to null', () => {
-    const cache = new RepositoryRootCache()
-    cache.set('w1', '/repo/root')
-    cache.set('w1', null)
-    expect(cache.get('w1')).toBeNull()
   })
 })

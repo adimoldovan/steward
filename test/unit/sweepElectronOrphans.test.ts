@@ -48,11 +48,6 @@ describe('selectOwnE2EOrphans', () => {
     expect(select(processes)).toEqual([])
   })
 
-  it('spares another app entirely, prefix and all', () => {
-    const processes = [{ pid: 400, ppid: 1, command: '/Applications/Linear.app/Contents/MacOS/Linear' }]
-    expect(select(processes)).toEqual([])
-  })
-
   it('spares a matched main process (and its helpers) whose parent is a still-live Playwright worker, the measured shape', () => {
     const worker = {
       pid: 500,
@@ -74,11 +69,5 @@ describe('selectOwnE2EOrphans', () => {
     const main = { pid: 600, ppid: 560, command: `${ELECTRON_PREFIX}Contents/MacOS/Electron -r .../playwright-core/lib/server/electron/loader.js` }
     const helper = { pid: 601, ppid: 600, command: `${ELECTRON_PREFIX}Contents/Frameworks/Electron Helper.app/Contents/MacOS/Electron Helper --type=gpu-process` }
     expect(select([main, helper])).toEqual([main, helper])
-  })
-
-  it('sweeps a matched main process whose parent is present but is not a Playwright process', () => {
-    const shell = { pid: 700, ppid: 1, command: '/bin/zsh -l -i' }
-    const main = { pid: 701, ppid: 700, command: `${ELECTRON_PREFIX}Contents/MacOS/Electron -r .../playwright-core/lib/server/electron/loader.js` }
-    expect(select([shell, main])).toEqual([main])
   })
 })

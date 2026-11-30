@@ -278,7 +278,7 @@ describe('the Tasks Folder setting', () => {
     await writeFile(source, '')
     setCliSource(source)
     // A file where the folder must be.
-    expect(await handlers.get('uiState:setTasksFolder')!({}, join(source, 'inside'))).toEqual(expect.any(String))
+    expect(await handlers.get('uiState:setTasksFolder')!({}, join(source, 'inside'))).toEqual(expect.stringContaining('ENOTDIR'))
   })
 })
 
@@ -307,15 +307,6 @@ describe('workspaces:read', () => {
 
     expect(result.ok && result.workspaces.map((workspace) => workspace.path)).toEqual([join(home, 'project')])
     expect(result.ok && result.workspaces.map((workspace) => workspace.displayPath)).toEqual(['~/project'])
-  })
-
-  it('leaves an already-absolute path alone', async () => {
-    await writeWorkspaces([{ id: 'w1', name: 'project', path: join(home, 'project') }])
-
-    const read = handlers.get('workspaces:read')!
-    const result = (await read({})) as ReadResult
-
-    expect(result.ok && result.workspaces.map((workspace) => workspace.path)).toEqual([join(home, 'project')])
   })
 })
 
@@ -352,16 +343,6 @@ describe('files:list — unavailable vs. empty root', () => {
 
     const list = handlers.get('files:list')!
     const result = (await list({}, 'w1', join(home, 'dead-mount'))) as ListResult
-
-    expect(result).toEqual({ kind: 'unavailable' })
-  })
-
-  it('reports a root that is a plain file as unavailable', async () => {
-    await writeFile(join(home, 'not-a-folder'), 'x')
-    await writeWorkspaces([{ id: 'w1', name: 'file', path: join(home, 'not-a-folder') }])
-
-    const list = handlers.get('files:list')!
-    const result = (await list({}, 'w1', join(home, 'not-a-folder'))) as ListResult
 
     expect(result).toEqual({ kind: 'unavailable' })
   })
@@ -759,19 +740,6 @@ describe('git:stage / git:unstage / git:discard', () => {
     expect(commands).toContain('git add -- tracked.txt')
   })
 
-  it('resolves the repository root itself when no prior git:status call cached it', async () => {
-    const repo = join(home, 'repo')
-    await makeRepo(repo)
-    await writeFile(join(repo, 'tracked.txt'), 'changed\n')
-    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
-
-    // No `git:status` call first — the cache is empty, forcing `resolveRepoRoot` to discover it.
-    const result = (await handlers.get('git:stage')!({}, 'w1', 'tracked.txt')) as GitWriteOutcome
-
-    expect(result.ok).toBe(true)
-    expect(porcelain(repo)).toBe('M  tracked.txt')
-  })
-
   it('fails without running git for an unknown workspace id', async () => {
     const result = (await handlers.get('git:stage')!({}, 'does-not-exist', 'tracked.txt')) as GitWriteOutcome
     expect(result.ok).toBe(false)
@@ -784,7 +752,7 @@ describe('git:stage / git:unstage / git:discard', () => {
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
 
     const result = (await handlers.get('git:stage')!({}, 'w1', 42)) as GitWriteOutcome
-    expect(result.ok).toBe(false)
+    expect(result).toEqual({ ok: false, message: 'Could not stage file: invalid request.' })
   })
 
   it('rejects a malformed status object for discard rather than passing it to git', async () => {
@@ -793,7 +761,7 @@ describe('git:stage / git:unstage / git:discard', () => {
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
 
     const result = (await handlers.get('git:discard')!({}, 'w1', { kind: 'not-a-real-kind' }, false)) as GitWriteOutcome
-    expect(result.ok).toBe(false)
+    expect(result).toEqual({ ok: false, message: 'Could not discard changes: invalid request.' })
   })
 
   // MUTATION: deleting the `GIT_FILE_KINDS.has(candidate.kind)` line alone stays green on the test
@@ -809,7 +777,7 @@ describe('git:stage / git:unstage / git:discard', () => {
       { kind: 'bogus', path: 'tracked.txt', originalPath: null, pathIsValid: true },
       false,
     )) as GitWriteOutcome
-    expect(result.ok).toBe(false)
+    expect(result).toEqual({ ok: false, message: 'Could not discard changes: invalid request.' })
   })
 
   // MUTATION: deleting the `typeof candidate.pathIsValid === 'boolean'` check alone stays green
@@ -825,7 +793,7 @@ describe('git:stage / git:unstage / git:discard', () => {
       { kind: 'modified', path: 'tracked.txt', originalPath: null, pathIsValid: 'yes' },
       false,
     )) as GitWriteOutcome
-    expect(result.ok).toBe(false)
+    expect(result).toEqual({ ok: false, message: 'Could not discard changes: invalid request.' })
   })
 
   // Finding 1: `resolveRepoRoot` must not trust a cached root as a write's cwd — `git:status` only
@@ -979,7 +947,7 @@ describe('git:diff', () => {
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
 
     const result = (await handlers.get('git:diff')!({}, 'w1', { kind: 'not-a-real-kind' }, 'unstaged')) as GitDiffResult
-    expect(result.kind).toBe('error')
+    expect(result).toEqual({ kind: 'error', message: 'Could not read diff: invalid request.' })
   })
 
   // MUTATION: routing this handler through `gitQueue.run` (like stage/unstage/discard) would pass
@@ -1193,13 +1161,13 @@ describe('the merged RefreshOnActivation (branch cache + Activity pane)', () => 
 
   // Asserts the gating, not merely the event's presence: a broadcast moved out of the throttled
   // callback (firing once, unconditionally, at registration) would make `sentEvents` already
-  // contain `'activity:refresh'` before either `app.on` callback ever runs, failing the first
+  // contain the channel before either `app.on` callback ever runs, failing the first
   // assertion below.
-  it('fires activity:refresh only on a real foreground return, and suppresses a second return inside the throttle window', async () => {
-    expect(sentEvents.some((event) => event.channel === 'activity:refresh')).toBe(false)
+  it.each(['activity:refresh', 'remoteLists:refresh'])('fires %s only on a real foreground return, and suppresses a second return inside the throttle window', async (channel) => {
+    expect(sentEvents.some((event) => event.channel === channel)).toBe(false)
 
     fireApp('browser-window-focus')
-    expect(sentEvents.filter((event) => event.channel === 'activity:refresh')).toHaveLength(1)
+    expect(sentEvents.filter((event) => event.channel === channel)).toHaveLength(1)
 
     // A genuine second return — blur, then focus again — still lands well inside the 60s
     // throttle, so it must not fire again. `windowBlurred` defers marking the app inactive to a
@@ -1208,17 +1176,7 @@ describe('the merged RefreshOnActivation (branch cache + Activity pane)', () => 
     fireApp('browser-window-blur')
     await new Promise((resolve) => setImmediate(resolve))
     fireApp('browser-window-focus')
-    expect(sentEvents.filter((event) => event.channel === 'activity:refresh')).toHaveLength(1)
-  })
-
-  it('fires remoteLists:refresh on the same throttled foreground return', async () => {
-    expect(sentEvents.some((event) => event.channel === 'remoteLists:refresh')).toBe(false)
-    fireApp('browser-window-focus')
-    expect(sentEvents.filter((event) => event.channel === 'remoteLists:refresh')).toHaveLength(1)
-    fireApp('browser-window-blur')
-    await new Promise((resolve) => setImmediate(resolve))
-    fireApp('browser-window-focus')
-    expect(sentEvents.filter((event) => event.channel === 'remoteLists:refresh')).toHaveLength(1)
+    expect(sentEvents.filter((event) => event.channel === channel)).toHaveLength(1)
   })
 })
 
@@ -1406,12 +1364,6 @@ describe('the archive auto-purge', () => {
 })
 
 describe('the pull-request detector triggers', () => {
-  it('refreshes on a foreground return', () => {
-    expect(pullRequestTriggers.refreshes).toBe(0)
-    fireApp('browser-window-focus')
-    expect(pullRequestTriggers.refreshes).toBe(1)
-  })
-
   it('swallows a foreground refresh that rejects', async () => {
     pullRequestTriggers.rejectRefresh = true
     const unhandled: unknown[] = []

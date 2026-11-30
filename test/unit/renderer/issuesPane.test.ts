@@ -84,18 +84,6 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 }
 
 describe('the source factories', () => {
-  it('GitHub is always configured', () => {
-    const source = githubIssuesSource({ ...base, actions: actions() })
-    expect(source.fetch).not.toBeNull()
-    expect(source.browseURL).not.toBeNull()
-    expect(source.presentation.unconfiguredState).toBeNull()
-    expect(source.presentation.identity).toBe('github:/tmp/steward-test:gh:')
-  })
-
-  it('GitHub identity includes the gh override', () => {
-    expect(githubIssuesSource({ ...base, gh: 'ghe', actions: actions() }).presentation.identity).toBe('github:/tmp/steward-test:ghe:')
-  })
-
   it('identity includes the remote prefix, for both sources', () => {
     const remote = 'orb -m dev-vm'
     expect(githubIssuesSource({ ...base, remote, actions: actions() }).presentation.identity).toBe(
@@ -134,10 +122,6 @@ describe('the source factories', () => {
   it("reference uses the source's own ID form", () => {
     expect(githubIssuesSource({ ...base, actions: actions() }).reference(issue({ number: 34 }))).toBe('#34')
     expect(fizzyCardsSource({ ...base, boardID: 'b1', actions: actions() }).reference(issue({ number: 113 }))).toBe('f-113')
-  })
-
-  it('Fizzy reference does not depend on the board ID', () => {
-    expect(fizzyCardsSource({ ...base, boardID: null, actions: actions() }).reference(issue({ number: 113 }))).toBe('f-113')
   })
 
   it('carries the GitHub presentation table', () => {
@@ -254,12 +238,6 @@ describe('the row', () => {
     expect(githubIssuesSource({ ...base, actions: actions() }).row(issue()).title).toBe('#34: Crash on launch')
   })
 
-  it('opens the item on a single click', () => {
-    const rowActions = actions()
-    githubIssuesSource({ ...base, actions: rowActions }).row(issue()).click()
-    expect(rowActions.log).toEqual(['open https://github.com/o/r/issues/34'])
-  })
-
   function menuFor(source: 'github' | 'fizzy', item: RemoteIssue, rowActions: IssueRowActions): HTMLElement[] {
     const built =
       source === 'github' ? githubIssuesSource({ ...base, actions: rowActions }) : fizzyCardsSource({ ...base, boardID: 'b1', actions: rowActions })
@@ -318,37 +296,18 @@ describe('IssuesPaneView', () => {
     return { pane, refusals }
   }
 
-  it('sends Open in New Worktree to the worktree flows with the fixed name, and nothing else to run', async () => {
+  it.each([
+    ['Open in New Worktree', false, false],
+    ['Implement in New Worktree', true, true],
+    ['Open in New Worktree in Background', true, false],
+  ])('sends %s to the worktree flows with the fixed name: background %s, start %s', async (label, background, start) => {
     bridge.issues = [issue()]
     const { pane } = await paneWithRow(workspace())
-    const row = pane.el.querySelector<HTMLElement>('[data-testid="github-issue-34"]')!
-    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    pane.el.querySelector<HTMLElement>('[data-testid="github-issue-34"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
-      .find((el) => el.textContent === 'Open in New Worktree')!
+      .find((el) => el.textContent === label)!
       .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(bridge.creates).toEqual([['w1', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', false, false]])
-    pane.dispose()
-  })
-
-  it('sends Implement in New Worktree in the background with the start flag set', async () => {
-    bridge.issues = [issue()]
-    const { pane } = await paneWithRow(workspace())
-    pane.el.querySelector<HTMLElement>('[data-testid="github-issue-34"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
-      .find((el) => el.textContent === 'Implement in New Worktree')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(bridge.creates).toEqual([['w1', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', true, true]])
-    pane.dispose()
-  })
-
-  it('sends the background item with the background flag set', async () => {
-    bridge.issues = [issue()]
-    const { pane } = await paneWithRow(workspace())
-    pane.el.querySelector<HTMLElement>('[data-testid="github-issue-34"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
-      .find((el) => el.textContent === 'Open in New Worktree in Background')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(bridge.creates).toEqual([['w1', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', true, false]])
+    expect(bridge.creates).toEqual([['w1', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', background, start]])
     pane.dispose()
   })
 

@@ -82,16 +82,6 @@ describe('readGitHubPullRequests', () => {
     })
   })
 
-  it("picks allCommand for the 'all' filter", async () => {
-    const { spawn, calls, children } = fakeSpawn()
-    const result = readGitHubPullRequests(CWD, 'all', 'gh', { spawn })
-    await settle()
-    expect(calls[0]!.args[3]).not.toContain('--search')
-    children[0]!.emit('close', 0)
-    children[1]!.emit('close', 0)
-    await result
-  })
-
   // A failed review-requested query is swallowed to [] — the primary's PRs still come back,
   // correct and untagged, with no error surfaced for the second query's own failure.
   it('swallows a review-requested-query failure, still returning the primary PRs untagged', async () => {

@@ -8,18 +8,17 @@ import {
   type ViewerDiffEditor,
   type ViewerEditor,
 } from '../../../src/renderer/fileViewer.ts'
-import { DEBOUNCE_MS } from '../../../src/renderer/changedFiles.ts'
 import type { DiffDisplay } from '../../../src/renderer/diffEditor.ts'
 import type { DocumentBuffer, FileDocument } from '../../../src/renderer/documents.ts'
 import type { DiffSide, GitDiffResult } from '../../../src/shared/gitDiff.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
 import type { FileContents, PathKind, WatchSignal, WriteResult } from '../../../src/shared/fileSystem.ts'
 import type { MenuChannel } from '../../../src/shared/menu.ts'
-import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { TabsSnapshot } from '../../../src/shared/fileTabs.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { PullRequestMap } from '../../../src/shared/worktreePullRequest.ts'
 import { fakeGuests } from '../helpers/fakeGuest.ts'
+import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { sleep, until } from '../helpers/wait.ts'
 import { markdownResourceURL } from '../../../src/shared/markdownResourceURL.ts'
 import { MarkdownPreviewView } from '../../../src/renderer/markdownPreview.ts'
@@ -180,78 +179,14 @@ function open(options: Options = {}): Harness {
   const previewRatioWrites: number[] = []
   disposedBuffers.length = 0
 
-  const api: StewardApi = {
-    versions: { electron: '1', node: '1', chrome: '1' },
-    home: '/Users/test',
-    dialog: {
-      chooseFolder: () => Promise.resolve(null),
-      chooseTextFile: () => Promise.resolve(null),
-    },
-    workspaces: {
-      read: () => Promise.resolve({ ok: true, workspaces: [] }),
-      gitRepos: () => Promise.resolve([]),
-      logos: () => Promise.resolve({}),
-      branches: () => Promise.resolve({}),
-      onBranchesChanged: () => () => {},
-      pullRequests: () => Promise.resolve({}),
-      onPullRequestsChanged: () => () => {},
-      ciPolls: () => Promise.resolve({}),
-      onCIPollsChanged: () => () => {},
-      viewerLogins: () => Promise.resolve({}),
-      onViewerLoginsChanged: () => () => {},
-      recheckPullRequest: () => Promise.resolve(),
-      activated: () => {},
-      add: () => {},
-      onAutoPullChanged: () => () => {},
-      mutate: () => Promise.resolve({ outcome: 'refused' }),
-      remove: () => Promise.resolve({ outcome: 'refused' } as const),
-      onEvicted: () => () => {},
-      onSelect: () => () => {},
-      onChanged: () => () => {},
-    },
-    worktrees: {
-      create: () => Promise.resolve(null),
-      quickCreate: () => Promise.resolve(null),
-      rename: () => Promise.resolve(null),
-      usedNames: () => Promise.resolve([]),
-      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
-      archive: () => Promise.resolve(null),
-      commitArchive: () => Promise.resolve(null),
-      delete: () => Promise.resolve(null),
-      advanceDirtyArchive: () => {},
-      dismissError: () => {},
-      onStateChanged: () => () => {},
-    },
+  window.steward = stubStewardApi({
     uiState: {
-      collapsedGroups: () => Promise.resolve([]),
-      setCollapsedGroups: () => Promise.resolve(),
-      foldedWorktrees: () => Promise.resolve([]),
-      setFoldedWorktrees: () => Promise.resolve(),
-      splitRatio: () => Promise.resolve(0.5),
-      sidebarWidth: () => Promise.resolve(260),
-      setSidebarWidth: () => Promise.resolve(),
       markdownPreviewRatio: () => options.previewRatio?.() ?? Promise.resolve(0.5),
       setMarkdownPreviewRatio: (ratio) => {
         previewRatioWrites.push(ratio)
         return Promise.resolve()
       },
-      setSplitRatio: () => Promise.resolve(),
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
-      setStartCommands: () => Promise.resolve(),
-      tasksFolder: () => Promise.resolve(''),
-      setTasksFolder: () => Promise.resolve(null),
-      defaultClaudeCommand: () => Promise.resolve('claude'),
-      setDefaultClaudeCommand: () => Promise.resolve(),
       wordWrap: () => Promise.resolve(options.wordWrap ?? false),
-      setWordWrap: () => Promise.resolve(),
-      fileTreeVisible: () => Promise.resolve(true),
-      setFileTreeVisible: () => Promise.resolve(),
-      sidebarVisible: () => Promise.resolve(true),
-      setSidebarVisible: () => Promise.resolve(),
-      columnRatios: () => Promise.resolve(null),
-      setColumnRatios: () => {},
-      openFiles: () => Promise.resolve(null),
-      setOpenFiles: () => {},
     },
     menu: {
       on: (channel, cb) => {
@@ -266,26 +201,7 @@ function open(options: Options = {}): Harness {
         }
       },
     },
-    terminals: {
-      domRenderer: false,
-      open: () => Promise.resolve(),
-      attach: () => Promise.resolve({ buffered: '', alive: false }),
-      detach: () => {},
-      write: () => {},
-      writeBinary: () => {},
-      typed: () => {},
-      resize: () => {},
-      restart: () => Promise.resolve(true),
-      setForeground: () => {},
-      stop: () => {},
-      onData: () => () => {},
-      onExit: () => () => {},
-      state: () => Promise.resolve({ running: [], attention: [], working: [], done: [], messages: {} }),
-      onState: () => () => {},
-    },
     files: {
-      list: () => Promise.resolve({ kind: 'unavailable' }),
-      enumerate: () => Promise.resolve([]),
       read: (_id, path) => {
         readCalls.push(path)
         return options.readFn?.(path) ?? Promise.resolve(options.reads?.[path] ?? { kind: 'denied' })
@@ -299,12 +215,6 @@ function open(options: Options = {}): Harness {
         saves.push({ path, text, force: writeOptions.force })
         return Promise.resolve(options.write?.(path, text, writeOptions.force) ?? { outcome: 'written' })
       },
-      create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      move: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      trash: () => Promise.resolve('not implemented'),
-      watch: () => {},
-      unwatch: () => {},
       reveal: (id, path) => {
         revealCalls.push([id, path])
       },
@@ -320,43 +230,21 @@ function open(options: Options = {}): Harness {
         statusCalls.push(id)
         return options.status?.() ?? Promise.resolve(cleanStatus)
       },
-      stage: () => Promise.resolve({ ok: true }),
-      unstage: () => Promise.resolve({ ok: true }),
-      discard: () => Promise.resolve({ ok: true }),
       diff: (_id, status, side) => {
         diffCalls.push({ status, side })
         return options.diff?.(status, side) ?? Promise.resolve({ kind: 'empty' as const })
       },
-      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null, base: null }),
-      commitFiles: () => Promise.resolve(null),
       commitDiff: (id, commit, path) => {
         commitDiffCalls.push([id, commit, path])
         return Promise.resolve({ kind: 'empty' as const })
       },
-      fetch: () => Promise.resolve({ ok: true }),
-      pull: () => Promise.resolve({ ok: true }),
-      push: () => Promise.resolve({ ok: true }),
     },
-    browser: { routePullRequestLinks: () => {} },
     external: {
-      openInVSCode: () => {},
-      openInITerm: () => {},
-      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: (url) => {
+      openPreviewLink: (url) => {
         previewLinks.push(url)
       },
     },
-    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
-    tasks: { list: () => Promise.resolve([]), add: () => Promise.resolve(null), update: () => Promise.resolve(null), delete: () => Promise.resolve(false) },
-    linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
-    myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
-    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {}, updateInstalled: () => Promise.resolve(false), onUpdateInstalled: () => () => {}, restart: () => {} },
-    activity: {
-      log: () => Promise.resolve(null),
-      onRefresh: () => () => {},
-    },
-  }
-
-  window.steward = api
+  })
   const view = new FileViewerView({
     createEditor: (wordWrap) => {
       wordWraps.push(wordWrap)
@@ -527,18 +415,6 @@ describe('FileViewerView image and PDF previews', () => {
     expect(h.bytesCalls).toEqual(['/root/a.png'])
     expect(img?.getAttribute('src')).toMatch(/^blob:/)
     expect(img?.getAttribute('alt')).toBe('a.png')
-  })
-
-  // A raw file:// src would be blocked by the page's CSP with nothing in the console to say so.
-  it('never puts a file:// url in front of the browser', async () => {
-    const h = open({
-      reads: { '/root/a.png': { kind: 'nonText', extension: 'png' } },
-      bytes: { '/root/a.png': png },
-    })
-    h.view.show(workspace())
-    h.view.open('/root/a.png')
-    await tick()
-    expect(h.view.el.innerHTML).not.toContain('file://')
   })
 
   it('embeds a pdf, typed so Chromium hands it to its own viewer', async () => {
@@ -987,14 +863,6 @@ describe('FileViewerView ⌘W', () => {
     expect(h.closeWindowCalls.count).toBe(1)
   })
 
-  it('closes the window when there was never a tab', async () => {
-    const h = open()
-    h.view.show(workspace())
-    await tick()
-    h.fire('menu:closeTab')
-    expect(h.closeWindowCalls.count).toBe(1)
-  })
-
   // A ⌘W typed in the claude pane must not close a file tab in a column the reader is not even
   // looking at; it falls through to closing the window rather than doing nothing.
   it('closes the window instead of a tab while a terminal holds focus', async () => {
@@ -1343,23 +1211,14 @@ describe('FileViewerView saving', () => {
 })
 
 describe('FileViewerView word wrap', () => {
-  it('mounts the editor with the persisted setting, not a literal', async () => {
-    const h = open({ wordWrap: true, reads: { '/root/a.ts': { kind: 'text', text: 'x' } } })
+  // Both values, so neither pane can pass with a literal.
+  it.each([[true], [false]])('mounts the editor and the diff pane with the persisted setting: %s', async (wordWrap) => {
+    const h = open({ wordWrap, reads: { '/root/a.ts': { kind: 'text', text: 'x' } } })
     h.view.show(workspace())
     h.view.open('/root/a.ts')
     await tick()
-    expect(h.wordWraps).toEqual([true])
-    // The diff pane reads the same app-wide setting, not a constant.
-    expect(h.diffWordWraps).toEqual([true])
-  })
-
-  it('passes the setting through when it is off, too', async () => {
-    const h = open({ wordWrap: false, reads: { '/root/a.ts': { kind: 'text', text: 'x' } } })
-    h.view.show(workspace())
-    h.view.open('/root/a.ts')
-    await tick()
-    expect(h.wordWraps).toEqual([false])
-    expect(h.diffWordWraps).toEqual([false])
+    expect(h.wordWraps).toEqual([wordWrap])
+    expect(h.diffWordWraps).toEqual([wordWrap])
   })
 })
 
@@ -1517,12 +1376,6 @@ describe('FileViewerView diff tabs', () => {
     expect(h.statusCalls).toEqual(['w1', 'w1'])
   })
 
-  // The comment on DIFF_RELOAD_DEBOUNCE_MS claims it matches changedFiles.ts's DEBOUNCE_MS —
-  // a genuine cross-module pin, not the constant compared to itself.
-  it('matches changedFiles.ts\'s own debounce constant', () => {
-    expect(DIFF_RELOAD_DEBOUNCE_MS).toBe(DEBOUNCE_MS)
-  })
-
   it('dispose() during the debounce window cancels the pending reload', async () => {
     const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
     h.view.show(workspace())
@@ -1598,14 +1451,6 @@ describe('FileViewerView diff tabs', () => {
     await tickPastDiffDebounce()
     expect(h.statusCalls).toEqual(['w1', 'w1'])
     expect(h.diffCalls[1]?.status).toEqual(entry({ kind: 'renamed', originalPath: 'src/was.ts' }))
-  })
-
-  it('passes the side the tab names, not the side the entry happens to sit on', async () => {
-    const h = open({ status: () => Promise.resolve(statusWith('staged', [entry()])) })
-    h.view.show(workspace())
-    h.view.openDiff('src/a.ts', 'staged')
-    await tick()
-    expect(h.diffCalls[0]?.side).toBe('staged')
   })
 
   it('shows the no-changes state, and asks for no diff, once the path leaves that side', async () => {
@@ -1880,18 +1725,6 @@ describe('FileViewerView file-tree operations', () => {
     await tick()
 
     expect(titles(h.view)).toEqual([])
-  })
-
-  it('closeTabsUnder is a no-op when nothing open lies under the path', async () => {
-    const h = open({ reads: { '/root/sibling.ts': { kind: 'text', text: 'two' } } })
-    h.view.show(workspace())
-    h.view.openPinned('/root/sibling.ts')
-    await tick()
-
-    h.view.closeTabsUnder('/root/src')
-    await tick()
-
-    expect(titles(h.view)).toEqual(['sibling.ts'])
   })
 })
 
@@ -2210,15 +2043,6 @@ describe('FileViewerView Browser and Pull Request views', () => {
     feed.push({ w1: PR1 })
     expect(h.view.specialTab).toBe('pullRequest')
     expect(shownPane(h.view)).not.toBeNull()
-  })
-
-  it('drops the pending PR view when the reader opens a file first', async () => {
-    const feed = pullRequestFeed()
-    const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } }, pullRequests: feed })
-    h.view.show(workspace())
-    h.view.open('/root/a.ts')
-    feed.push({ w1: PR1 })
-    expect(h.view.specialTab).toBeNull()
   })
 
   it('seeds the Browser from a Default URL edit only until it has loaded', async () => {

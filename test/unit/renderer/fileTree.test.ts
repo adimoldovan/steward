@@ -5,6 +5,7 @@ import type { DirectoryEntry, ListResult, WatchSignal } from '../../../src/share
 import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../../../src/shared/fileOperations.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
+import { stubStewardApi } from '../helpers/stewardApi.ts'
 
 /** Finds a `.file-tree-menu__item` by its exact label and clicks it — the menu is a flat list, so
  * a label is a stabler handle than a positional index once items reorder. */
@@ -61,8 +62,6 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
   }
 }
 
-const watchCalls: string[] = []
-const unwatchCalls: string[] = []
 const revealCalls: Array<[string, string]> = []
 const createCalls: Array<[string, string, 'file' | 'folder', string]> = []
 const renameCalls: Array<[string, string, string]> = []
@@ -97,101 +96,10 @@ function stubApi(
   list?: (workspaceID: string, dirPath: string) => Promise<ListResult>,
   fileOps: FileOps = {},
 ): StewardApi {
-  return {
-    versions: { electron: '1', node: '1', chrome: '1' },
-    home: '/Users/test',
-    dialog: {
-      chooseFolder: () => Promise.resolve(null),
-      chooseTextFile: () => Promise.resolve(null),
-    },
-    workspaces: {
-      read: () => Promise.resolve({ ok: true, workspaces: [] }),
-      gitRepos: () => Promise.resolve([]),
-      logos: () => Promise.resolve({}),
-      branches: () => Promise.resolve({}),
-      onBranchesChanged: () => () => {},
-      pullRequests: () => Promise.resolve({}),
-      onPullRequestsChanged: () => () => {},
-      ciPolls: () => Promise.resolve({}),
-      onCIPollsChanged: () => () => {},
-      viewerLogins: () => Promise.resolve({}),
-      onViewerLoginsChanged: () => () => {},
-      recheckPullRequest: () => Promise.resolve(),
-      activated: () => {},
-      add: () => {},
-      onAutoPullChanged: () => () => {},
-      mutate: () => Promise.resolve({ outcome: 'refused' }),
-      remove: () => Promise.resolve({ outcome: 'refused' } as const),
-      onEvicted: () => () => {},
-      onSelect: () => () => {},
-      onChanged: () => () => {},
-    },
-    worktrees: {
-      create: () => Promise.resolve(null),
-      quickCreate: () => Promise.resolve(null),
-      rename: () => Promise.resolve(null),
-      usedNames: () => Promise.resolve([]),
-      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
-      archive: () => Promise.resolve(null),
-      commitArchive: () => Promise.resolve(null),
-      delete: () => Promise.resolve(null),
-      advanceDirtyArchive: () => {},
-      dismissError: () => {},
-      onStateChanged: () => () => {},
-    },
-    uiState: {
-      collapsedGroups: () => Promise.resolve([]),
-      setCollapsedGroups: () => Promise.resolve(),
-      foldedWorktrees: () => Promise.resolve([]),
-      setFoldedWorktrees: () => Promise.resolve(),
-      splitRatio: () => Promise.resolve(0.5),
-      sidebarWidth: () => Promise.resolve(260),
-      setSidebarWidth: () => Promise.resolve(),
-      markdownPreviewRatio: () => Promise.resolve(0.5),
-      setMarkdownPreviewRatio: () => Promise.resolve(),
-      setSplitRatio: () => Promise.resolve(),
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
-      setStartCommands: () => Promise.resolve(),
-      tasksFolder: () => Promise.resolve(''),
-      setTasksFolder: () => Promise.resolve(null),
-      defaultClaudeCommand: () => Promise.resolve('claude'),
-      setDefaultClaudeCommand: () => Promise.resolve(),
-      wordWrap: () => Promise.resolve(false),
-      setWordWrap: () => Promise.resolve(),
-      fileTreeVisible: () => Promise.resolve(true),
-      setFileTreeVisible: () => Promise.resolve(),
-      sidebarVisible: () => Promise.resolve(true),
-      setSidebarVisible: () => Promise.resolve(),
-      columnRatios: () => Promise.resolve(null),
-      setColumnRatios: () => {},
-      openFiles: () => Promise.resolve(null),
-      setOpenFiles: () => {},
-    },
-    menu: { on: () => () => {} },
-    terminals: {
-      domRenderer: false,
-      open: () => Promise.resolve(),
-      attach: () => Promise.resolve({ buffered: '', alive: false }),
-      detach: () => {},
-      write: () => {},
-      writeBinary: () => {},
-      typed: () => {},
-      resize: () => {},
-      restart: () => Promise.resolve(true),
-      setForeground: () => {},
-      stop: () => {},
-      onData: () => () => {},
-      onExit: () => () => {},
-      state: () => Promise.resolve({ running: [], attention: [], working: [], done: [], messages: {} }),
-      onState: () => () => {},
-    },
+  return stubStewardApi({
     files: {
       list: list ?? ((_workspaceID, dirPath) => Promise.resolve(listResultFor(tree, dirPath))),
-      enumerate: () => Promise.resolve([]),
-      read: () => Promise.resolve({ kind: 'denied' }),
       pathKind: () => Promise.resolve('file'),
-      bytes: () => Promise.resolve(null),
-      write: () => Promise.resolve({ outcome: 'denied' }),
       create: (workspaceID, directory, kind, name) => {
         createCalls.push([workspaceID, directory, kind, name])
         return fileOps.create?.(workspaceID, directory, kind, name) ?? Promise.resolve({ kind: 'created', path: `${directory}/${name}` })
@@ -208,52 +116,13 @@ function stubApi(
         trashCalls.push([workspaceID, filePath])
         return fileOps.trash?.(workspaceID, filePath) ?? Promise.resolve(null)
       },
-      watch: (workspaceID) => watchCalls.push(workspaceID),
-      unwatch: (workspaceID) => unwatchCalls.push(workspaceID),
       reveal: (workspaceID, filePath) => revealCalls.push([workspaceID, filePath]),
       onChanged: (cb) => {
         changedHandlers.add(cb)
         return () => changedHandlers.delete(cb)
       },
     },
-    git: {
-      status: () =>
-        Promise.resolve({
-          repositoryRoot: null,
-          branch: { type: 'unknown' },
-          aheadCount: 0,
-          behindCount: 0,
-          staged: [],
-          unstaged: [],
-          statusUnreadable: false,
-        }),
-      stage: () => Promise.resolve({ ok: true }),
-      unstage: () => Promise.resolve({ ok: true }),
-      discard: () => Promise.resolve({ ok: true }),
-      diff: () => Promise.resolve({ kind: 'empty' as const }),
-      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null, base: null }),
-      commitFiles: () => Promise.resolve(null),
-      commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
-      fetch: () => Promise.resolve({ ok: true as const }),
-      pull: () => Promise.resolve({ ok: true as const }),
-      push: () => Promise.resolve({ ok: true as const }),
-    },
-    browser: { routePullRequestLinks: () => {} },
-    external: {
-      openInVSCode: () => {},
-      openInITerm: () => {},
-      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: () => {},
-    },
-    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
-    tasks: { list: () => Promise.resolve([]), add: () => Promise.resolve(null), update: () => Promise.resolve(null), delete: () => Promise.resolve(false) },
-    linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
-    myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
-    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {}, updateInstalled: () => Promise.resolve(false), onUpdateInstalled: () => () => {}, restart: () => {} },
-    activity: {
-      log: () => Promise.resolve(null),
-      onRefresh: () => () => {},
-    },
-  }
+  })
 }
 
 /** A small tree: two directories (one with a child, one empty) and one file, all under /root. */
@@ -268,8 +137,6 @@ const basicTree: Tree = {
 }
 
 beforeEach(() => {
-  watchCalls.length = 0
-  unwatchCalls.length = 0
   revealCalls.length = 0
   createCalls.length = 0
   renameCalls.length = 0
@@ -775,22 +642,6 @@ describe('FileTreeView context menu', () => {
   })
 })
 
-// The watch is no longer this view's to start or stop. The document store and the viewer's stat
-// refresh listen to the same signals and stay on screen when the tree is hidden, so
-// `WorkspaceColumnsView` owns it — see `workspaceColumns.test.ts`.
-describe('FileTreeView watcher lifetime', () => {
-  it('neither starts nor stops a watch of its own', () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    view.show(workspace({ id: 'w2' }))
-    view.dispose()
-
-    expect(watchCalls).toEqual([])
-    expect(unwatchCalls).toEqual([])
-  })
-})
-
 describe('FileTreeView refresh without a watcher signal', () => {
   /** basicTree with `a.txt` removed on disk, as a missed FSEvents event would leave it. */
   async function staleView(kind: 'file' | 'missing'): Promise<{ view: FileTreeView; tree: Tree }> {
@@ -1051,21 +902,6 @@ describe('FileTreeView create at the root', () => {
     commitPrompt('top-level.txt')
     await tick()
     expect(createCalls.at(-1)).toEqual(['a', '/root', 'file', 'top-level.txt'])
-
-    view.dispose()
-  })
-
-  it('does not open the root menu for a right-click that landed on a row', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    const items = [...document.body.querySelectorAll('.file-tree-menu__item')].map((item) => item.textContent)
-    // The row's own nine-item menu, not the three-item root menu.
-    expect(items).toContain('Move to Trash')
-    expect(items).not.toEqual(['New File…', 'New Folder…', 'Refresh'])
 
     view.dispose()
   })

@@ -5,6 +5,7 @@ import { monaco } from '../../../src/renderer/monaco.ts'
 import { isConflict } from '../../../src/main/fileSystem.ts'
 import type { FileContents, WriteResult } from '../../../src/shared/fileSystem.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
+import { stubStewardApi } from '../helpers/stewardApi.ts'
 
 /** Drains every pending microtask (including chained ones) before the next assertion. */
 function tick(): Promise<void> {
@@ -130,149 +131,7 @@ class FakeDisk {
 let disk: FakeDisk
 
 function stubApi(overrides: Partial<StewardApi['files']> = {}): StewardApi {
-  return {
-    versions: { electron: '1', node: '1', chrome: '1' },
-    home: '/Users/test',
-    dialog: {
-      chooseFolder: () => Promise.resolve(null),
-      chooseTextFile: () => Promise.resolve(null),
-    },
-    workspaces: {
-      read: () => Promise.resolve({ ok: true, workspaces: [] }),
-      gitRepos: () => Promise.resolve([]),
-      logos: () => Promise.resolve({}),
-      branches: () => Promise.resolve({}),
-      onBranchesChanged: () => () => {},
-      pullRequests: () => Promise.resolve({}),
-      onPullRequestsChanged: () => () => {},
-      ciPolls: () => Promise.resolve({}),
-      onCIPollsChanged: () => () => {},
-      viewerLogins: () => Promise.resolve({}),
-      onViewerLoginsChanged: () => () => {},
-      recheckPullRequest: () => Promise.resolve(),
-      activated: () => {},
-      add: () => {},
-      onAutoPullChanged: () => () => {},
-      mutate: () => Promise.resolve({ outcome: 'refused' }),
-      remove: () => Promise.resolve({ outcome: 'refused' } as const),
-      onEvicted: () => () => {},
-      onSelect: () => () => {},
-      onChanged: () => () => {},
-    },
-    worktrees: {
-      create: () => Promise.resolve(null),
-      quickCreate: () => Promise.resolve(null),
-      rename: () => Promise.resolve(null),
-      usedNames: () => Promise.resolve([]),
-      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
-      archive: () => Promise.resolve(null),
-      commitArchive: () => Promise.resolve(null),
-      delete: () => Promise.resolve(null),
-      advanceDirtyArchive: () => {},
-      dismissError: () => {},
-      onStateChanged: () => () => {},
-    },
-    uiState: {
-      collapsedGroups: () => Promise.resolve([]),
-      setCollapsedGroups: () => Promise.resolve(),
-      foldedWorktrees: () => Promise.resolve([]),
-      setFoldedWorktrees: () => Promise.resolve(),
-      splitRatio: () => Promise.resolve(0.5),
-      sidebarWidth: () => Promise.resolve(260),
-      setSidebarWidth: () => Promise.resolve(),
-      markdownPreviewRatio: () => Promise.resolve(0.5),
-      setMarkdownPreviewRatio: () => Promise.resolve(),
-      setSplitRatio: () => Promise.resolve(),
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
-      setStartCommands: () => Promise.resolve(),
-      tasksFolder: () => Promise.resolve(''),
-      setTasksFolder: () => Promise.resolve(null),
-      defaultClaudeCommand: () => Promise.resolve('claude'),
-      setDefaultClaudeCommand: () => Promise.resolve(),
-      wordWrap: () => Promise.resolve(false),
-      setWordWrap: () => Promise.resolve(),
-      fileTreeVisible: () => Promise.resolve(true),
-      setFileTreeVisible: () => Promise.resolve(),
-      sidebarVisible: () => Promise.resolve(true),
-      setSidebarVisible: () => Promise.resolve(),
-      columnRatios: () => Promise.resolve(null),
-      setColumnRatios: () => {},
-      openFiles: () => Promise.resolve(null),
-      setOpenFiles: () => {},
-    },
-    menu: { on: () => () => {} },
-    terminals: {
-      domRenderer: false,
-      open: () => Promise.resolve(),
-      attach: () => Promise.resolve({ buffered: '', alive: false }),
-      detach: () => {},
-      write: () => {},
-      writeBinary: () => {},
-      typed: () => {},
-      resize: () => {},
-      restart: () => Promise.resolve(true),
-      setForeground: () => {},
-      stop: () => {},
-      onData: () => () => {},
-      onExit: () => () => {},
-      state: () => Promise.resolve({ running: [], attention: [], working: [], done: [], messages: {} }),
-      onState: () => () => {},
-    },
-    files: {
-      list: () => Promise.resolve({ kind: 'unavailable' }),
-      enumerate: () => Promise.resolve([]),
-      read: disk.read,
-      pathKind: () => Promise.resolve('missing'),
-      bytes: () => Promise.resolve(null),
-      write: disk.write,
-      create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      move: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      trash: () => Promise.resolve('not implemented'),
-      watch: () => {},
-      unwatch: () => {},
-      reveal: () => {},
-      onChanged: () => () => {},
-      ...overrides,
-    },
-    git: {
-      status: () =>
-        Promise.resolve({
-          repositoryRoot: null,
-          branch: { type: 'unknown' },
-          aheadCount: 0,
-          behindCount: 0,
-          staged: [],
-          unstaged: [],
-          statusUnreadable: false,
-        }),
-      stage: () => Promise.resolve({ ok: true }),
-      unstage: () => Promise.resolve({ ok: true }),
-      discard: () => Promise.resolve({ ok: true }),
-      diff: () => Promise.resolve({ kind: 'empty' as const }),
-      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null, base: null }),
-      commitFiles: () => Promise.resolve(null),
-      commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
-      fetch: () => Promise.resolve({ ok: true as const }),
-      pull: () => Promise.resolve({ ok: true as const }),
-      push: () => Promise.resolve({ ok: true as const }),
-    },
-    browser: { routePullRequestLinks: () => {} },
-    external: {
-      openInVSCode: () => {},
-      openInITerm: () => {},
-      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: () => {},
-    },
-    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
-    tasks: { list: () => Promise.resolve([]), add: () => Promise.resolve(null), update: () => Promise.resolve(null), delete: () => Promise.resolve(false) },
-    linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
-    myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
-    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {}, updateInstalled: () => Promise.resolve(false), onUpdateInstalled: () => () => {}, restart: () => {} },
-    activity: {
-      log: () => Promise.resolve(null),
-      onRefresh: () => () => {},
-    },
-  }
+  return stubStewardApi({ files: { read: disk.read, write: disk.write, ...overrides } })
 }
 
 beforeEach(() => {
@@ -461,18 +320,10 @@ describe('save', () => {
     store.dispose()
   })
 
-  // `FileDocument.isConflict` in all four shapes, driven end to end: the store chooses
-  // what to send, the real rule decides, and the store applies the answer.
+  // `FileDocument.isConflict` driven end to end: the store chooses what to send, the real rule
+  // decides, and the store applies the answer. The fourth shape, a disk that still holds the
+  // baseline, is the test above.
   describe('the conflict truth table', () => {
-    it('writes when the disk still holds the baseline', async () => {
-      const store = await loaded()
-      bufferAt('/root/a.txt').type('!')
-
-      expect(await store.save('/root/a.txt')).toEqual({ outcome: 'written' })
-      expect(store.isDirty('/root/a.txt')).toBe(false)
-      store.dispose()
-    })
-
     it('conflicts when the disk agrees with neither the baseline nor the pending text', async () => {
       const store = await loaded()
       bufferAt('/root/a.txt').type('!')

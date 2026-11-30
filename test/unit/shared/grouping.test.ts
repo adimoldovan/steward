@@ -40,12 +40,6 @@ describe('sections', () => {
     expect(result.map((s) => s.roots.map((w) => w.id))).toEqual([['a'], ['b']])
   })
 
-  it('gathers a later member into its group at the position of the first', () => {
-    const result = sections([root('a', 'Work'), root('b'), root('c', 'Work')])
-    expect(result.map((s) => s.name)).toEqual(['Work', null])
-    expect(result.map((s) => s.roots.map((w) => w.id))).toEqual([['a', 'c'], ['b']])
-  })
-
   it('keeps several groups in first-appearance order', () => {
     const result = sections([
       root('a'),

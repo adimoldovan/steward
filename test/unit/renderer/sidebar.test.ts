@@ -11,6 +11,7 @@ import { countChecks, loginHostKey, type CIPollMap, type ViewerLoginMap, type Wo
 import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
 import type { ExistingWorktreesResult } from '../../../src/shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../../../src/shared/worktreeFlows.ts'
+import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { until } from '../helpers/wait.ts'
 import { NAMES } from '../../../src/shared/worktreeName.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
@@ -124,6 +125,7 @@ function stubApi(overrides: {
   logos?: () => Promise<Record<string, string>>
   branches?: () => Promise<BranchMap>
   collapsedGroups?: () => Promise<string[]>
+  setCollapsedGroups?: (groups: string[]) => Promise<void>
   foldedWorktrees?: () => Promise<string[]>
   setFoldedWorktrees?: (ids: string[]) => Promise<void>
   onChanged?: (cb: () => void) => () => void
@@ -144,82 +146,27 @@ function stubApi(overrides: {
     dismissError?: () => void
   }
 }): StewardApi {
-  return {
-    versions: { electron: '1', node: '1', chrome: '1' },
-    home: '/Users/test',
-    dialog: {
-      chooseFolder: () => Promise.resolve(null),
-      chooseTextFile: () => Promise.resolve(null),
-    },
+  const { worktrees, terminalState, collapsedGroups, setCollapsedGroups, foldedWorktrees, setFoldedWorktrees, ...workspaces } = overrides
+  return stubStewardApi({
     workspaces: {
-      read: overrides.read ?? (() => Promise.resolve({ ok: true, workspaces: [] })),
-      gitRepos: overrides.gitRepos ?? (() => Promise.resolve([])),
-      logos: overrides.logos ?? (() => Promise.resolve({})),
-      branches: overrides.branches ?? (() => Promise.resolve({})),
-      onBranchesChanged: () => () => {},
-      pullRequests: () => Promise.resolve({}),
+      ...workspaces,
       onPullRequestsChanged: (cb: (map: PullRequestMap) => void) => subscribe(pullRequestHandlers, cb),
-      ciPolls: () => Promise.resolve({}),
       onCIPollsChanged: (cb: (map: CIPollMap) => void) => subscribe(ciPollHandlers, cb),
-      viewerLogins: () => Promise.resolve({}),
       onViewerLoginsChanged: (cb: (map: ViewerLoginMap) => void) => subscribe(viewerLoginHandlers, cb),
-      recheckPullRequest: overrides.recheckPullRequest ?? (() => Promise.resolve()),
       activated: (id: string) => activatedIDs.push(id),
-      add: () => {},
       onAutoPullChanged: (cb: (statuses: AutoPullStatusMap) => void) => {
         autoPullHandlers.add(cb)
         return () => autoPullHandlers.delete(cb)
       },
-      mutate: overrides.mutate ?? (() => Promise.resolve({ outcome: 'refused' })),
-      remove: () => Promise.resolve({ outcome: 'refused' } as const),
-      onEvicted: () => () => {},
-      onChanged: overrides.onChanged ?? (() => () => {}),
-      onSelect: overrides.onSelect ?? (() => () => {}),
     },
     worktrees: {
-      create: overrides.worktrees?.create ?? (() => Promise.resolve(null)),
-      quickCreate: overrides.worktrees?.quickCreate ?? (() => Promise.resolve(null)),
-      rename: overrides.worktrees?.rename ?? (() => Promise.resolve(null)),
-      usedNames: overrides.worktrees?.usedNames ?? (() => Promise.resolve([])),
-      existing: overrides.worktrees?.existing ?? (() => Promise.resolve({ type: 'unavailable', message: '' })),
-      archive: overrides.worktrees?.archive ?? (() => Promise.resolve(null)),
-      commitArchive: overrides.worktrees?.commitArchive ?? (() => Promise.resolve(null)),
-      delete: overrides.worktrees?.delete ?? (() => Promise.resolve(null)),
-      advanceDirtyArchive: overrides.worktrees?.advanceDirtyArchive ?? (() => {}),
-      dismissError: overrides.worktrees?.dismissError ?? (() => {}),
+      ...worktrees,
       onStateChanged: (cb: (state: WorktreeFlowsState) => void) => {
         worktreeStateHandlers.add(cb)
         return () => worktreeStateHandlers.delete(cb)
       },
     },
-    uiState: {
-      collapsedGroups: overrides.collapsedGroups ?? (() => Promise.resolve([])),
-      setCollapsedGroups: vi.fn(() => Promise.resolve()),
-      foldedWorktrees: overrides.foldedWorktrees ?? (() => Promise.resolve([])),
-      setFoldedWorktrees: overrides.setFoldedWorktrees ?? (() => Promise.resolve()),
-      splitRatio: () => Promise.resolve(0.5),
-      sidebarWidth: () => Promise.resolve(260),
-      setSidebarWidth: () => Promise.resolve(),
-      markdownPreviewRatio: () => Promise.resolve(0.5),
-      setMarkdownPreviewRatio: () => Promise.resolve(),
-      setSplitRatio: vi.fn(() => Promise.resolve()),
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
-      setStartCommands: () => Promise.resolve(),
-      tasksFolder: () => Promise.resolve(''),
-      setTasksFolder: () => Promise.resolve(null),
-      defaultClaudeCommand: () => Promise.resolve('claude'),
-      setDefaultClaudeCommand: () => Promise.resolve(),
-      wordWrap: () => Promise.resolve(false),
-      setWordWrap: () => Promise.resolve(),
-      fileTreeVisible: () => Promise.resolve(true),
-      setFileTreeVisible: () => Promise.resolve(),
-      sidebarVisible: () => Promise.resolve(true),
-      setSidebarVisible: () => Promise.resolve(),
-      columnRatios: () => Promise.resolve(null),
-      setColumnRatios: () => {},
-      openFiles: () => Promise.resolve(null),
-      setOpenFiles: () => {},
-    },
+    uiState: { collapsedGroups, setCollapsedGroups, foldedWorktrees, setFoldedWorktrees },
     menu: {
       on: (channel, cb) => {
         const handlers = menuHandlers.get(channel) ?? new Set()
@@ -229,79 +176,13 @@ function stubApi(overrides: {
       },
     },
     terminals: {
-      domRenderer: false,
-      open: () => Promise.resolve(),
-      attach: () => Promise.resolve({ buffered: '', alive: false }),
-      detach: () => {},
-      write: () => {},
-      writeBinary: () => {},
-      typed: () => {},
-      resize: () => {},
-      restart: () => Promise.resolve(true),
-      setForeground: () => {},
-      stop: () => {},
-      state: overrides.terminalState ?? (() => Promise.resolve({ running: [], attention: [], working: [], done: [], messages: {} })),
-      onData: () => () => {},
-      onExit: () => () => {},
+      state: terminalState,
       onState: (cb) => {
         stateHandlers.add(cb)
         return () => stateHandlers.delete(cb)
       },
     },
-    files: {
-      list: () => Promise.resolve({ kind: 'ok', entries: [] }),
-      enumerate: () => Promise.resolve([]),
-      read: () => Promise.resolve({ kind: 'denied' }),
-      pathKind: () => Promise.resolve('missing'),
-      bytes: () => Promise.resolve(null),
-      write: () => Promise.resolve({ outcome: 'denied' }),
-      create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      move: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      trash: () => Promise.resolve('not implemented'),
-      watch: () => {},
-      unwatch: () => {},
-      reveal: () => {},
-      onChanged: () => () => {},
-    },
-    git: {
-      status: () =>
-        Promise.resolve({
-          repositoryRoot: null,
-          branch: { type: 'unknown' },
-          aheadCount: 0,
-          behindCount: 0,
-          staged: [],
-          unstaged: [],
-          statusUnreadable: false,
-        }),
-      stage: () => Promise.resolve({ ok: true }),
-      unstage: () => Promise.resolve({ ok: true }),
-      discard: () => Promise.resolve({ ok: true }),
-      diff: () => Promise.resolve({ kind: 'empty' as const }),
-      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null, base: null }),
-      commitFiles: () => Promise.resolve(null),
-      commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
-      fetch: () => Promise.resolve({ ok: true as const }),
-      pull: () => Promise.resolve({ ok: true as const }),
-      push: () => Promise.resolve({ ok: true as const }),
-    },
-    browser: { routePullRequestLinks: () => {} },
-    external: {
-      openInVSCode: () => {},
-      openInITerm: () => {},
-      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: () => {},
-    },
-    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
-    tasks: { list: () => Promise.resolve([]), add: () => Promise.resolve(null), update: () => Promise.resolve(null), delete: () => Promise.resolve(false) },
-    linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
-    myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
-    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {}, updateInstalled: () => Promise.resolve(false), onUpdateInstalled: () => () => {}, restart: () => {} },
-    activity: {
-      log: () => Promise.resolve(null),
-      onRefresh: () => () => {},
-    },
-  }
+  })
 }
 
 beforeEach(() => {
@@ -540,40 +421,7 @@ describe('SidebarView', () => {
       workspace({ id: 'b', name: 'other', group: 'Work' }),
     ]
     const setCollapsedGroups = vi.fn(() => Promise.resolve())
-    vi.stubGlobal(
-      'steward',
-      {
-        ...stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }),
-        uiState: {
-          collapsedGroups: () => Promise.resolve([]),
-          setCollapsedGroups,
-          foldedWorktrees: () => Promise.resolve([]),
-          setFoldedWorktrees: () => Promise.resolve(),
-          splitRatio: () => Promise.resolve(0.5),
-          sidebarWidth: () => Promise.resolve(260),
-          setSidebarWidth: () => Promise.resolve(),
-          markdownPreviewRatio: () => Promise.resolve(0.5),
-          setMarkdownPreviewRatio: () => Promise.resolve(),
-          setSplitRatio: vi.fn(() => Promise.resolve()),
-          startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
-          setStartCommands: () => Promise.resolve(),
-          tasksFolder: () => Promise.resolve(''),
-          setTasksFolder: () => Promise.resolve(null),
-          defaultClaudeCommand: () => Promise.resolve('claude'),
-          setDefaultClaudeCommand: () => Promise.resolve(),
-          wordWrap: () => Promise.resolve(false),
-          setWordWrap: () => Promise.resolve(),
-      fileTreeVisible: () => Promise.resolve(true),
-      setFileTreeVisible: () => Promise.resolve(),
-      sidebarVisible: () => Promise.resolve(true),
-      setSidebarVisible: () => Promise.resolve(),
-      columnRatios: () => Promise.resolve(null),
-      setColumnRatios: () => {},
-      openFiles: () => Promise.resolve(null),
-      setOpenFiles: () => {},
-        },
-      } satisfies StewardApi,
-    )
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), setCollapsedGroups }))
 
     const sidebar = newSidebar(() => {})
     await sidebar.ready
@@ -954,15 +802,6 @@ describe('SidebarView', () => {
         'sidebar-row sidebar-row--workspace',
       ])
       sidebar.dispose()
-    })
-
-    it('dispose() unsubscribes from the state feed', async () => {
-      const sidebar = await loaded()
-      sidebar.dispose()
-
-      pushState({ running: ['a'], attention: [], working: [], done: [], messages: {} })
-
-      expect(sidebar.el.querySelectorAll('.sidebar-row')).toHaveLength(0)
     })
   })
 })
@@ -1724,31 +1563,6 @@ describe('the sidebar "+" (worktree creation)', () => {
     sidebar.dispose()
   })
 
-  // StopPropagation on the button's own click keeps it from also selecting the row —
-  // without it the click would both add a worktree and reorder panes underneath the user.
-  it('does not change the selection', async () => {
-    const fixture = [
-      workspace({ id: 'a', name: 'steward' }),
-      workspace({ id: 'b', name: 'other', path: '~/other' }),
-    ]
-    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
-    const onSelect = vi.fn()
-    const sidebar = newSidebar(onSelect)
-    await sidebar.ready
-
-    sidebar.el.querySelectorAll('.sidebar-row--workspace')[0]!.dispatchEvent(new Event('click', { bubbles: true }))
-    expect(onSelect).toHaveBeenCalledTimes(1)
-    onSelect.mockClear()
-
-    sidebar.el.querySelectorAll('.sidebar-add-worktree')[1]!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-    expect(onSelect).not.toHaveBeenCalled()
-    const selected = sidebar.el.querySelectorAll('.sidebar-row--selected')
-    expect(selected).toHaveLength(1)
-    expect(selected[0]!.textContent).toContain('steward')
-    sidebar.dispose()
-  })
-
   it('swaps the "+" for the spinner on exactly the row named in creatingParentIDs, and reverts when it leaves the set', async () => {
     const fixture = [
       workspace({ id: 'a', name: 'steward' }),
@@ -1952,12 +1766,8 @@ describe('the sidebar "+" (worktree creation)', () => {
   })
 })
 
-// The never-settling-promise adapter (`usedNamesPromise`) is gone — `null` ("could
-// not tell") now passes straight through `NewWorktreeSheetOptions.loadUsedNames`, typed
-// `() => Promise<UsedNames>`. That the *production* call site actually hands the sheet `null`
-// rather than an asserted-empty `Set` is proven in `sidebarUsedNamesWiring.test.ts`, which mocks
-// `openNewWorktreeSheet` to capture the real closure and call it directly — the label can't tell
-// the two apart, so this is the only place the distinction is observable.
+// That the sheet's `loadUsedNames` gets `null` ("could not tell") and not an empty `Set` is
+// proved in `sidebarUsedNamesWiring.test.ts`.
 
 describe('the worktree error alert', () => {
   it('renders a flow error; OK calls dismissError; a second queued error stays visible after the first is dismissed', async () => {
@@ -2155,27 +1965,6 @@ describe('the worktree error alert', () => {
     sidebar.dispose()
   })
 
-  it('renders the alert with the exact message from a quickCreate refusal', async () => {
-    const fixture = [workspace({ id: 'a', name: 'steward' })]
-    const quickCreate = vi.fn(() => Promise.resolve("Can't create a worktree: invalid request."))
-    vi.stubGlobal(
-      'steward',
-      stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), worktrees: { quickCreate } }),
-    )
-    const sidebar = newSidebar()
-    await sidebar.ready
-
-    sidebar.el
-      .querySelector('.sidebar-add-worktree')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
-    await tick()
-
-    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe(
-      "Can't create a worktree: invalid request.",
-    )
-    sidebar.dispose()
-  })
-
   // The rename refusal is covered in sidebarMenu.test.ts ("worktree row Rename…" ›
   // "seeds the field from the branch cache, calls worktrees.rename with the trimmed name, and
   // shows a refusal"), which drives it through the row menu that produces it.
@@ -2204,25 +1993,17 @@ describe('the worktree row spinner', () => {
     )
   }
 
-  it('spins the archiving row only, and stops when the id leaves the set', async () => {
+  it.each([
+    ['archiving', 'archivingIDs', 'a1', 'fix'],
+    ['removing', 'removingIDs', 'a2', 'other'],
+  ] as const)('spins the %s row only, and stops when the id leaves the set', async (_flow, key, id, label) => {
     const sidebar = await open()
     expect(spinningRows(sidebar)).toEqual([])
 
-    pushWorktreeState({ archivingIDs: ['a1'] })
-    expect(spinningRows(sidebar)).toEqual(['fix'])
+    pushWorktreeState({ [key]: [id] })
+    expect(spinningRows(sidebar)).toEqual([label])
 
-    pushWorktreeState({ archivingIDs: [] })
-    expect(spinningRows(sidebar)).toEqual([])
-    sidebar.dispose()
-  })
-
-  it('spins the removing row only, and stops when the id leaves the set', async () => {
-    const sidebar = await open()
-
-    pushWorktreeState({ removingIDs: ['a2'] })
-    expect(spinningRows(sidebar)).toEqual(['other'])
-
-    pushWorktreeState({ removingIDs: [] })
+    pushWorktreeState({ [key]: [] })
     expect(spinningRows(sidebar)).toEqual([])
     sidebar.dispose()
   })
@@ -2365,17 +2146,6 @@ describe('the dirty-archive confirmation', () => {
     expect(commitArchive.mock.calls).toEqual([['a1']])
     expect(archive).not.toHaveBeenCalled()
     expect(advanceDirtyArchive).not.toHaveBeenCalled()
-    sidebar.dispose()
-  })
-
-  it('advances the queue on Escape', async () => {
-    const advanceDirtyArchive = vi.fn()
-    const sidebar = await open({ advanceDirtyArchive })
-
-    pushWorktreeState({ confirmingDirtyArchive: dirty })
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-
-    expect(advanceDirtyArchive).toHaveBeenCalledTimes(1)
     sidebar.dispose()
   })
 

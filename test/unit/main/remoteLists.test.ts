@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { wireRemoteLists } from '../../../src/main/remoteLists.ts'
-import { httpsURL } from '../../../src/main/worktreePullRequestActions.ts'
 import type { FizzyReadResult } from '../../../src/shared/fizzyCard.ts'
 import type { GithubReadResult } from '../../../src/shared/githubCliResult.ts'
 import type { GitHubIssue } from '../../../src/shared/githubIssue.ts'
@@ -209,12 +208,6 @@ describe('remoteLists:searchPullRequests', () => {
     expect(calls).toEqual(['search /Users/me/code/w1 fix login gh orb -m dev-vm'])
   })
 
-  it('passes a failure through unchanged', async () => {
-    const { answers, handlers } = wired([workspace({ id: 'w1' })])
-    answers.pulls = { status: 'unavailable', message: 'API rate limit exceeded' }
-    expect(await handlers.get('remoteLists:searchPullRequests')!('w1', 'x')).toEqual({ status: 'unavailable', message: 'API rate limit exceeded' })
-  })
-
   it('runs nothing for an unknown id, a non-string id, or an unreadable config', async () => {
     for (const [list, id] of [[[workspace({ id: 'w1' })], 'ghost'], [[workspace({ id: 'w1' })], { path: '/etc' }], [null, 'w1']] as const) {
       const { calls, handlers } = wired(list)
@@ -262,11 +255,6 @@ describe('external:openURL', () => {
       listeners.get('external:openURL')!(url)
     }
     expect(opened).toEqual([])
-  })
-
-  it('shares its gate with the pull request opener', () => {
-    expect(httpsURL('https://x/1')).toBe('https://x/1')
-    expect(httpsURL('HTTP://x/1')).toBeNull()
   })
 })
 

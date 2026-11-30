@@ -31,15 +31,6 @@ afterEach(() => {
 })
 
 describe('CommandBarView', () => {
-  it('shows the empty state and no command buttons with no commands', () => {
-    const bar = new CommandBarView([], { onRun: () => {}, onOpenSettings: () => {} })
-    document.body.append(bar.el)
-
-    expect(document.querySelector('.command-bar__empty')?.textContent).toBe('No commands — add one with +')
-    expect(buttons()).toHaveLength(0)
-    bar.dispose()
-  })
-
   it('renders one button per command, labelled by name, in order', () => {
     const bar = new CommandBarView([command('test', 'swift test'), command('build', 'make build')], {
       onRun: () => {},
@@ -65,35 +56,16 @@ describe('CommandBarView', () => {
     bar.dispose()
   })
 
-  it('tooltips the shell command alone when there is no shortcut', () => {
-    const bar = new CommandBarView([command('build', 'make build')], { onRun: () => {}, onOpenSettings: () => {} })
+  // A hand-edited shortcut that does not parse must not reach the tooltip.
+  it.each([
+    { name: 'the shell command alone when there is no shortcut', shortcut: null, title: 'make build' },
+    { name: 'the shell command plus the parsed shortcut display', shortcut: 'cmd+shift+b', title: 'make build (⇧⌘B)' },
+    { name: 'the shell command alone when the stored shortcut does not parse', shortcut: 'not a shortcut', title: 'make build' },
+  ])('tooltips $name', ({ shortcut, title }) => {
+    const bar = new CommandBarView([command('build', 'make build', shortcut)], { onRun: () => {}, onOpenSettings: () => {} })
     document.body.append(bar.el)
 
-    expect(buttons()[0]!.title).toBe('make build')
-    bar.dispose()
-  })
-
-  it('tooltips the shell command plus the parsed shortcut display', () => {
-    const bar = new CommandBarView([command('build', 'make build', 'cmd+shift+b')], {
-      onRun: () => {},
-      onOpenSettings: () => {},
-    })
-    document.body.append(bar.el)
-
-    expect(buttons()[0]!.title).toBe('make build (⇧⌘B)')
-    bar.dispose()
-  })
-
-  // MUTATION: dropping `parsedShortcut`'s null check (treating a hand-edited bad string as if it
-  // parsed) leaves this red — the tooltip would try to render a shortcut that doesn't exist.
-  it('falls back to the shell command alone when the stored shortcut does not parse', () => {
-    const bar = new CommandBarView([command('build', 'make build', 'not a shortcut')], {
-      onRun: () => {},
-      onOpenSettings: () => {},
-    })
-    document.body.append(bar.el)
-
-    expect(buttons()[0]!.title).toBe('make build')
+    expect(buttons()[0]!.title).toBe(title)
     bar.dispose()
   })
 
@@ -118,7 +90,10 @@ describe('CommandBarView', () => {
     expect(addButton().disabled).toBe(true)
     // A disabled button fires no click at all — proving the disabled attribute is really on it,
     // the same way a real pointer click would be swallowed.
+    const clicked = vi.fn()
+    addButton().addEventListener('click', clicked)
     addButton().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(clicked).not.toHaveBeenCalled()
     bar.dispose()
   })
 

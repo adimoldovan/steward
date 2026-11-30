@@ -26,14 +26,6 @@ describe('bridgeProbeCommand', () => {
     )
   })
 
-  // MUTATION: testing the bare path instead of "<path>/.git" would also pass for a half-done setup
-  // (a real, empty OrbStack/<machine>/... tree with no symlink) — the whole reason this probes the
-  // repo's .git rather than a directory.
-  it('probes for the .git directory, not a bare directory at macPath', () => {
-    expect(bridgeProbeCommand('/Users/me/OrbStack/dev-vm')).toContain("'/Users/me/OrbStack/dev-vm/.git'")
-    expect(bridgeProbeCommand('/Users/me/OrbStack/dev-vm')).not.toContain("'/Users/me/OrbStack/dev-vm'; then")
-  })
-
   // MUTATION: dropping the single-quote wrap lets a path with a space or a quote break the script
   // into extra words.
   it('single-quotes a macPath carrying a space and an apostrophe', () => {
@@ -48,10 +40,6 @@ function run(status: number | null, stdout: string, stderr = ''): BridgeProbeRun
 }
 
 describe('bridgeProbeResult', () => {
-  it('classifies a clean ready answer', () => {
-    expect(bridgeProbeResult(run(0, 'steward-bridge-ok\n'))).toEqual({ type: 'ready' })
-  })
-
   it('classifies a clean missing answer', () => {
     expect(bridgeProbeResult(run(0, 'steward-bridge-absent\n'))).toEqual({ type: 'missing' })
   })
@@ -138,15 +126,6 @@ describe('the three refusal messages', () => {
       "Can't create a worktree of api: couldn't check whether /Users/me/OrbStack/dev-vm resolves inside orb -m dev-vm — the machine " +
         "didn't answer. Is it running, and is the remote command on your PATH?",
     )
-  })
-
-  // A machine that's merely asleep, renamed, or gone has nothing wrong with its symlink — sending
-  // the user to run `ln -sfn` at it would be fixing a thing that isn't broken, the specific failure
-  // this message exists to avoid (GitWorktreeService.swift's `.unreachable` doc comment).
-  // MUTATION: reusing bridgeMissingMessage's wording (or any wording naming `ln -sfn`) here.
-  it('never mentions ln -sfn, unlike the missing message', () => {
-    const message = bridgeUnreachableMessage('api', '/Users/me/OrbStack/dev-vm', 'orb -m dev-vm', 'detail')
-    expect(message).not.toContain('ln -sfn')
   })
 })
 

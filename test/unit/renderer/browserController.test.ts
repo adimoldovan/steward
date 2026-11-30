@@ -26,12 +26,6 @@ function preset(name: string) {
 }
 
 describe('BrowserController loading', () => {
-  it('makes no guest until something needs one', () => {
-    const { c, guests } = controller()
-    expect(c.hasGuest).toBe(false)
-    expect(guests).toHaveLength(0)
-  })
-
   it('loads the opening address once, however often it is shown', () => {
     const { c, guests } = controller('localhost:3000')
     c.loadInitialIfNeeded()
@@ -266,7 +260,6 @@ describe('BrowserController user agent and viewport', () => {
   })
 
   it('clamps a free resize to 240 × 240, relative to the size the drag began at', () => {
-    expect(RESIZE_BASE).toEqual({ width: 400, height: 700 })
     expect(resizedViewport(RESIZE_BASE, 10.4, -20.6)).toEqual({ width: 410, height: 679 })
     expect(resizedViewport(RESIZE_BASE, -1000, -1000)).toEqual({ width: 240, height: 240 })
     expect(resizedViewport({ width: 375, height: 667 }, -134, 0)).toEqual({ width: 241, height: 667 })

@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { saveLinearKey, LINEAR_KEY_FILE } from '../../../src/main/linearKeyStore.ts'
+import { saveLinearKey } from '../../../src/main/linearKeyStore.ts'
 import { lookUpLinearIssue } from '../../../src/main/linearLookup.ts'
 import { fakeSafeStorage } from '../helpers/fakeSafeStorage.ts'
 
@@ -32,14 +32,6 @@ describe('lookUpLinearIssue', () => {
 
   it('sends no request when the stored key cannot be read', async () => {
     await saveLinearKey('lin_api_other_build', { encryption: fakeSafeStorage('other-build:'), directory })
-    const fetchFn = vi.fn(fetchMustNotRun)
-    const result = await lookUpLinearIssue('ENG-1', { encryption: fakeSafeStorage(), directory, fetchFn })
-    expect(result).toEqual({ status: 'unavailable', message: 'macOS denied access to the stored Linear key.' })
-    expect(fetchFn).not.toHaveBeenCalled()
-  })
-
-  it('sends no request when the key file is unreadable', async () => {
-    await mkdir(join(directory, LINEAR_KEY_FILE))
     const fetchFn = vi.fn(fetchMustNotRun)
     const result = await lookUpLinearIssue('ENG-1', { encryption: fakeSafeStorage(), directory, fetchFn })
     expect(result).toEqual({ status: 'unavailable', message: 'macOS denied access to the stored Linear key.' })

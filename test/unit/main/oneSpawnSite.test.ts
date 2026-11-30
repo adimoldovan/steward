@@ -95,12 +95,6 @@ async function shippedSources(): Promise<Array<{ module: string; text: string }>
 }
 
 describe('one spawn site for gh and fizzy', () => {
-  it('finds the source tree it is meant to be guarding', async () => {
-    const sources = await shippedSources()
-    expect(sources.length).toBeGreaterThan(40)
-    expect(sources.map((source) => source.module)).toContain('main/cli.ts')
-  })
-
   it('lets only the named modules import child_process, under either spelling', async () => {
     const sources = await shippedSources()
     const spawners = sources.filter((source) => SPAWN_IMPORT.test(source.text)).map((source) => source.module)

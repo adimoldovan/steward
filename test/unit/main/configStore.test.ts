@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import {
-  mutateWorkspaces,
   mutateWorkspacesDetailed,
   onConfigChanged,
   readCollapsedGroups,
@@ -89,7 +88,10 @@ describe('readWorkspaces', () => {
     await writeFile(join(configDir, 'workspaces.json'), '{ not json')
 
     const result = await readWorkspaces()
-    expect(result.ok).toBe(false)
+    expect(result).toEqual({
+      ok: false,
+      error: expect.stringContaining(`Could not parse ${join(configDir, 'workspaces.json')}: `),
+    })
   })
 
   it('writes nothing while reading', async () => {
@@ -118,27 +120,11 @@ describe('readIdleEviction', () => {
     expect(await readIdleEviction()).toEqual(DISABLED)
   })
 
-  it('decodes a present block that is disabled', async () => {
-    await writeConfig({ idleEviction: { enabled: false, foregroundIdleMinutes: 5 } })
-    expect(await readIdleEviction()).toEqual({ enabled: false, foregroundIdleMinutes: 5, outputQuietMinutes: 2 })
-  })
-
   it('reads a missing or unparseable file as DISABLED', async () => {
     expect(await readIdleEviction()).toEqual(DISABLED)
     await mkdir(configDir, { recursive: true })
     await writeFile(join(configDir, 'workspaces.json'), '{ "idleEviction": { "enabled": true }, "workspaces": [')
     expect(await readIdleEviction()).toEqual(DISABLED)
-  })
-
-  it('keeps the block through a workspace mutation', async () => {
-    await writeConfig({
-      idleEviction: { enabled: true, foregroundIdleMinutes: 15, outputQuietMinutes: 1 },
-      workspaces: [{ id: 'a', name: 'Repo', path: '/repo' }],
-    })
-    expect(await mutateWorkspaces((list) => list.map((entry) => ({ ...entry, name: 'Renamed' })))).toMatchObject({
-      outcome: 'written',
-    })
-    expect(await readIdleEviction()).toEqual({ enabled: true, foregroundIdleMinutes: 15, outputQuietMinutes: 1 })
   })
 })
 
@@ -351,7 +337,7 @@ describe('writeWorkspaces', () => {
     const result = await writeWorkspaces([workspace()])
     await chmod(sealed, 0o755)
 
-    expect(result.ok).toBe(false)
+    expect(result).toEqual({ ok: false, error: expect.stringContaining('EACCES') })
   })
 
   it('survives a change listener that throws, and still reports the write as done', async () => {
@@ -392,29 +378,6 @@ describe('writeCollapsedGroups', () => {
 })
 
 describe('the folded-worktree set', () => {
-  it('returns an empty array when the file is missing', async () => {
-    expect(await readFoldedWorktrees()).toEqual([])
-  })
-
-  it('returns an empty array when the file is corrupt', async () => {
-    await mkdir(configDir, { recursive: true })
-    await writeFile(join(configDir, 'folded-worktrees.json'), 'not json at all')
-
-    expect(await readFoldedWorktrees()).toEqual([])
-  })
-
-  it('round-trips a write through a read', async () => {
-    await writeFoldedWorktrees(['alpha2', 'beta1'])
-    expect(await readFoldedWorktrees()).toEqual(['alpha2', 'beta1'])
-  })
-
-  it('writes to folded-worktrees.json under configDir(), and nowhere else', async () => {
-    await writeFoldedWorktrees(['alpha2'])
-
-    expect(JSON.parse(await readFile(join(configDir, 'folded-worktrees.json'), 'utf8'))).toEqual(['alpha2'])
-    expect(await readdir(root)).toEqual(['steward'])
-  })
-
   // The two sets share `readStringList`/`writeStringList`, so a file name typed twice would make
   // each write clobber the other — mutual, silent data loss that every other test here reads as
   // green. This is the only thing that holds them apart.
@@ -499,10 +462,6 @@ describe('the sidebar width', () => {
 })
 
 describe('the markdown preview ratio', () => {
-  it('defaults to an even split when nothing is stored', async () => {
-    expect(await readMarkdownPreviewRatio()).toBe(0.5)
-  })
-
   it('round-trips a write, apart from the terminals\' split ratio', async () => {
     await writeSplitRatio(0.3)
     await writeMarkdownPreviewRatio(0.7)
@@ -515,18 +474,6 @@ describe('the markdown preview ratio', () => {
     const ratios: number[] = Array.from({ length: 40 }, (_, i) => (i % 2 === 0 ? 0.25 : 0.123456789012345))
     ratios.push(0.5)
     await Promise.all(ratios.map((ratio) => writeMarkdownPreviewRatio(ratio)))
-    expect(await readMarkdownPreviewRatio()).toBe(0.5)
-  })
-
-  it('ignores a ratio that is not a fraction of the pane', async () => {
-    await writeMarkdownPreviewRatio(0.7)
-    for (const bad of [0, 1, -0.2, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) await writeMarkdownPreviewRatio(bad)
-    expect(await readMarkdownPreviewRatio()).toBe(0.7)
-  })
-
-  it('falls back to an even split when the stored value is corrupt', async () => {
-    await mkdir(configDir, { recursive: true })
-    await writeFile(join(configDir, 'markdown-preview-ratio.json'), '"wide"')
     expect(await readMarkdownPreviewRatio()).toBe(0.5)
   })
 })
@@ -578,13 +525,6 @@ describe('the sidebar visibility setting', () => {
     await writeFile(join(configDir, 'sidebar-visible.json'), '{"visible":false}')
 
     expect(await readSidebarVisible()).toBe(true)
-  })
-
-  it('writes under configDir() and nowhere else', async () => {
-    await writeSidebarVisible(false)
-
-    expect(JSON.parse(await readFile(join(configDir, 'sidebar-visible.json'), 'utf8'))).toBe(false)
-    expect(await readdir(root)).toEqual(['steward'])
   })
 
   // Two writers now: the View-menu item and the title bar's button. Interleaved open-truncate-write

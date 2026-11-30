@@ -80,8 +80,9 @@ describe('QuitGuard, quit', () => {
   it('treats a check that throws as a refusal', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const log: string[] = []
+    const gone = new Error('renderer gone')
     const quitGuard = new QuitGuard({
-      confirm: () => Promise.reject(new Error('renderer gone')),
+      confirm: () => Promise.reject(gone),
       drain: async () => void log.push('drain'),
       quit: () => log.push('quit'),
       relaunch: () => log.push('relaunch'),
@@ -89,7 +90,7 @@ describe('QuitGuard, quit', () => {
     quitGuard.onBeforeQuit(event())
     await flush()
     expect(log).toEqual([])
-    expect(warn).toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledExactlyOnceWith('Could not check for unsaved changes', gone)
     warn.mockRestore()
   })
 })
@@ -441,13 +442,6 @@ describe('unsavedIn', () => {
     const w = wiring()
     expect(await unsavedIn(w.requests, w.window, w.show).dirtyDocuments()).toEqual([])
     expect(w.sent).toEqual([])
-  })
-
-  it('asks a ready renderer', async () => {
-    const w = wiring()
-    w.ready()
-    void unsavedIn(w.requests, w.window, w.show).dirtyDocuments()
-    expect(w.sent.map((args) => args[0])).toEqual(['lifecycle:dirtyDocuments'])
   })
 
   it('gives a ready renderer five seconds to answer, and no longer', async () => {

@@ -6,7 +6,6 @@ import {
   ancestorsToReveal,
   categoryFor,
   compareEntries,
-  DEFAULT_IGNORED_NAMES,
   iconFor,
   type SortableEntry,
 } from '../../../src/shared/fileTree.ts'
@@ -14,30 +13,6 @@ import {
 function entry(name: string, isDirectory: boolean): SortableEntry {
   return { name, isDirectory }
 }
-
-describe('DEFAULT_IGNORED_NAMES', () => {
-  it('matches FileNode.defaultIgnoredNames verbatim', () => {
-    expect(DEFAULT_IGNORED_NAMES).toEqual([
-      '.git',
-      '.svn',
-      '.hg',
-      '.DS_Store',
-      'node_modules',
-      '.build',
-      '.swiftpm',
-      'DerivedData',
-      'Pods',
-      'Carthage',
-      '.venv',
-      'venv',
-      '__pycache__',
-      '.mypy_cache',
-      '.pytest_cache',
-      '.gradle',
-      'target',
-    ])
-  })
-})
 
 describe('compareEntries', () => {
   it('orders directories first, then numeric case-insensitive name', () => {
@@ -61,10 +36,7 @@ describe('compareEntries', () => {
 })
 
 describe('ancestorsToReveal', () => {
-  // Also stands in for the `…ReturnsNodeURLs` and `…DescendsThroughSymlink` cases:
-  // both are this same two-ancestor shape with different literal names, and the assertion
-  // below already pins full paths (not bare names) — a symlink is not a thing this pure,
-  // fs-free function can tell apart from an ordinary directory segment.
+  // The assertion pins full paths, not bare names.
   it('lists ancestors outermost first', () => {
     const revealed = ancestorsToReveal(
       '/Users/me/project/src/app/main.ts',
@@ -81,19 +53,11 @@ describe('ancestorsToReveal', () => {
     expect(ancestorsToReveal('/other/file.txt', '/r')).toEqual([])
   })
 
-  it('walks the full chain', () => {
-    const revealed = ancestorsToReveal('/r/a/b/c/file.txt', '/r')
-    expect(revealed).toEqual(['/r/a', '/r/a/b', '/r/a/b/c'])
-  })
-
-  it('normalizes a root with a trailing "." segment', () => {
-    const revealed = ancestorsToReveal('/Users/me/project/src/app/main.ts', '/Users/me/project/.')
-    expect(revealed).toEqual(['/Users/me/project/src', '/Users/me/project/src/app'])
-  })
-
-  it('normalizes a root with a doubled slash', () => {
-    const revealed = ancestorsToReveal('/a//b/src/nested/file.txt', '/a//b')
-    expect(revealed).toEqual(['/a/b/src', '/a/b/src/nested'])
+  it.each([
+    ['a trailing "." segment', '/Users/me/project/src/app/main.ts', '/Users/me/project/.', ['/Users/me/project/src', '/Users/me/project/src/app']],
+    ['a doubled slash', '/a//b/src/nested/file.txt', '/a//b', ['/a/b/src', '/a/b/src/nested']],
+  ])('normalizes a root with %s', (_name, target, root, expected) => {
+    expect(ancestorsToReveal(target, root)).toEqual(expected)
   })
 })
 

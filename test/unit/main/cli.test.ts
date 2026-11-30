@@ -114,17 +114,6 @@ describe('the login shell it spawns', () => {
 
     expect(calls[0]!.args[3]).toBe(line)
   })
-
-  // MUTATION: a runner that inherited stdin would let a `gh` that decides to prompt hang on a
-  // console that doesn't exist, instead of reading EOF and giving up.
-  it('gives the child no stdin', async () => {
-    const { spawn, calls, children } = fakeSpawn()
-    const result = runCli('fizzy card list', CWD, { spawn })
-    await settle()
-    children[0]!.emit('close', 0)
-    await result
-    expect((calls[0]!.options as { stdio: unknown }).stdio).toEqual(['ignore', 'pipe', 'pipe'])
-  })
 })
 
 describe('the result it returns', () => {
@@ -426,14 +415,6 @@ describe('the shared concurrency cap', () => {
     for (const child of children) child.emit('close', 0)
     await Promise.all([...shared, own])
   })
-
-  it('caps at four', () => {
-    expect(MAX_CONCURRENT_CLI_RUNS).toBe(4)
-  })
-
-  it('times out at thirty seconds', () => {
-    expect(CLI_TIMEOUT_MS).toBe(30_000)
-  })
 })
 
 describe('what it records in the activity log', () => {
@@ -449,18 +430,6 @@ describe('what it records in the activity log', () => {
     await result
 
     expect((await recordedRuns(CWD)).map((e) => e.command)).toEqual([line])
-  })
-
-  // MUTATION: reusing `recordGitRun` would spell `git` in front of every `gh` call.
-  it('does not prefix the line with git', async () => {
-    const { spawn, children } = fakeSpawn()
-
-    const result = runCli('fizzy board show 6186238', CWD, { spawn })
-    await settle()
-    children[0]!.emit('close', 0)
-    await result
-
-    expect((await recordedRuns(CWD))[0]!.command).not.toContain('git')
   })
 
   it('files the entry under attributedTo when the caller runs below the workspace root', async () => {

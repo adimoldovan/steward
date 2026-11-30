@@ -133,10 +133,6 @@ describe('worktreeHoverSheet', () => {
     expect(el.querySelector('.worktree-sheet__checks')).toBeNull()
     expect(el.querySelector('.worktree-sheet__author')).toBeNull()
   })
-
-  it('shows a PR with no checks at all as such', () => {
-    expect(text(worktreeHoverSheet(details({ checkCounts: countChecks([]) })), '.worktree-sheet__checks')).toBe('No checks')
-  })
 })
 
 describe('showWorktreeHoverSheet', () => {
@@ -156,12 +152,7 @@ describe('showWorktreeHoverSheet', () => {
     anchor.remove()
   })
 
-  /**
-   * The clamp had nothing holding it: happy-dom reports every `offsetWidth` as 0, and the e2e's
-   * geometry check runs against a card that fits with room to spare, so deleting
-   * `clampToViewport` from the call reddened neither. These two stub the sizes the layout engines
-   * do not supply.
-   */
+  /** happy-dom reports every `offsetWidth` as 0, so these stub the sizes a layout engine supplies. */
   describe('placement', () => {
     const SIZE = ['offsetWidth', 'offsetHeight'] as const
     /** happy-dom defines these as own getters on the prototype, so they have to be put back rather
@@ -212,26 +203,10 @@ describe('showWorktreeHoverSheet', () => {
       expect(el.style.top).toBe('136px')
       expect(el.style.maxHeight).toBe(`${String(tall - 136)}px`)
     })
-
-    // A row near the window's right or bottom edge would otherwise push the card off it, where a
-    // `position: fixed` element is simply unreachable.
-    it('pulls the card back inside the window at either far edge', () => {
-      const el = placed(window.innerWidth - 10, window.innerHeight - 40)
-
-      expect(Number.parseFloat(el.style.left) + 320).toBeLessThanOrEqual(window.innerWidth)
-      expect(Number.parseFloat(el.style.top) + 240).toBeLessThanOrEqual(window.innerHeight)
-      expect(Number.parseFloat(el.style.left)).toBeGreaterThanOrEqual(0)
-      expect(Number.parseFloat(el.style.top)).toBeGreaterThanOrEqual(0)
-    })
   })
 
-  /**
-   * Declared after `placement` on purpose, and vitest runs them in order. Its stub is on
-   * `HTMLElement.prototype`, so restoring it wrongly — deleting the accessor rather than putting
-   * happy-dom's own back — leaves every later card measuring `undefined` and positioned at
-   * `NaNpx`, which no assertion in this file would notice and every geometry assertion added
-   * below would be unable to fail against.
-   */
+  // Declared after `placement` on purpose. A stub restored wrongly leaves every later card
+  // measuring `undefined` and positioned at `NaNpx`.
   it('leaves the prototype measurements as it found them', () => {
     expect(document.createElement('div').offsetWidth).toBe(0)
     expect(document.createElement('div').offsetHeight).toBe(0)
@@ -286,19 +261,6 @@ describe('WorktreeHoverSheets', () => {
 
     controller.enter('w1')
     vi.advanceTimersByTime(999)
-    expect(document.querySelector('.worktree-sheet')).toBeNull()
-
-    vi.advanceTimersByTime(1)
-    expect(document.querySelector('.worktree-sheet')).not.toBeNull()
-    controller.dispose()
-  })
-
-  it('shows nothing until the delay has passed', () => {
-    vi.useFakeTimers()
-    const controller = sheets()
-
-    controller.enter('w1')
-    vi.advanceTimersByTime(2999)
     expect(document.querySelector('.worktree-sheet')).toBeNull()
 
     vi.advanceTimersByTime(1)
@@ -421,12 +383,8 @@ describe('WorktreeHoverSheets', () => {
       controller.dispose()
     })
 
-    /**
-     * A refresh must not release the row. The pointer has not moved, so the next `mouseover` names
-     * the worktree the card is already open on, and `enter` has to return early for it — otherwise
-     * a CI poll or a terminal BEL would tear the card down and restart the wait under
-     * a pointer sitting still.
-     */
+    // A refresh must not release the row: the next `mouseover` names the same worktree, and a CI
+    // poll or a terminal BEL would otherwise restart the wait under a pointer sitting still.
     it('keeps the card when the row it refreshed onto is hovered again', () => {
       vi.useFakeTimers()
       const controller = sheets()

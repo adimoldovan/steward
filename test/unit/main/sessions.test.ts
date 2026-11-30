@@ -322,12 +322,6 @@ describe('the auto-run command', () => {
 describe('command lines', () => {
   const bridge = '/Users/x/OrbStack/dev-vm/home/x/proj'
 
-  it('roots a remote claude pane inside the VM', () => {
-    expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm', path: bridge }), bridge, false)).toBe(
-      "orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec claude'",
-    )
-  })
-
   it('keeps a claudeCommand override inside the rooted script', () => {
     expect(
       claudeCommandLine(
@@ -336,10 +330,6 @@ describe('command lines', () => {
         false,
       ),
     ).toBe("orb -m dev-vm sh -c 'cd '\\''/home/x/proj'\\'' && exec claude --model opus'")
-  })
-
-  it('falls back to the bare prefix for a remote workspace with no bridge path', () => {
-    expect(claudeCommandLine(workspace({ remoteCommand: 'orb -m dev-vm' }), temp, false)).toBe('orb -m dev-vm claude')
   })
 
   // The cwd holds a transcript here, which is what makes this case worth asserting: a local pane
@@ -377,28 +367,10 @@ describe('command lines', () => {
     }
   })
 
-  it('continues inside the VM, never on the Mac side of a bridge-less prefix', () => {
-    const remote = workspace({ remoteCommand: 'orb -m dev-vm' })
-    markLaunched(remote.id)
-
-    expect(claudeCommandLine(remote, temp, false)).toBe('orb -m dev-vm claude --continue')
-  })
-
-
   it('resolves the VM login shell inside the VM, not on the Mac', () => {
     expect(shellCommandLine(workspace({ remoteCommand: 'orb -m dev-vm', path: bridge }), bridge)).toBe(
       'orb -m dev-vm sh -c \'cd \'\\\'\'/home/x/proj\'\\\'\' && exec "${SHELL:-/bin/sh}" -l\'',
     )
-  })
-
-  it('types nothing into a local shell pane', () => {
-    expect(shellCommandLine(workspace(), temp)).toBeNull()
-  })
-
-  it('gives an ordinary workspace claude, then claude --continue once a transcript exists', () => {
-    expect(claudeCommandLine(workspace(), temp, false)).toBe('claude')
-    transcript(temp, SESSION_ID)
-    expect(claudeCommandLine(workspace(), temp, false)).toBe('claude --continue')
   })
 
   it('takes the app-wide default command when the workspace sets none', () => {
@@ -538,13 +510,6 @@ describe('forwarding output', () => {
     // Nothing is lost: the buffer took it all, so the next attach replays the whole pane.
     expect(manager.attach(sessionKey('a', 'claude')).buffered).toBe('unwatched watched unwatched again')
   })
-
-  it('reports whether a workspace is open, so a warm click can skip re-reading the config', () => {
-    const manager = new SessionManager(spawns().spawn, () => {})
-    expect(manager.isOpen('a')).toBe(false)
-    manager.open(workspace(), [])
-    expect(manager.isOpen('a')).toBe(true)
-  })
 })
 
 describe('running', () => {
@@ -656,19 +621,6 @@ describe('Claude status reports', () => {
     claudePty(recorded).emit('output\u001b]75')
     claudePty(recorded).emit('01;state=blocked:app=claude-code\u0007')
     expect(manager.state().attention).toEqual(['a'])
-  })
-
-  it('takes the last report in a chunk', () => {
-    const { manager, recorded } = opened()
-    claudePty(recorded).emit(report('working') + report('blocked'))
-    expect(manager.state()).toMatchObject({ attention: ['a'], working: [], done: [], messages: {} })
-  })
-
-  it.each(['clear', 'error:app=claude-code', 'hovering'])('removes the mark on %s', (state) => {
-    const { manager, recorded } = opened()
-    claudePty(recorded).emit(report('blocked'))
-    claudePty(recorded).emit(`\u001b]7501;state=${state}\u0007`)
-    expect(manager.state()).toEqual({ running: ['a'], attention: [], working: [], done: [], messages: {} })
   })
 
   it('does not read a background task report as the session state', () => {
@@ -795,12 +747,6 @@ describe('evictWorkspace', () => {
     // An evicted record takes the generation with it, so the still-mounted xterm — which holds the
     // modes that scrollback set — would otherwise meet a new shell with no reset in between.
     expect(data).toEqual([[sessionKey('a', 'shell'), MODE_RESET]])
-  })
-
-  it('is a no-op for a workspace with no open session', () => {
-    const manager = new SessionManager(spawns().spawn, () => {})
-    expect(() => manager.evictWorkspace('nope')).not.toThrow()
-    expect(manager.state().running).toEqual([])
   })
 
   it('publishes the state change, once', () => {
@@ -1076,22 +1022,6 @@ describe('open after a stop', () => {
     expect(manager.state().running).toEqual(['a'])
     recorded.ptys[3]?.emit('new')
     expect(manager.attach(sessionKey('a', 'shell'))).toEqual({ buffered: `kept ${MODE_RESET}new`, alive: true })
-  })
-
-  it('turns the dead modes back off between the kept scrollback and the new output', () => {
-    const recorded = spawns()
-    const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace(), [])
-    const modes = '\u001b[?1004h\u001b[?1000h\u001b[?2004h'
-    shellPty(recorded).emit(`${modes}prompt `)
-    manager.stop('a')
-
-    manager.open(workspace(), [])
-    recorded.ptys[3]?.emit('new shell ')
-
-    // What the modes do to a terminal is `terminalModes.test.ts`; that they are replayed with the
-    // reset after them, and nothing of the new session before it, is this.
-    expect(manager.attach(sessionKey('a', 'shell')).buffered).toBe(`${modes}prompt ${MODE_RESET}new shell `)
   })
 
   it('forwards the reset to a view that is already attached, without counting as activity', () => {

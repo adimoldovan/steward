@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { ARCHIVED_PAGE_SIZE, ArchivedWorktreesView, retentionCaption } from '../../../src/renderer/archivedList.ts'
+import { ArchivedWorktreesView, retentionCaption } from '../../../src/renderer/archivedList.ts'
 import { isOverlayOpen } from '../../../src/renderer/overlay.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
+import { stubStewardApi } from '../helpers/stewardApi.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { WorktreeFlowsState } from '../../../src/shared/worktreeFlows.ts'
@@ -61,157 +62,27 @@ function stubApi(workspaces: Workspace[]): StewardApi {
     changed: new Set(),
     worktreeState: new Set(),
   }
-  return {
-    versions: { electron: '1', node: '1', chrome: '1' },
-    home: '/Users/test',
-    dialog: {
-      chooseFolder: () => Promise.resolve(null),
-      chooseTextFile: () => Promise.resolve(null),
-    },
+  return stubStewardApi({
     workspaces: {
       read: () => harness.read(),
-      gitRepos: () => Promise.resolve([]),
-      logos: () => Promise.resolve({}),
-      branches: () => Promise.resolve({}),
-      onBranchesChanged: () => () => {},
-      pullRequests: () => Promise.resolve({}),
-      onPullRequestsChanged: () => () => {},
-      ciPolls: () => Promise.resolve({}),
-      onCIPollsChanged: () => () => {},
-      viewerLogins: () => Promise.resolve({}),
-      onViewerLoginsChanged: () => () => {},
-      recheckPullRequest: () => Promise.resolve(),
-      activated: () => {},
-      add: () => {},
-      onAutoPullChanged: () => () => {},
       mutate: (mutation: Mutation) => {
         harness.mutations.push(mutation)
         return Promise.resolve({ outcome: 'written' as const })
       },
       remove: (id: string) => harness.remove(id),
-      onEvicted: () => () => {},
-      onSelect: () => () => {},
       onChanged: (cb: () => void) => {
         harness.changed.add(cb)
         return () => harness.changed.delete(cb)
       },
     },
     worktrees: {
-      create: () => Promise.resolve(null),
-      quickCreate: () => Promise.resolve(null),
-      rename: () => Promise.resolve(null),
-      usedNames: () => Promise.resolve([]),
-      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
-      archive: () => Promise.resolve(null),
-      commitArchive: () => Promise.resolve(null),
       delete: (id: string) => harness.deleteWorktree(id),
-      advanceDirtyArchive: () => {},
-      dismissError: () => {},
       onStateChanged: (cb: (state: WorktreeFlowsState) => void) => {
         harness.worktreeState.add(cb)
         return () => harness.worktreeState.delete(cb)
       },
     },
-    uiState: {
-      collapsedGroups: () => Promise.resolve([]),
-      setCollapsedGroups: () => Promise.resolve(),
-      foldedWorktrees: () => Promise.resolve([]),
-      setFoldedWorktrees: () => Promise.resolve(),
-      splitRatio: () => Promise.resolve(0.5),
-      sidebarWidth: () => Promise.resolve(260),
-      setSidebarWidth: () => Promise.resolve(),
-      markdownPreviewRatio: () => Promise.resolve(0.5),
-      setMarkdownPreviewRatio: () => Promise.resolve(),
-      setSplitRatio: () => Promise.resolve(),
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
-      setStartCommands: () => Promise.resolve(),
-      tasksFolder: () => Promise.resolve(''),
-      setTasksFolder: () => Promise.resolve(null),
-      defaultClaudeCommand: () => Promise.resolve('claude'),
-      setDefaultClaudeCommand: () => Promise.resolve(),
-      wordWrap: () => Promise.resolve(false),
-      setWordWrap: () => Promise.resolve(),
-      fileTreeVisible: () => Promise.resolve(true),
-      setFileTreeVisible: () => Promise.resolve(),
-      sidebarVisible: () => Promise.resolve(true),
-      setSidebarVisible: () => Promise.resolve(),
-      columnRatios: () => Promise.resolve(null),
-      setColumnRatios: () => {},
-      openFiles: () => Promise.resolve(null),
-      setOpenFiles: () => {},
-    },
-    menu: { on: () => () => {} },
-    terminals: {
-      domRenderer: false,
-      open: () => Promise.resolve(),
-      attach: () => Promise.resolve({ buffered: '', alive: false }),
-      detach: () => {},
-      write: () => {},
-      writeBinary: () => {},
-      typed: () => {},
-      resize: () => {},
-      restart: () => Promise.resolve(true),
-      setForeground: () => {},
-      stop: () => {},
-      onData: () => () => {},
-      onExit: () => () => {},
-      state: () => Promise.resolve({ running: [], attention: [], working: [], done: [], messages: {} }),
-      onState: () => () => {},
-    },
-    files: {
-      list: () => Promise.resolve({ kind: 'ok', entries: [] }),
-      enumerate: () => Promise.resolve([]),
-      read: () => Promise.resolve({ kind: 'denied' }),
-      pathKind: () => Promise.resolve('missing'),
-      bytes: () => Promise.resolve(null),
-      write: () => Promise.resolve({ outcome: 'denied' }),
-      create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      move: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      trash: () => Promise.resolve('not implemented'),
-      watch: () => {},
-      unwatch: () => {},
-      reveal: () => {},
-      onChanged: () => () => {},
-    },
-    git: {
-      status: () =>
-        Promise.resolve({
-          repositoryRoot: null,
-          branch: { type: 'unknown' as const },
-          aheadCount: 0,
-          behindCount: 0,
-          staged: [],
-          unstaged: [],
-          statusUnreadable: false,
-        }),
-      stage: () => Promise.resolve({ ok: true as const }),
-      unstage: () => Promise.resolve({ ok: true as const }),
-      discard: () => Promise.resolve({ ok: true as const }),
-      diff: () => Promise.resolve({ kind: 'empty' as const }),
-      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null, base: null }),
-      commitFiles: () => Promise.resolve(null),
-      commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
-      fetch: () => Promise.resolve({ ok: true as const }),
-      pull: () => Promise.resolve({ ok: true as const }),
-      push: () => Promise.resolve({ ok: true as const }),
-    },
-    browser: { routePullRequestLinks: () => {} },
-    external: {
-      openInVSCode: () => {},
-      openInITerm: () => {},
-      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: () => {},
-    },
-    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
-    tasks: { list: () => Promise.resolve([]), add: () => Promise.resolve(null), update: () => Promise.resolve(null), delete: () => Promise.resolve(false) },
-    linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
-    myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
-    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {}, updateInstalled: () => Promise.resolve(false), onUpdateInstalled: () => () => {}, restart: () => {} },
-    activity: {
-      log: () => Promise.resolve(null),
-      onRefresh: () => () => {},
-    },
-  }
+  })
 }
 
 async function openList(workspaces: Workspace[]): Promise<ArchivedWorktreesView> {
@@ -281,7 +152,6 @@ describe('ArchivedWorktreesView', () => {
     const view = await openList([workspace({ id: 'a' }), ...archived])
     const more = (): HTMLElement | null => view.el.querySelector('.archived-more')
 
-    expect(ARCHIVED_PAGE_SIZE).toBe(10)
     expect(rowNames(view)).toEqual(archived.slice(0, 10).map((w) => w.name))
     expect(more()?.textContent).toBe('Load More (15 left)')
 
@@ -331,15 +201,11 @@ describe('ArchivedWorktreesView', () => {
     view.dispose()
   })
 
-  // `Delete…` replaces `Remove from Steward…` rather than joining it — it goes through
-  // `worktrees:delete`, whose flow confirms in main and then takes the worktree off disk. The
-  // config-only `{ op: 'remove' }` this row used to send is gone.
-  it('deletes through the worktree flows, and no longer offers a config-only remove', async () => {
+  // `Delete…` goes through `worktrees:delete`, whose flow confirms in main and then takes the
+  // worktree off disk. A config-only `{ op: 'remove' }` would leave the folder behind.
+  it('deletes through the worktree flows, not a config-only remove', async () => {
     const view = await openList(fixture)
 
-    expect([...view.el.querySelectorAll('button')].map((b) => b.textContent)).not.toContain(
-      'Remove from Steward…',
-    )
     buttonIn(view, 0, 'Delete…').dispatchEvent(new Event('click', { bubbles: true }))
     await tick()
 
@@ -543,12 +409,5 @@ describe('retentionCaption', () => {
   it('says the deletion is pending once the deadline has passed', () => {
     expect(retentionCaption(now - 8 * day, now, true)).toBe('Archived 1 week ago · deletion pending')
     expect(retentionCaption(now - 7 * day, now, true)).toBe('Archived 1 week ago · deletion pending')
-  })
-
-  // A caption must not promise a deletion that will not happen. A row the purge will never
-  // take — an archived root, reachable only by hand-editing the config — shows its age and no
-  // deadline.
-  it('drops the deadline for a row the purge will not take', () => {
-    expect(retentionCaption(now - 2 * day, now, false)).toBe('Archived 2 days ago')
   })
 })

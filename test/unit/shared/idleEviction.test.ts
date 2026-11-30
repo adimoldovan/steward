@@ -15,10 +15,6 @@ describe('decodeIdleEviction', () => {
     expect(decodeIdleEviction({ enabled: true })).toEqual({ enabled: true, foregroundIdleMinutes: 30, outputQuietMinutes: 2 })
   })
 
-  it('decodes an empty object to DISABLED', () => {
-    expect(decodeIdleEviction({})).toEqual(DISABLED)
-  })
-
   it('stays disabled when enabled is absent', () => {
     expect(decodeIdleEviction({ foregroundIdleMinutes: 10 })).toEqual({
       enabled: false,

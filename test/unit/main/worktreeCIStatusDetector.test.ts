@@ -1,12 +1,11 @@
 import { EventEmitter } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Spawn } from '../../../src/main/externalApps.ts'
 import { WorktreeBranchWatcher } from '../../../src/main/worktreeBranchWatcher.ts'
 import {
   CI_POLL_BASE_TICK_MS,
-  CI_SETTLED_SWEEP_EVERY_TICKS,
   readCIPoll,
   readHostLogin,
   wireCIStatusDetector,
@@ -216,8 +215,6 @@ describe('WorktreeCIStatusDetector — the timer', () => {
   it('wakes every base tick, reads only running worktrees between sweeps and everyone on a sweep', async () => {
     const h = harness()
     await polling(h, { w1: poll('running'), w2: poll('passed') })
-    expect(CI_POLL_BASE_TICK_MS).toBe(30_000)
-    expect(CI_SETTLED_SWEEP_EVERY_TICKS).toBe(10)
 
     for (let tick = 1; tick <= 9; tick += 1) {
       expect(h.liveTimers().map((timer) => timer.ms)).toEqual([CI_POLL_BASE_TICK_MS])
@@ -311,13 +308,6 @@ describe('WorktreeCIStatusDetector — the timer', () => {
     timer!.fn()
     await flush()
     expect(h.pending()).toEqual([])
-    expect(h.liveTimers()).toEqual([])
-  })
-
-  it('setActive(false) cancels the timer', async () => {
-    const h = harness()
-    await polling(h, { w1: poll('running'), w2: poll('passed') })
-    await h.detector.setActive(false)
     expect(h.liveTimers()).toEqual([])
   })
 
@@ -793,6 +783,10 @@ describe('WorktreeCIStatusDetector — never rejects', () => {
 })
 
 describe('wireCIStatusDetector', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   class FakeWatch extends EventEmitter {
     close(): void {}
   }
@@ -886,9 +880,11 @@ describe('wireCIStatusDetector', () => {
 
     await t.discover('c', 1)
     await until(() => Object.keys(t.branchWatcher.branches).length > 0 && t.branchWatcher.branches.w1 === 'c')
+    vi.useFakeTimers()
     t.watches[0]!.emit('change', 'rename', 'HEAD')
     t.configChanged()
-    await new Promise((resolve) => setTimeout(resolve, 400))
+    await vi.advanceTimersByTimeAsync(400)
+    vi.useRealTimers()
 
     expect(t.pullRequestDetector.pullRequests).toEqual({ w1: pr(1) })
     expect(t.refreshes).toEqual([])

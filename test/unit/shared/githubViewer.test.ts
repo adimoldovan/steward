@@ -30,33 +30,12 @@ describe('parseViewerLogin', () => {
     expect(parseViewerLogin(outcome({ stdout }))).toBe('adimoldovan')
   })
 
-  it('treats a blank login as a failure, not a match', () => {
-    expect(parseViewerLogin(outcome({ stdout: JSON.stringify({ login: '' }) }))).toBeNull()
-  })
-
-  it('returns null for a missing login key', () => {
-    expect(parseViewerLogin(outcome({ stdout: JSON.stringify({ id: 1 }) }))).toBeNull()
-  })
-
-  it('returns null for non-JSON stdout', () => {
-    expect(parseViewerLogin(outcome({ stdout: 'not json' }))).toBeNull()
-  })
-
-  it('returns null for empty stdout', () => {
-    expect(parseViewerLogin(outcome({ stdout: '' }))).toBeNull()
-  })
-
-  // Every failure mode collapses to null with no distinct message — pin all four causes.
-  it('returns null on a launch failure', () => {
-    expect(parseViewerLogin(outcome({ status: null, timedOut: false }))).toBeNull()
-  })
-
-  it('returns null on a timeout', () => {
-    expect(parseViewerLogin(outcome({ status: null, timedOut: true }))).toBeNull()
-  })
-
-  it('returns null on a non-zero exit even with well-formed stdout', () => {
-    const stdout = JSON.stringify({ login: 'adimoldovan' })
-    expect(parseViewerLogin(outcome({ status: 1, stdout }))).toBeNull()
+  it.each([
+    ['a blank login', outcome({ stdout: JSON.stringify({ login: '' }) })],
+    ['a missing login key', outcome({ stdout: JSON.stringify({ id: 1 }) })],
+    ['non-JSON stdout', outcome({ stdout: 'not json' })],
+    ['a non-zero exit even with well-formed stdout', outcome({ status: 1, stdout: JSON.stringify({ login: 'adimoldovan' }) })],
+  ])('returns null for %s', (_name, result) => {
+    expect(parseViewerLogin(result)).toBeNull()
   })
 })

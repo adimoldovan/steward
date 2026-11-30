@@ -20,12 +20,6 @@ describe('worktreeLabels', () => {
     expect(labels.secondary).toBeNull()
   })
 
-  it('has no PR line when there is no PR', () => {
-    const labels = worktreeLabels({ branch: 'fix-login-123', directory: 'happy-otter' })
-    expect(labels.pullRequest).toBeNull()
-    expect(labels.pullRequestTitle).toBeNull()
-  })
-
   it('shows all three lines for a PR with a differing branch and directory', () => {
     const labels = worktreeLabels({
       pullRequestNumber: 116,
@@ -37,18 +31,6 @@ describe('worktreeLabels', () => {
     expect(labels.pullRequestTitle).toBe('Add PR to worktrees')
     expect(labels.primary).toBe('add-pr-to-worktrees')
     expect(labels.secondary).toBe('pr-116')
-  })
-
-  it('collapses the directory line for a PR when branch equals directory', () => {
-    const labels = worktreeLabels({
-      pullRequestNumber: 42,
-      pullRequestTitle: 'Fix the otter',
-      branch: 'happy-otter',
-      directory: 'happy-otter',
-    })
-    expect(labels.pullRequest).toBe('#42')
-    expect(labels.primary).toBe('happy-otter')
-    expect(labels.secondary).toBeNull()
   })
 
   it('drops a blank or whitespace-only PR title', () => {

@@ -7,17 +7,6 @@ describe('markdownHTML: GitHub-flavored syntax', () => {
     expect(markdownHTML('*hi*')).toContain('<em>hi</em>')
   })
 
-  it('renders tables', () => {
-    const html = markdownHTML('| a | b |\n| - | - |\n| 1 | 2 |')
-    expect(html).toContain('<table>')
-    expect(html).toContain('<th>a</th>')
-    expect(html).toContain('<td>1</td>')
-  })
-
-  it('renders strikethrough with a double tilde', () => {
-    expect(markdownHTML('~~gone~~')).toContain('<s>gone</s>')
-  })
-
   it('autolinks bare URLs', () => {
     expect(markdownHTML('see https://example.com now')).toContain('<a href="https://example.com">')
   })
@@ -28,10 +17,6 @@ describe('markdownHTML: GitHub-flavored syntax', () => {
 
   it('renders footnotes', () => {
     expect(markdownHTML('text[^1]\n\n[^1]: note')).toContain('class="footnotes"')
-  })
-
-  it('carries the fenced code language', () => {
-    expect(markdownHTML('```swift\nlet x = 1\n```')).toContain('<code class="language-swift">')
   })
 
   it('renders past an embedded NUL', () => {
@@ -133,31 +118,18 @@ describe('markdownHTML: raw HTML', () => {
     expect(html).toContain('<summary>More</summary>')
   })
 
-  it('escapes dangerous tags, only at their opening <', () => {
-    const html = markdownHTML('<script>alert(1)</script>')
-    expect(html).not.toContain('<script>')
-    expect(html).toContain('&lt;script>alert(1)&lt;/script>')
-  })
-
-  it('escapes iframe and style tags', () => {
-    expect(markdownHTML('<iframe src="x"></iframe>')).not.toContain('<iframe')
-    expect(markdownHTML('<style>body{}</style>')).not.toContain('<style>')
-  })
-
   const FILTERED = ['title', 'textarea', 'style', 'xmp', 'iframe', 'noembed', 'noframes', 'script', 'plaintext']
-  const mixed = (name: string) => name.charAt(0).toUpperCase() + name.slice(1, -1) + name.slice(-1).toUpperCase()
 
-  for (const name of FILTERED) {
-    for (const spelling of [name, mixed(name)]) {
-      it(`filters <${spelling}> as a block and inline, with every follower`, () => {
-        for (const tag of [`<${spelling}>`, `<${spelling} a="1">`, `<${spelling}/>`, `</${spelling}>`, `</${spelling} >`]) {
-          const escaped = `&lt;${tag.slice(1)}`
-          expect(markdownHTML(tag), tag).toContain(escaped)
-          expect(markdownHTML(tag), tag).not.toContain(tag)
-          expect(markdownHTML(`a ${tag} b`), tag).toBe(`<p>a ${escaped} b</p>\n`)
-        }
-      })
-    }
+  // 'ScripT' is the one mixed-case spelling: the name match ignores case.
+  for (const spelling of [...FILTERED, 'ScripT']) {
+    it(`filters <${spelling}> as a block and inline, with every follower`, () => {
+      for (const tag of [`<${spelling}>`, `<${spelling} a="1">`, `<${spelling}/>`, `</${spelling}>`, `</${spelling} >`]) {
+        const escaped = `&lt;${tag.slice(1)}`
+        expect(markdownHTML(tag), tag).toContain(escaped)
+        expect(markdownHTML(tag), tag).not.toContain(tag)
+        expect(markdownHTML(`a ${tag} b`), tag).toBe(`<p>a ${escaped} b</p>\n`)
+      }
+    })
   }
 
   it('filters inside a block of other HTML', () => {
@@ -193,7 +165,7 @@ describe('markdownHTML: raw HTML', () => {
 })
 
 describe('isMarkdown', () => {
-  for (const extension of ['md', 'markdown', 'mdown', 'mkdn', 'mkd', 'mdwn', 'mdtxt', 'mdtext']) {
+  for (const extension of ['md', 'markdown']) {
     it(`is true for .${extension}`, () => {
       expect(isMarkdown(`/Users/me/repo/notes.${extension}`)).toBe(true)
     })

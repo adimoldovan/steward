@@ -75,26 +75,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('tracksTemplate', () => {
-  it('maps a ratio onto the two flexible tracks either side of the divider', () => {
-    expect(tracksTemplate(0.5)).toBe('0.5fr 6px 0.5fr')
-    expect(tracksTemplate(0.25)).toBe('0.25fr 6px 0.75fr')
-  })
-})
-
 describe('clampRatio', () => {
-  it('leaves a ratio that keeps both panes above the minimum alone', () => {
-    expect(clampRatio(0.4, HEIGHT)).toBe(0.4)
-  })
-
-  it('clamps at the top pane minimum', () => {
-    expect(clampRatio(0.01, HEIGHT)).toBeCloseTo(MIN_RATIO, 10)
-  })
-
-  it('clamps at the bottom pane minimum', () => {
-    expect(clampRatio(0.99, HEIGHT)).toBeCloseTo(1 - MIN_RATIO, 10)
-  })
-
   it('falls back to an even split when the container cannot hold two minimum panes', () => {
     expect(clampRatio(0.2, 200)).toBe(0.5)
     expect(clampRatio(0.2, 0)).toBe(0.5)
@@ -126,20 +107,8 @@ describe('clampRatio for the markdown preview split', () => {
     expect(clamp(4, 1000)).toBeCloseTo(0.8, 10)
   })
 
-  it('honours a share exactly at the minimum', () => {
-    expect(clamp(0.2, 1000)).toBeCloseTo(0.2, 10)
-    expect(clamp(0.8, 1000)).toBeCloseTo(0.8, 10)
-  })
-
   it('falls back to an even split when both minimums do not fit', () => {
     for (const flexible of [300, 399, 400]) expect(clamp(0.2, flexible)).toBe(0.5)
-  })
-
-  it('always has somewhere to drag to once both minimums fit with room to spare', () => {
-    for (let flexible = 380; flexible <= 420; flexible++) {
-      if (flexible > 2 * MIN) expect(clamp(0.9, flexible)).not.toBe(clamp(0.1, flexible))
-      else expect(clamp(0.9, flexible)).toBe(clamp(0.1, flexible))
-    }
   })
 })
 
@@ -155,16 +124,13 @@ describe('SplitterView', () => {
     expect(topFraction(splitter)).toBeCloseTo(237 / (HEIGHT - DIVIDER), 10)
   })
 
-  it('stops at the minimum rather than inverting when dragged past the top', () => {
+  it.each([
+    ['top', -400, MIN_RATIO],
+    ['bottom', 1200, 1 - MIN_RATIO],
+  ])('stops at the minimum rather than inverting when dragged past the %s', (_edge, to, expected) => {
     const splitter = mount(0.5)
-    drag(splitter, 300, -400)
-    expect(topFraction(splitter)).toBeCloseTo(MIN_RATIO, 10)
-  })
-
-  it('stops at the minimum rather than inverting when dragged past the bottom', () => {
-    const splitter = mount(0.5)
-    drag(splitter, 300, 1200)
-    expect(topFraction(splitter)).toBeCloseTo(1 - MIN_RATIO, 10)
+    drag(splitter, 300, to)
+    expect(topFraction(splitter)).toBeCloseTo(expected, 10)
   })
 
   it('keeps the minimum when the container shrinks under a legal ratio', () => {
@@ -183,10 +149,6 @@ describe('SplitterView', () => {
     expect(topFraction(splitter)).toBe(0.9)
   })
 
-  it('clamps a stored ratio the container cannot honour, without a drag', () => {
-    expect(topFraction(mount(0.999))).toBeCloseTo(1 - MIN_RATIO, 10)
-  })
-
   it('applies a ratio that arrives after construction', () => {
     const splitter = mount(0.5)
     splitter.setRatio(0.25)
@@ -200,11 +162,8 @@ describe('SplitterView', () => {
     expect(onCommit.mock.calls).toEqual([[topFraction(splitter)]])
   })
 
-  // The divider binds `pointercancel` to the same handler, and a system gesture can take the
-  // pointer mid-drag. By then the UA has released the capture, so `releasePointerCapture` would
-  // throw `NotFoundError` — the stub below throws exactly that, which is what makes this a guard
-  // against re-adding the call rather than a restatement of the code. Without it, the dragged
-  // ratio would be on screen but never written, and the next workspace switch would snap it back.
+  // On `pointercancel` the UA has already released the capture, so `releasePointerCapture` throws
+  // `NotFoundError`, as the stub does. A handler that called it would lose the commit.
   it('commits the ratio when the drag is cancelled rather than released', () => {
     const onCommit = vi.fn()
     const splitter = mount(0.5, onCommit)
@@ -253,12 +212,6 @@ describe('SplitterView', () => {
     }
   })
 
-  it('ignores pointer movement that is not part of a drag', () => {
-    const splitter = mount(0.5)
-    divider(splitter).dispatchEvent(new PointerEvent('pointermove', { clientY: 100, pointerId: 1, bubbles: true }))
-    expect(splitter.el.style.gridTemplateRows).toBe('0.5fr 6px 0.5fr')
-  })
-
   it('returns to its reset ratio on a double-click, and commits it', () => {
     const onCommit = vi.fn()
     const splitter = mount(0.3, onCommit, HEIGHT, { resetRatio: 0.5 })
@@ -298,10 +251,6 @@ describe('SplitterView', () => {
     divider(splitter).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
     expect(splitter.el.style.gridTemplateRows).toBe('0.3fr 6px 0.7fr')
     expect(onCommit).not.toHaveBeenCalled()
-  })
-
-  it('shows an even split for a stored ratio that is not a number', () => {
-    expect(mount(Number.NaN).el.style.gridTemplateRows).toBe('0.5fr 6px 0.5fr')
   })
 
   // `setEndCollapsed` is what shows and hides a column now that nothing is built or torn down

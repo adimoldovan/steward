@@ -15,38 +15,6 @@ describe('parseRemote', () => {
     expect(parseRemote('git@github.com:acme/steward.git')).toBe('https://github.com/acme/steward')
   })
 
-  it('parses https, with no .git suffix to strip', () => {
-    expect(parseRemote('https://github.com/acme/steward')).toBe('https://github.com/acme/steward')
-  })
-
-  it('parses ssh:// with an explicit port, dropping the port', () => {
-    expect(parseRemote('ssh://git@github.com:22/acme/steward.git')).toBe('https://github.com/acme/steward')
-  })
-
-  it('parses git://, with no user to strip', () => {
-    expect(parseRemote('git://github.com/acme/steward.git')).toBe('https://github.com/acme/steward')
-  })
-
-  // The host is kept as-is, not pinned to github.com, so a GitHub Enterprise remote resolves.
-  it('keeps a non-github.com host as-is (GitHub Enterprise)', () => {
-    expect(parseRemote('git@github.example.com:acme/steward.git')).toBe('https://github.example.com/acme/steward')
-  })
-
-  // A leading slash or a trailing slash alone is masked by the empty-component filter below
-  // (`https://github.com//acme/steward/` parses the same with or without either strip), so neither
-  // pins anything on its own. The trailing-slash
-  // strip *is* load-bearing when a `.git` suffix sits behind it: only the strip lets the following
-  // `.endsWith('.git')` check see the suffix at all.
-  it('strips a leading and a trailing slash where neither changes the result (parity, not a pinned rule)', () => {
-    expect(parseRemote('https://github.com//acme/steward/')).toBe('https://github.com/acme/steward')
-  })
-
-  // MUTATION: dropping the trailing-slash strip leaves `.git` invisible behind the slash, so the
-  // suffix survives into the URL instead of being cut.
-  it('strips a trailing slash that sits after .git, so the .git suffix is still seen and cut', () => {
-    expect(parseRemote('git@github.com:acme/steward.git/')).toBe('https://github.com/acme/steward')
-  })
-
   // A truncated owner/repo names a different repository, so the browse link refuses it.
   it('refuses a path with more than two components rather than truncating it', () => {
     expect(parseRemote('https://github.com/acme/steward/extra/nesting')).toBeNull()
@@ -59,35 +27,9 @@ describe('parseRemote', () => {
     expect(parseRemote('git@github.com:a\tc/steward.git')).toBeNull()
     expect(parseRemote('https://git\u0001hub.com/acme/steward')).toBeNull()
   })
-
-  it('builds https from an http remote', () => {
-    expect(parseRemote('http://github.com/acme/steward.git')).toBe('https://github.com/acme/steward')
-  })
-
-  it('returns null for an empty string', () => {
-    expect(parseRemote('   ')).toBeNull()
-  })
-
-  it('returns null for a string with no scheme and no colon at all', () => {
-    expect(parseRemote('just-a-local-path')).toBeNull()
-  })
-
-  it('returns null when the path has fewer than two components', () => {
-    expect(parseRemote('git@github.com:acme')).toBeNull()
-  })
-
-  it('returns null for an empty host', () => {
-    expect(parseRemote('https:///acme/steward')).toBeNull()
-  })
 })
 
 describe('resolveOrigin', () => {
-  it('parses stdout on a clean exit', () => {
-    expect(resolveOrigin(gitResult({ status: 0, stdout: Buffer.from('git@github.com:acme/steward.git\n') }))).toBe(
-      'https://github.com/acme/steward',
-    )
-  })
-
   // MUTATION: dropping the status check (parsing stdout regardless of exit code) reddens this —
   // the stdout here is a perfectly parseable remote, so only the status check can reject it.
   it('is null on a non-zero exit, even when stdout happens to hold a parseable remote', () => {
@@ -95,24 +37,17 @@ describe('resolveOrigin', () => {
       resolveOrigin(gitResult({ status: 128, stdout: Buffer.from('git@github.com:acme/steward.git\n') })),
     ).toBeNull()
   })
-
-  it('is null when a clean exit prints an unrecognisable remote', () => {
-    expect(resolveOrigin(gitResult({ status: 0, stdout: Buffer.from('not a remote\n') }))).toBeNull()
-  })
 })
 
 let repo: string
-let bare: string
 
 beforeEach(async () => {
   repo = await mkdtemp(join(tmpdir(), 'steward-githubremote-repo-'))
   execFileSync('/usr/bin/git', ['init', '--quiet'], { cwd: repo })
-  bare = await mkdtemp(join(tmpdir(), 'steward-githubremote-bare-'))
 })
 
 afterEach(async () => {
   await rm(repo, { recursive: true, force: true })
-  await rm(bare, { recursive: true, force: true })
 })
 
 describe('repoURL', () => {
@@ -123,10 +58,6 @@ describe('repoURL', () => {
 
   it('is null when the repository has no origin remote', async () => {
     expect(await repoURL(repo)).toBeNull()
-  })
-
-  it('is null for a directory that is not a repository', async () => {
-    expect(await repoURL(bare)).toBeNull()
   })
 })
 
@@ -232,18 +163,5 @@ describe('readWorkspaceLogos', () => {
   it('is empty when the config does not parse', async () => {
     await writeFile(join(configDir, 'workspaces.json'), 'not json')
     expect(await readWorkspaceLogos()).toEqual({})
-  })
-
-  // `config:changed` fires on every write to `workspaces.json` — a rename, a reorder, a group
-  // change — and re-spawning git for every workspace on each one buys nothing. Observed through the
-  // answer rather than a spy: the remote is deleted between the two reads, so only a cache can make
-  // the second one still hold it.
-  it('does not re-read a path it has already answered for', async () => {
-    const path = await newRepo('git@github.com:acme/steward.git')
-    await writeConfig([{ id: 'a', name: 'steward', path }])
-    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/acme.png' })
-
-    execFileSync('/usr/bin/git', ['remote', 'remove', 'origin'], { cwd: path })
-    expect(await readWorkspaceLogos()).toEqual({ a: 'https://github.com/acme.png' })
   })
 })

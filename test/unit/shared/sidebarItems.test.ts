@@ -170,11 +170,6 @@ describe('buildSidebarItems', () => {
     expect(items.map((i) => i.id)).toEqual(['steward.group:Work'])
   })
 
-  it('uses steward.group:<name> as the group header id', () => {
-    const items = build({ workspaces: [root('a', 'Personal')] })
-    expect(items[0]?.id).toBe('steward.group:Personal')
-  })
-
   // An archived worktree (the real on-disk numeric archivedAt shape) must
   // emit no row — worktreesOf, which buildSidebarItems routes through, drops it.
   it('excludes an archived worktree from the built rows', () => {
@@ -215,11 +210,6 @@ describe('folding a workspace\'s worktrees', () => {
     expect(count(folded)).toBe(2)
   })
 
-  it('carries no count for a root with no worktrees, so the row shows no chevron', () => {
-    const items = build({ workspaces: [root('a')] })
-    expect(items[0]?.kind === 'workspace' && items[0].worktreeCount).toBe(0)
-  })
-
   it('marks the root when a folded-away worktree needs attention, and not when it is shown', () => {
     const workspaces = [root('a'), worktree('a1', 'a')]
     const attentionWorkspaceIDs = new Set(['a1'])
@@ -240,14 +230,6 @@ describe('folding a workspace\'s worktrees', () => {
       foldedWorkspaceIDs: new Set(['a']),
     })
     expect(items.find((i) => i.kind === 'workspace')?.hiddenAttention).toBe(false)
-  })
-
-  it('drops a folded root\'s worktrees from the selectable ids', () => {
-    const items = build({
-      workspaces: [root('a'), worktree('a1', 'a')],
-      foldedWorkspaceIDs: new Set(['a']),
-    })
-    expect(selectableRowIDs(items)).toEqual(['a'])
   })
 })
 

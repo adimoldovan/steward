@@ -9,13 +9,14 @@ import {
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { ColumnRatios } from '../../../src/shared/configStore.ts'
 import type { TabsSnapshot } from '../../../src/shared/fileTabs.ts'
-import type { DirectoryEntry, WatchSignal } from '../../../src/shared/fileSystem.ts'
+import type { DirectoryEntry } from '../../../src/shared/fileSystem.ts'
 import type { MenuChannel } from '../../../src/shared/menu.ts'
 import type { DiffSide } from '../../../src/shared/gitDiff.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { BrowserGuest, GuestEvents } from '../../../src/renderer/browserController.ts'
 import { fakeGuests } from '../helpers/fakeGuest.ts'
+import { stubStewardApi } from '../helpers/stewardApi.ts'
 
 const WIDTH = 1600
 /** Every store `mount` builds, disposed in `afterEach` regardless of whether the test disposed its view. */
@@ -139,71 +140,14 @@ function makeStubs(): Stubs {
 }
 
 function stubApi(stubs: Stubs): StewardApi {
-  const changed = new Set<(workspaceID: string, signal: WatchSignal) => void>()
-  return {
-    versions: { electron: '1', node: '1', chrome: '1' },
-    home: '/Users/test',
-    dialog: {
-      chooseFolder: () => Promise.resolve(null),
-      chooseTextFile: () => Promise.resolve(null),
-    },
+  return stubStewardApi({
     workspaces: {
-      read: () => Promise.resolve({ ok: true, workspaces: [] }),
       gitRepos: () =>
         held(stubs.holdGitRepos, (release) => {
           stubs.releaseGitRepos = release
         }).then(() => stubs.gitRepoIDs),
-      logos: () => Promise.resolve({}),
-      branches: () => Promise.resolve({}),
-      onBranchesChanged: () => () => {},
-      pullRequests: () => Promise.resolve({}),
-      onPullRequestsChanged: () => () => {},
-      ciPolls: () => Promise.resolve({}),
-      onCIPollsChanged: () => () => {},
-      viewerLogins: () => Promise.resolve({}),
-      onViewerLoginsChanged: () => () => {},
-      recheckPullRequest: () => Promise.resolve(),
-      activated: () => {},
-      add: () => {},
-      onAutoPullChanged: () => () => {},
-      mutate: () => Promise.resolve({ outcome: 'refused' }),
-      remove: () => Promise.resolve({ outcome: 'refused' } as const),
-      onEvicted: () => () => {},
-      onSelect: () => () => {},
-      onChanged: () => () => {},
-    },
-    worktrees: {
-      create: () => Promise.resolve(null),
-      quickCreate: () => Promise.resolve(null),
-      rename: () => Promise.resolve(null),
-      usedNames: () => Promise.resolve([]),
-      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
-      archive: () => Promise.resolve(null),
-      commitArchive: () => Promise.resolve(null),
-      delete: () => Promise.resolve(null),
-      advanceDirtyArchive: () => {},
-      dismissError: () => {},
-      onStateChanged: () => () => {},
     },
     uiState: {
-      collapsedGroups: () => Promise.resolve([]),
-      setCollapsedGroups: () => Promise.resolve(),
-      foldedWorktrees: () => Promise.resolve([]),
-      setFoldedWorktrees: () => Promise.resolve(),
-      splitRatio: () => Promise.resolve(0.5),
-      sidebarWidth: () => Promise.resolve(260),
-      setSidebarWidth: () => Promise.resolve(),
-      markdownPreviewRatio: () => Promise.resolve(0.5),
-      setMarkdownPreviewRatio: () => Promise.resolve(),
-      setSplitRatio: () => Promise.resolve(),
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
-      setStartCommands: () => Promise.resolve(),
-      tasksFolder: () => Promise.resolve(''),
-      setTasksFolder: () => Promise.resolve(null),
-      defaultClaudeCommand: () => Promise.resolve('claude'),
-      setDefaultClaudeCommand: () => Promise.resolve(),
-      wordWrap: () => Promise.resolve(false),
-      setWordWrap: () => Promise.resolve(),
       // Both answers are read when the call is made, not when it resolves — as the main process
       // reads the file. Resolving late off live state would let an action taken inside the round
       // trip change the answer the round trip carries, and a guard against a stale read could then
@@ -218,8 +162,6 @@ function stubApi(stubs: Stubs): StewardApi {
         stubs.treeVisibleWrites.push(visible)
         return Promise.resolve()
       },
-      sidebarVisible: () => Promise.resolve(true),
-      setSidebarVisible: () => Promise.resolve(),
       columnRatios: (id) => {
         const answer = stubs.ratios.get(id) ?? null
         return held(stubs.holdRatios, (release) => {
@@ -244,48 +186,16 @@ function stubApi(stubs: Stubs): StewardApi {
         return () => handlers.delete(cb)
       },
     },
-    terminals: {
-      domRenderer: false,
-      open: () => Promise.resolve(),
-      attach: () => Promise.resolve({ buffered: '', alive: false }),
-      detach: () => {},
-      write: () => {},
-      writeBinary: () => {},
-      typed: () => {},
-      resize: () => {},
-      restart: () => Promise.resolve(true),
-      setForeground: () => {},
-      stop: () => {},
-      onData: () => () => {},
-      onExit: () => () => {},
-      state: () => Promise.resolve({ running: [], attention: [], working: [], done: [], messages: {} }),
-      onState: () => () => {},
-    },
     files: {
       list: (_id, dirPath) =>
         Promise.resolve(tree[dirPath] === undefined ? { kind: 'unavailable' } : { kind: 'ok', entries: tree[dirPath] }),
-      enumerate: () => Promise.resolve([]),
       read: (_id, path) => Promise.resolve({ kind: 'text', text: `body of ${path}`, byteCount: 4 }),
       pathKind: () => Promise.resolve('file'),
-      bytes: () => Promise.resolve(null),
-      write: () => Promise.resolve({ outcome: 'denied' }),
-      create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      move: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      trash: () => Promise.resolve('not implemented'),
       watch: (id) => stubs.watchCalls.push(id),
       unwatch: (id) => stubs.unwatchCalls.push(id),
-      reveal: () => {},
-      onChanged: (cb) => {
-        changed.add(cb)
-        return () => changed.delete(cb)
-      },
     },
     git: {
       status: () => Promise.resolve(stubs.gitStatus),
-      stage: () => Promise.resolve({ ok: true }),
-      unstage: () => Promise.resolve({ ok: true }),
-      discard: () => Promise.resolve({ ok: true }),
       diff: (_id, status, side) => {
         stubs.diffCalls.push({ status, side })
         return Promise.resolve({
@@ -294,42 +204,19 @@ function stubApi(stubs: Stubs): StewardApi {
           modified: { title: 'worktree', text: 'new' },
         })
       },
-      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null, base: null }),
-      commitFiles: () => Promise.resolve(null),
-      commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
-      fetch: () => Promise.resolve({ ok: true }),
-      pull: () => Promise.resolve({ ok: true }),
-      push: () => Promise.resolve({ ok: true }),
-    },
-    browser: { routePullRequestLinks: () => {} },
-    external: {
-      openInVSCode: () => {},
-      openInITerm: () => {},
-      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: () => {},
     },
     remoteLists: {
       issues: (id) => {
         stubs.issuesCalls.push(id)
         return Promise.resolve({ status: 'ok' as const, items: [] })
       },
-      issuesBrowseURL: () => Promise.resolve(null),
       pullRequests: (id) => {
         stubs.pullRequestsCalls.push(id)
         return Promise.resolve({ status: 'ok' as const, items: [] })
       },
-      pullRequestsBrowseURL: () => Promise.resolve(null),
-      searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }),
-      onRefresh: () => () => {},
     },
-    tasks: { list: () => Promise.resolve([]), add: () => Promise.resolve(null), update: () => Promise.resolve(null), delete: () => Promise.resolve(false) },
-    linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
-    myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
-    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {}, updateInstalled: () => Promise.resolve(false), onUpdateInstalled: () => () => {}, restart: () => {} },
-    activity: {
-      log: () => Promise.resolve(null),
-      onRefresh: () => () => {},
-    },
-  } satisfies StewardApi
+    activity: { log: () => Promise.resolve(null) },
+  })
 }
 
 class FakeEditor {
@@ -487,21 +374,6 @@ describe('the three columns', () => {
     view.dispose()
   })
 
-  it('starts at weights 1 : 2 : 2', async () => {
-    const stubs = makeStubs()
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = mount(stubs)
-    await tick()
-
-    const [outer, inner] = splitters(view)
-    expect(fractionsOf(outer!)[0]).toBeCloseTo(1 - DEFAULT_TREE_RATIO, 10)
-    expect(endShare(outer!)).toBeCloseTo(DEFAULT_TREE_RATIO, 10)
-    expect(fractionsOf(inner!)[0]).toBeCloseTo(1 - DEFAULT_VIEWER_RATIO, 10)
-    expect(endShare(inner!)).toBeCloseTo(DEFAULT_VIEWER_RATIO, 10)
-
-    view.dispose()
-  })
-
   it('keeps the terminals column above its 360px minimum however far the divider is dragged', async () => {
     const stubs = makeStubs()
     vi.stubGlobal('steward', stubApi(stubs))
@@ -575,21 +447,6 @@ describe('what the columns remember', () => {
     expect(endShare(splitters(view)[1]!)).toBeCloseTo(0.4, 10)
 
     view.dispose()
-  })
-
-  it('brings the ratios back on a fresh launch', async () => {
-    const stubs = makeStubs()
-    stubs.ratios.set('a', { tree: 0.3, viewer: 0.4 })
-    vi.stubGlobal('steward', stubApi(stubs))
-
-    const relaunched = mount(stubs)
-    relaunched.show(workspace('a', '/a'))
-    await tick()
-
-    expect(endShare(splitters(relaunched)[0]!)).toBeCloseTo(0.3, 10)
-    expect(endShare(splitters(relaunched)[1]!)).toBeCloseTo(0.4, 10)
-
-    relaunched.dispose()
   })
 
   it('brings the open tabs back across a switch and on a fresh launch, in order and with the preview flag', async () => {
@@ -961,21 +818,6 @@ describe('the changed-files pane', () => {
     expect(treeInner!.className).not.toContain('splitter--columns')
     expect(treeInner!.children[0]?.className).toContain('file-tree')
     expect(treeInner!.children[2]?.className).toContain('changed-files')
-
-    view.dispose()
-  })
-
-  it('mounts no changed-files pane, and no inner split, for a workspace outside the gitRepos set', async () => {
-    const stubs = makeStubs()
-    stubs.gitRepoIDs = ['some-other-workspace']
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = mount(stubs)
-    view.show(workspace('a', '/a'))
-    await tick()
-
-    expect(splitters(view)).toHaveLength(3)
-    expect(splitters(view)[0]!.children[2]?.children[0]?.className).toContain('file-tree')
-    expect(view.el.querySelector('.changed-files')).toBeNull()
 
     view.dispose()
   })

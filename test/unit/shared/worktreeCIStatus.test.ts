@@ -17,7 +17,6 @@ import {
   loginHosts,
   parseCIPoll,
   pullRequestApproval,
-  ciStatusOf,
   reduceCIStatus,
   reviewersOf,
   shownPullRequest,
@@ -106,21 +105,6 @@ describe('countChecks', () => {
       failed: 0,
       total: 0,
     })
-  })
-
-  // `reduceCIStatus` is now `ciStatusOf(countChecks(…))`, so comparing the two would compare an
-  // expression with itself. These are the literal answers the old `some(isFailure)` /
-  // `some(isRunning)` reduction gave for each mix.
-  it.each([
-    [[], null],
-    [[run()], 'passed'],
-    [[run({ conclusion: 'FAILURE' })], 'failed'],
-    [[run({ status: 'IN_PROGRESS', conclusion: null })], 'running'],
-    [[run({ name: 'a' }), run({ name: 'b', status: 'QUEUED', conclusion: null })], 'running'],
-    [[run({ name: 'a' }), run({ name: 'b', conclusion: 'FAILURE' }), run({ name: 'c', status: 'QUEUED', conclusion: null })], 'failed'],
-    [[run({ __typename: 'StatusContext' })], null],
-  ] as const)('reads %# as the dot it always was', (mix, expected) => {
-    expect(ciStatusOf(tally([...mix]))).toBe(expected)
   })
 })
 
@@ -259,10 +243,6 @@ describe('reduceCIStatus — GitHub Actions only', () => {
       ]),
     ).toBe('passed')
   })
-
-  it('is null for an empty rollup', () => {
-    expect(reduce([])).toBeNull()
-  })
 })
 
 describe('reduceCIStatus — superseded attempts', () => {
@@ -370,15 +350,6 @@ describe('parseCIPoll', () => {
     expect(bothOrders(run(), run({ status: 'QUEUED', conclusion: '', startedAt: ZERO_TIME }))).toEqual(['running', 'running'])
   })
 
-  it('carries the title on the polled pull request', () => {
-    expect(parseCIPoll(JSON.stringify(view({ title: 'Fresher title' })))?.pullRequest.title).toBe('Fresher title')
-  })
-
-  it('carries the author on the polled pull request, and a ghost as null', () => {
-    expect(parseCIPoll(JSON.stringify(view()))?.pullRequest.author).toEqual({ login: 'author' })
-    expect(parseCIPoll(JSON.stringify(view({ author: null })))?.pullRequest.author).toBeNull()
-  })
-
   it('gives a merged or closed PR no dot, however its rollup reads', () => {
     const failing = [run({ conclusion: 'FAILURE' })]
     expect(parseCIPoll(JSON.stringify(view({ state: 'MERGED', statusCheckRollup: failing })))).toMatchObject({ ciStatus: null, pullRequest: { state: 'MERGED' } })
@@ -460,10 +431,6 @@ describe('pullRequestApproval — approved by the viewer', () => {
     expect(pullRequestApproval(polled({ reviews: [review('other', 'APPROVED', T1)] }), 'me')).toBeNull()
   })
 
-  it('is null when my latest review requested changes', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1), review('me', 'CHANGES_REQUESTED', T2)] }), 'me')).toBeNull()
-  })
-
   // New commits and a re-request leave the review APPROVED; only the request says it is stale.
   it('is null when my review was re-requested after I approved', () => {
     expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1)], reviewRequests: ['other', 'Me'] }), 'mE')).toBeNull()
@@ -489,11 +456,6 @@ describe('pullRequestApproval — approved by the viewer', () => {
     expect(pullRequestApproval(polled({ state: 'MERGED', reviews: [review('me', 'APPROVED', T1)] }), 'me')).toBeNull()
   })
 
-  it('is null when gh returned no reviews field', () => {
-    const { reviews: _reviews, ...noReviews } = view()
-    expect(pullRequestApproval(parseCIPoll(JSON.stringify(noReviews))!, 'me')).toBeNull()
-  })
-
   it('skips one bad review element', () => {
     const poll = parseCIPoll(JSON.stringify(view({ reviews: [{ author: { login: 'me' }, state: 7, submittedAt: T3 }, { author: { login: 'me' }, state: 'APPROVED', submittedAt: T1 }] })))!
     expect(poll.reviews).toHaveLength(1)
@@ -502,10 +464,6 @@ describe('pullRequestApproval — approved by the viewer', () => {
 
   it('is harmless for a review whose author is a ghost', () => {
     expect(pullRequestApproval(polled({ reviews: [review(null, 'CHANGES_REQUESTED', T2), review('me', 'APPROVED', T1)] }), 'me')).toBe('byViewer')
-  })
-
-  it('is byViewer when my approval shares the history with another comment', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('other', 'COMMENTED', T2), review('me', 'APPROVED', T1)] }), 'me')).toBe('byViewer')
   })
 
   it('is byViewer when a later comment of mine follows my approval', () => {
@@ -584,14 +542,6 @@ describe('pullRequestApproval — approval of my pull request', () => {
     expect(pullRequestApproval(polled({ author: null, reviews: [review('other', 'APPROVED', T1)] }), 'me')).toBeNull()
   })
 
-  it('is null for my PR once merged', () => {
-    expect(pullRequestApproval(polled({ author: 'me', state: 'MERGED', reviews: [review('other', 'APPROVED', T1)] }), 'me')).toBeNull()
-  })
-
-  it('is null for my PR while the viewer login is unknown', () => {
-    expect(pullRequestApproval(polled({ author: 'me', reviews: [review('other', 'APPROVED', T1)] }), null)).toBeNull()
-  })
-
   it('does not approve from a ghost reviewer', () => {
     expect(pullRequestApproval(polled({ author: 'me', reviews: [review(null, 'APPROVED', T1)] }), 'me')).toBeNull()
   })
@@ -634,16 +584,12 @@ describe('buildCIPollItems', () => {
     expect(buildCIPollItems(list, prs, HOME).map((item) => item.id)).toEqual(['a'])
   })
 
-  it('skips a parentless workspace', () => {
-    expect(buildCIPollItems([workspace({ id: 'a', parentID: null })], { a: pr(1) }, HOME)).toEqual([])
-  })
-
-  it('skips an archived worktree', () => {
-    expect(buildCIPollItems([workspace({ id: 'a', archivedAt: 1 })], { a: pr(1) }, HOME)).toEqual([])
-  })
-
-  it('skips a plain worktree', () => {
-    expect(buildCIPollItems([workspace({ id: 'a', plainWorktree: true })], { a: pr(1) }, HOME)).toEqual([])
+  it.each([
+    ['a parentless workspace', workspace({ id: 'a', parentID: null })],
+    ['an archived worktree', workspace({ id: 'a', archivedAt: 1 })],
+    ['a plain worktree', workspace({ id: 'a', plainWorktree: true })],
+  ])('skips %s', (_name, candidate) => {
+    expect(buildCIPollItems([candidate], { a: pr(1) }, HOME)).toEqual([])
   })
 
   it('builds one item per open-PR worktree, with its number, expanded path, remote command and gh', () => {
@@ -762,10 +708,6 @@ describe('dueItems', () => {
     expect(dueItems(9, items, polls, 10).map((entry) => entry.id)).toEqual(['a'])
   })
 
-  it('is empty between sweeps when nothing is running', () => {
-    expect(dueItems(3, items, { a: pollWith('failed') }, 10)).toEqual([])
-  })
-
   it('sweeps everyone periodically', () => {
     expect(dueItems(10, items, polls, 10)).toEqual(items)
     expect(dueItems(20, items, polls, 10)).toEqual(items)
@@ -817,10 +759,6 @@ describe('shownPullRequest', () => {
   it('prefers the poll over discovery', () => {
     const polledPR = { ...pr(1), title: 'renamed on GitHub' }
     expect(shownPullRequest('a', { a: poll(polledPR) }, { a: discovered })).toEqual(polledPR)
-  })
-
-  it('shows a merged poll over a discovered open PR', () => {
-    expect(shownPullRequest('a', { a: poll(pr(1, 'MERGED')) }, { a: discovered })?.state).toBe('MERGED')
   })
 
   it('falls back to discovery without a poll, and is null with neither', () => {

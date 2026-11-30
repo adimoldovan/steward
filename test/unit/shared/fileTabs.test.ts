@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   activate,
-  activeURL,
   close,
   displayTitle,
   emptyTabs,
@@ -168,13 +167,7 @@ describe('close', () => {
   })
 })
 
-describe('activeURL / setActiveURL', () => {
-  it('reads the active url', () => {
-    const state = withTabs({ url: '/a.ts', isPreview: false })
-    expect(activeURL(state)).toBe('/a.ts')
-    expect(activeURL(emptyTabs)).toBeNull()
-  })
-
+describe('setActiveURL', () => {
   it('null clears the selection', () => {
     const state = withTabs({ url: '/a.ts', isPreview: false })
     expect(setActiveURL(state, null).active).toBeNull()

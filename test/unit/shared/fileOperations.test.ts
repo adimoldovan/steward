@@ -17,20 +17,12 @@ describe('nameValidationError', () => {
     expect(nameValidationError('  ..  ')).toBe('“..” isn’t a valid name.')
   })
 
-  it('accepts an ordinary name, trimmed', () => {
-    expect(nameValidationError('  notes.txt  ')).toBeNull()
-  })
-
-  it('deliberately accepts a colon — not one of the three checks', () => {
-    expect(nameValidationError('a:b')).toBeNull()
-  })
-
-  it('deliberately accepts a leading dot — hidden files are allowed', () => {
-    expect(nameValidationError('.env')).toBeNull()
-  })
-
-  it('deliberately accepts a NUL byte — built in code, never as a literal', () => {
-    const withNul = `a${String.fromCharCode(0)}b`
-    expect(nameValidationError(withNul)).toBeNull()
+  it.each([
+    ['an ordinary name, trimmed', '  notes.txt  '],
+    ['a colon — not one of the three checks', 'a:b'],
+    ['a leading dot — hidden files are allowed', '.env'],
+    ['a NUL byte — built in code, never as a literal', `a${String.fromCharCode(0)}b`],
+  ])('deliberately accepts %s', (_name, name) => {
+    expect(nameValidationError(name)).toBeNull()
   })
 })

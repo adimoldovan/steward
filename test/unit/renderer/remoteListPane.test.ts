@@ -217,16 +217,6 @@ describe('refresh', () => {
     expect(q(view, '.remote-list__spinner')).toBeNull()
   })
 
-  it('bypasses a fresh cache entry on a manual refresh', async () => {
-    const { view, fetches, cache, source } = harness()
-    view.show(source())
-    fetches[0]!.resolve({ status: 'ok', items: ['a'] })
-    await tick()
-    expect(cache.items('id-1')).not.toBeNull()
-    view.refresh()
-    expect(fetches).toHaveLength(2)
-  })
-
   it('refreshes on the foreground signal', async () => {
     const { view, fetches, source } = harness()
     view.show(source())

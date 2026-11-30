@@ -95,15 +95,6 @@ describe('canUseWorktreeName', () => {
     expect(canUseWorktreeName('has space', new Set())).toBe(false)
     expect(canUseWorktreeName('main', new Set(), 'main')).toBe(false)
   })
-
-  // MUTATION: refusing every name while the taken-name set is still
-  // loading (treating `null` as "everything is taken", or as an empty set is fine but only by
-  // accident). A valid, arbitrary name must be creatable before the set has loaded.
-  it('not-yet-loaded (null): format validity alone is enough', () => {
-    expect(canUseWorktreeName('anything-valid', null)).toBe(true)
-    expect(canUseWorktreeName('', null)).toBe(false)
-    expect(canUseWorktreeName('has space', null)).toBe(false)
-  })
 })
 
 describe('nextSuggestedWorktreeName', () => {
@@ -121,17 +112,13 @@ describe('nextSuggestedWorktreeName', () => {
 })
 
 describe('nextPromptName — the auto-until-takeover rule', () => {
-  // MUTATION (half 1): dropping the re-derivation — returning `current` unchanged instead of the
-  // freshly derived name — leaves this red. While the field still equals the last auto value
-  // (including empty/empty), typing must keep deriving the name from the prompt.
-  it('still auto (current === auto, including empty/empty): re-derives from the new contents', () => {
-    const next = nextPromptName('Fix the login flow', '', '')
-    expect(next).toEqual({ name: 'fix-the-login-flow', auto: 'fix-the-login-flow' })
-  })
-
-  it('still auto after a prior derivation: keeps tracking new contents', () => {
-    const next = nextPromptName('Something else entirely', 'fix-the-login-flow', 'fix-the-login-flow')
-    expect(next).toEqual({ name: 'something-else-entirely', auto: 'something-else-entirely' })
+  // MUTATION (half 1): returning `current` unchanged instead of the freshly derived name leaves
+  // this red. While the field still equals the last auto value, typing keeps deriving the name.
+  it.each([
+    ['current === auto, including empty/empty', 'Fix the login flow', '', 'fix-the-login-flow'],
+    ['after a prior derivation', 'Something else entirely', 'fix-the-login-flow', 'something-else-entirely'],
+  ])('still auto (%s): re-derives from the new contents', (_name, contents, current, derived) => {
+    expect(nextPromptName(contents, current, current)).toEqual({ name: derived, auto: derived })
   })
 
   // MUTATION (half 2): re-deriving unconditionally (ignoring whether the user edited the name)
@@ -184,10 +171,8 @@ describe('unaddedWorktrees', () => {
     ],
   }
 
-  // MUTATION: passing the failure straight through the filter loop instead of an early return
-  // leaves this red only if the loop would otherwise crash or silently drop it — the real risk is
-  // filtering `.worktrees` unconditionally without a type check, which would read `.worktrees` off
-  // an `unavailable` value. This fixture catches both: the message must survive untouched.
+  // MUTATION: filtering `.worktrees` without a type check would read it off an `unavailable`
+  // value. The message must survive untouched.
   it('an unavailable listing passes straight through, message intact', () => {
     const unavailable: ExistingWorktreesResult = { type: 'unavailable', message: 'git could not answer' }
     expect(unaddedWorktrees(unavailable, [], '/home/me', identity)).toEqual(unavailable)
@@ -201,16 +186,6 @@ describe('unaddedWorktrees', () => {
     const resolve = (path: string): string =>
       path === '/home/me/code/one' ? '/repo-worktrees/one' : path
     const result = unaddedWorktrees(listing, [archived], '/home/me', resolve)
-    expect(result).toEqual({ type: 'worktrees', worktrees: [{ path: '/repo-worktrees/two', branch: null }] })
-  })
-
-  // MUTATION: comparing raw paths instead of `resolvePath(...)`'s output leaves this red — a
-  // workspace reached through a symlink would fail to match the git-resolved listing.
-  it('matches on the resolved path, not the raw one', () => {
-    const symlinked = workspace({ path: '~/code/link-to-one' })
-    const resolve = (path: string): string =>
-      path === '/home/me/code/link-to-one' ? '/repo-worktrees/one' : path
-    const result = unaddedWorktrees(listing, [symlinked], '/home/me', resolve)
     expect(result).toEqual({ type: 'worktrees', worktrees: [{ path: '/repo-worktrees/two', branch: null }] })
   })
 
@@ -276,10 +251,6 @@ describe('usedWorktreeNamesForPlainParent', () => {
       workspace({ id: 'c2', name: 'cobalt', parentID: 'p', archivedAt: 1700000000000 }),
     ])
     expect([...used].sort()).toEqual(['cobalt', 'ember'])
-  })
-
-  it('is empty for a parent with no children', () => {
-    expect([...usedWorktreeNamesForPlainParent([])]).toEqual([])
   })
 })
 

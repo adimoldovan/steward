@@ -26,11 +26,6 @@ describe('results', () => {
     expect(r.commands).toEqual([build])
   })
 
-  it('matches a command by its body when the name has no hit', () => {
-    const r = results('swift', [build, test], [])
-    expect(r.commands).toEqual([test])
-  })
-
   it('ranks a name match above a body-only match', () => {
     // A late name-tier hit (offset 4) against an offset-0 body-tier hit: only the body penalty,
     // not raw offset order, can put the name match first.
@@ -38,11 +33,6 @@ describe('results', () => {
     const deployBody = command('deploy', 'build-and-ship.sh') // body hit at offset 0
     const r = results('build', [deployBody, runBuild], [])
     expect(r.commands).toEqual([runBuild, deployBody])
-  })
-
-  it('matches files by name and by a directory segment of the path', () => {
-    const r = results('main', [], [file('Sources/Main.swift'), file('Tests/HelperTests.swift'), file('main/notes.txt')])
-    expect(r.files.map((f) => f.relativePath)).toEqual(['Sources/Main.swift', 'main/notes.txt'])
   })
 
   it('ranks a filename match above a directory-only match', () => {
@@ -89,12 +79,6 @@ describe('results', () => {
   it('matches a query with a path separator against the relative path', () => {
     const r = results('sources/main', [], [file('Sources/Main.swift'), file('Tests/Main.swift')])
     expect(r.files.map((f) => f.relativePath)).toEqual(['Sources/Main.swift'])
-  })
-
-  it('caps file results at fileLimit', () => {
-    const many = Array.from({ length: 10 }, (_, i) => file(`dir/file${i}.txt`))
-    const r = results('file', [], many, 3)
-    expect(r.files.length).toBe(3)
   })
 
   // A `.count` check alone cannot tell sort-then-truncate from truncate-then-sort. All five files

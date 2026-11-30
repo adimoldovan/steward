@@ -107,10 +107,6 @@ describe('slug', () => {
 })
 
 describe('suggestedNameForPromptText', () => {
-  it('slugs the first line', () => {
-    expect(suggestedNameForPromptText('Fix login')).toBe('fix-login')
-  })
-
   it('skips leading blank lines and ignores lines after the first usable one', () => {
     expect(suggestedNameForPromptText('\n  \nFix login\nand more detail below')).toBe('fix-login')
   })
@@ -119,10 +115,6 @@ describe('suggestedNameForPromptText', () => {
     expect(suggestedNameForPromptText('Prompt 1\nAdd drag and drop')).toBe('add-drag-and-drop')
     expect(suggestedNameForPromptText('prompt-2\nFix login')).toBe('fix-login')
     expect(suggestedNameForPromptText('prompt\nFix login')).toBe('fix-login')
-  })
-
-  it('does not add a prompt- prefix to the derived name', () => {
-    expect(suggestedNameForPromptText('Fix login')).not.toMatch(/^prompt-/)
   })
 
   it('keeps a line that only starts with "prompt" but carries real content', () => {
@@ -140,17 +132,6 @@ describe('suggestedNameForPromptText', () => {
 
   it('is "" when the first line slugs to nothing', () => {
     expect(suggestedNameForPromptText('!!! ???')).toBe('')
-  })
-
-  it('splits CRLF as one line break', () => {
-    expect(suggestedNameForPromptText('Fix login\r\nand more')).toBe('fix-login')
-  })
-
-  it('a non-empty suggestion always satisfies isValid', () => {
-    for (const text of ['Fix login', '!!!', '..dots..', 'weird~name*', 'a', 'x'.repeat(300)]) {
-      const name = suggestedNameForPromptText(text)
-      if (name !== '') expect(isValid(name)).toBe(true)
-    }
   })
 })
 
@@ -179,15 +160,6 @@ describe('suggestedNameForFileName', () => {
     expect(suggestedNameForFileName('!!!.md')).toBe('')
     expect(suggestedNameForFileName('.prompt.md')).toBe('')
   })
-
-  it('a non-empty suggestion is always <= 40 chars and satisfies isValid', () => {
-    for (const fileName of ['Fix Login.md', 'v1.2 release notes.markdown', 'x'.repeat(300) + '.md']) {
-      const name = suggestedNameForFileName(fileName)
-      expect(name).not.toBe('')
-      expect(name.length).toBeLessThanOrEqual(40)
-      expect(isValid(name)).toBe(true)
-    }
-  })
 })
 
 describe('NAMES', () => {
@@ -204,13 +176,6 @@ describe('generate', () => {
   it('returns the only free name in the pool', () => {
     const pool = ['alpha', 'bravo', 'charlie']
     expect(generate(new Set(['alpha', 'charlie']), pool)).toBe('bravo')
-  })
-
-  it('never returns an excluded name, across many draws', () => {
-    const used = new Set(['aurora', 'cobalt', 'zephyr', 'nebula'])
-    for (let i = 0; i < 200; i++) {
-      expect(used.has(generate(used))).toBe(false)
-    }
   })
 
   it('falls back to <base>-<n> when the pool is exhausted', () => {

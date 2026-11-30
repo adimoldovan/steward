@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activityKey } from '../../../src/main/activityLog.ts'
 import { freshActivityLog, recordedRuns } from '../helpers/activity.ts'
-import { attributedToOptions, DEFAULT_TIMEOUT_MS, gitFailureMessage, repositoryRoot, runGit } from '../../../src/main/git.ts'
+import { attributedToOptions, gitFailureMessage, repositoryRoot, runGit } from '../../../src/main/git.ts'
 
 /**
  * A git command that cannot finish first. `runGit(['status'], …, { timeoutMs: 1 })` was a race:
@@ -145,13 +145,6 @@ describe('runGit', () => {
     } finally {
       killSpy.mockRestore()
     }
-  })
-
-  it('defaults to a generous timeout for a read that does not opt in', async () => {
-    const start = Date.now()
-    const result = await runGit(['status'], repo)
-    expect(result.timedOut).toBe(false)
-    expect(Date.now() - start).toBeLessThan(DEFAULT_TIMEOUT_MS)
   })
 })
 

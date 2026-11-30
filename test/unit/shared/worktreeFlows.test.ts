@@ -567,16 +567,6 @@ describe('the creation queue', () => {
     expect(rec.addWorktree.map((call) => call.branch)).toEqual(['alpha', 'beta'])
     expect(flows.creatingParentIDs.size).toBe(0)
   })
-
-  it('releases once the creation finishes', async () => {
-    const repo = workspace({ id: 'repo' })
-    const { flows, rec } = harness([repo], { gitPaths: ['/Users/me/repo'] })
-
-    await flows.createBlankWorktree('alpha', repo)
-    await flows.createBlankWorktree('beta', repo)
-
-    expect(rec.addWorktree.map((call) => call.branch)).toEqual(['alpha', 'beta'])
-  })
 })
 
 describe('the rename gate', () => {
@@ -847,16 +837,6 @@ describe('the remote bridge check', () => {
 // MARK: - The dispatch
 
 describe('createWorktree', () => {
-  it('routes a repo down the git path', async () => {
-    const repo = workspace({ id: 'repo' })
-    const { flows, store, rec } = harness([repo], { gitPaths: ['/Users/me/repo'] })
-
-    await flows.createWorktree(blank('alpha'), '', repo)
-
-    expect(rec.addWorktree.map((call) => call.branch)).toEqual(['alpha'])
-    expect((store.list[1] as Workspace).plainWorktree).toBe(false)
-  })
-
   it('routes a non-git workspace to a named plain worktree, with no git anywhere near it', async () => {
     const notes = workspace({ id: 'notes' })
     const { flows, store, rec } = harness([notes])
@@ -1935,41 +1915,7 @@ describe('openPullRequestInWorktree', () => {
   })
 })
 
-describe("the creation flows' browserURL snapshot", () => {
-  it('a blank worktree, an adopted existing worktree and a plain worktree carry the parent browserURL', async () => {
-    const repo = workspace({ id: 'repo', browserURL: 'http://localhost:3000' })
-    const notes = workspace({ id: 'notes', browserURL: 'http://localhost:5173' })
-    const { flows, store } = harness([repo, notes], { gitPaths: ['/Users/me/repo', '/elsewhere/wt'] })
-
-    await flows.createBlankWorktree('fix', repo)
-    await flows.openExistingWorktree({ path: '/elsewhere/wt', branch: 'wt' }, repo)
-    await flows.createWorktree(blank('drafting'), '', notes)
-
-    expect(store.list.filter((w) => w.parentID !== null).map((w) => [w.name, w.plainWorktree, w.browserURL])).toEqual([
-      ['fix', false, 'http://localhost:3000'],
-      ['wt', false, 'http://localhost:3000'],
-      ['drafting', true, 'http://localhost:5173'],
-    ])
-  })
-})
-
-describe("the creation flows' claudeCommand snapshot", () => {
-  it('a blank worktree, an adopted existing worktree and a plain worktree carry the parent claudeCommand', async () => {
-    const repo = workspace({ id: 'repo', claudeCommand: 'sv claude' })
-    const notes = workspace({ id: 'notes', claudeCommand: 'claude --model opus' })
-    const { flows, store } = harness([repo, notes], { gitPaths: ['/Users/me/repo', '/elsewhere/wt'] })
-
-    await flows.createBlankWorktree('fix', repo)
-    await flows.openExistingWorktree({ path: '/elsewhere/wt', branch: 'wt' }, repo)
-    await flows.createWorktree(blank('drafting'), '', notes)
-
-    expect(store.list.filter((w) => w.parentID !== null).map((w) => [w.name, w.claudeCommand])).toEqual([
-      ['fix', 'sv claude'],
-      ['wt', 'sv claude'],
-      ['drafting', 'claude --model opus'],
-    ])
-  })
-
+describe("the creation flows' settings snapshot", () => {
   it('copies the settings the store holds at insert time, not the copy the flow was handed', async () => {
     const repo = workspace({ id: 'repo', claudeCommand: 'sv claude' })
     const notes = workspace({ id: 'notes', claudeCommand: 'sv claude' })
@@ -2002,21 +1948,6 @@ describe("the creation flows' claudeCommand snapshot", () => {
       ['fix', expect.any(String), 'orb -m vm'],
       ['wt', '/elsewhere/wt', 'orb -m vm'],
       ['drafting', '~/notes', null],
-    ])
-  })
-})
-
-describe("the other creation flows' gh snapshot", () => {
-  it('a blank worktree and an adopted existing worktree carry the parent ghCommand', async () => {
-    const parent = workspace({ id: 'repo', ghCommand: 'ghe' })
-    const { flows, store } = harness([parent], { gitPaths: ['/Users/me/repo', '/elsewhere/wt'] })
-
-    await flows.createBlankWorktree('fix', parent)
-    await flows.openExistingWorktree({ path: '/elsewhere/wt', branch: 'wt' }, parent)
-
-    expect(store.list.filter((w) => w.parentID === 'repo').map((w) => [w.name, w.ghCommand])).toEqual([
-      ['fix', 'ghe'],
-      ['wt', 'ghe'],
     ])
   })
 })

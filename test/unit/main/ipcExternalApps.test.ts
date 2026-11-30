@@ -137,12 +137,14 @@ describe('external:openInVSCode / external:openInITerm', () => {
   })
 
   it('does nothing for a workspace id that no longer exists', async () => {
-    await writeWorkspaces([])
+    await writeWorkspaces([{ id: 'w1', name: 'project', path: '/code/project' }])
+    launchers.openInITerm.mockResolvedValue(null)
 
     handlers.get('external:openInITerm')!({}, 'gone')
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    handlers.get('external:openInITerm')!({}, 'w1')
+    await waitUntil(() => launchers.openInITerm.mock.calls.length > 0)
 
-    expect(launchers.openInITerm).not.toHaveBeenCalled()
+    expect(launchers.openInITerm.mock.calls).toEqual([['/code/project']])
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
   })
 })

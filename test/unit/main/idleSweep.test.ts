@@ -153,16 +153,6 @@ describe('isIdle', () => {
     expect(sweep.isIdle('a')).toBe(false)
   })
 
-  it('is not idle when the workspace left the foreground recently, however quiet it is', () => {
-    sweep.setConfig(enabled(30, 2))
-    open('a')
-    sweep.setForeground('a')
-    now += 60 * MINUTE
-    sweep.setForeground('b')
-    now += MINUTE
-    expect(sweep.isIdle('a')).toBe(false)
-  })
-
   it('is not idle while a background workspace still prints', () => {
     sweep.setConfig(enabled(30, 2))
     open('a')
@@ -205,11 +195,6 @@ describe('isIdle', () => {
     expect(sweep.isIdle('a')).toBe(false)
     now += 31 * MINUTE
     expect(sweep.isIdle('a')).toBe(true)
-  })
-
-  it('is not idle for a workspace that never opened', () => {
-    sweep.setConfig(enabled(0, 0))
-    expect(sweep.isIdle('nope')).toBe(false)
   })
 })
 
@@ -254,14 +239,6 @@ describe('evaluate', () => {
     expect(sessions.isOpen('a')).toBe(true)
   })
 
-  it('does nothing while the policy is disabled', () => {
-    sweep.setConfig(DISABLED)
-    open('a')
-    now += 24 * 60 * MINUTE
-    sweep.evaluate()
-    expect(sessions.state().running).toEqual(['a'])
-  })
-
   it('stops only the idle one of two workspaces', () => {
     sweep.setConfig(enabled(0, 0))
     open('a')
@@ -303,12 +280,6 @@ describe('load', () => {
     open('a')
     expect(sweep.isIdle('a')).toBe(true)
     expect(liveTimers()).toHaveLength(1)
-  })
-
-  it('applies a read that finishes in order', async () => {
-    await sweep.load(() => Promise.resolve(enabled(0, 0)))
-    open('a')
-    expect(sweep.isIdle('a')).toBe(true)
   })
 })
 

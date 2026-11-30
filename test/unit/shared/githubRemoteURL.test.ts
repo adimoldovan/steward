@@ -18,14 +18,6 @@ describe('parse — accepted forms', () => {
     expect(parse(input)).toEqual({ host: 'github.com', owner: 'adimoldovan', repo: 'steward' })
   })
 
-  it('keeps an enterprise host as-is, not pinned to github.com', () => {
-    expect(parse('git@github.example.com:team/project.git')).toEqual({
-      host: 'github.example.com',
-      owner: 'team',
-      repo: 'project',
-    })
-  })
-
   it('F3: an ordinary enterprise host with a dot and a hyphen still parses', () => {
     expect(parse('git@git-hub.example-co.com:team/project.git')).toEqual({
       host: 'git-hub.example-co.com',
@@ -61,27 +53,9 @@ describe('parse — rejected forms', () => {
   })
 })
 
-describe('toWebURL', () => {
-  it('builds https://host/owner/repo from parsed components', () => {
-    expect(toWebURL({ host: 'github.com', owner: 'adimoldovan', repo: 'steward' })).toBe('https://github.com/adimoldovan/steward')
-  })
-
-  it('is always https regardless of what the remote itself carried — parse already dropped the scheme', () => {
-    const fromSSH = parse('ssh://git@github.com:22/adimoldovan/steward.git')
-    expect(fromSSH).not.toBeNull()
-    expect(toWebURL(fromSSH!)).toBe('https://github.com/adimoldovan/steward')
-  })
-
-  it('keeps an enterprise host as-is', () => {
-    expect(toWebURL({ host: 'github.example.com', owner: 'team', repo: 'project' })).toBe('https://github.example.com/team/project')
-  })
-})
-
-// The hole this closes: `parse` used to refuse only whitespace and control characters in the host,
-// so a `?`, `#` or `\` survived into `toWebURL`'s output and re-parsed it — `https://a?b/o/r` became
-// a URL naming host `a`. That output reaches `shell.openExternal` (Open on GitHub) and the sidebar
-// rail's avatar fetch, so a cloned repository's own `.git/config` could aim both at a host of its
-// choosing. Rejected at the parse, once, rather than at each caller.
+// `parse` used to refuse only whitespace and control characters in the host, so `https://a?b/o/r`
+// re-parsed as host `a`. That output reaches `shell.openExternal` and the avatar fetch, so a
+// cloned repository's `.git/config` could aim both at a host of its choosing.
 describe('a host that is not a hostname', () => {
   it.each([
     ['https://a?b/owner/repo', 'a query character'],

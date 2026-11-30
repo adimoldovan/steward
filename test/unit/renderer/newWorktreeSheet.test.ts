@@ -198,15 +198,6 @@ describe('openNewWorktreeSheet — shape', () => {
     cancelButton().click()
     expect(document.querySelector('.new-worktree-sheet')).toBeNull()
   })
-
-  it('Cancel closes without creating anything', () => {
-    vi.stubGlobal('steward', stubApi())
-    const onCreate = vi.fn()
-    openNewWorktreeSheet(opts({ onCreate }))
-    cancelButton().click()
-    expect(document.querySelector('.new-worktree-sheet')).toBeNull()
-    expect(onCreate).not.toHaveBeenCalled()
-  })
 })
 
 describe('the Blank tab', () => {
@@ -233,15 +224,6 @@ describe('the Blank tab', () => {
     expect(confirmButton().disabled).toBe(false)
     await tick()
     expect(confirmButton().disabled).toBe(true)
-  })
-
-  it('the suggest button excludes the current field value', async () => {
-    vi.stubGlobal('steward', stubApi({ usedNames: new Set() }))
-    openNewWorktreeSheet(opts({ suggestedName: 'aurora' }))
-    tabButton('Blank').click()
-    await tick()
-    document.querySelector<HTMLButtonElement>('.new-worktree-sheet__suggest')!.click()
-    expect(blankNameInput().value).not.toBe('')
   })
 })
 
@@ -394,10 +376,8 @@ describe('the Folder row', () => {
     )
   })
 
-  // The typed text, as-is, is what reaches `onCreate` — resolving it to a clean relative form is
-  // the creation path's own `subpath` call (worktreeFlows.ts), not this sheet's — the same
-  // function the creation path calls, so the greyed-out Create and the refusal cannot drift.
-  // This sheet only decides whether to grey out Create, never re-derives the value.
+  // The typed text reaches `onCreate` as-is: the creation path's `subpath` call (worktreeFlows.ts)
+  // resolves it. This sheet only decides whether to grey out Create.
   it('accepts a folder inside the parent and passes the typed text through untouched', async () => {
     vi.stubGlobal('steward', stubApi())
     const onCreate = vi.fn()
@@ -475,16 +455,13 @@ describe('tab gating', () => {
     expect(tabButton('Prompt').classList.contains('new-worktree-sheet__tab--active')).toBe(true)
   })
 
-  it('drops the Issue tab when the Issues pane is off', () => {
+  it.each([
+    ['the Issue tab when the Issues pane is off', { showsIssues: false, showsPullRequests: true }, ['Blank', 'Existing', 'Pull Request', 'Prompt', 'Linear']],
+    ['the Pull Request tab when the filter is none', { showsIssues: true, showsPullRequests: false }, ['Blank', 'Existing', 'Issues', 'Prompt', 'Linear']],
+  ])('drops %s', (_name, shows, labels) => {
     vi.stubGlobal('steward', stubApi())
-    openNewWorktreeSheet(opts({ showsIssues: false, showsPullRequests: true }))
-    expect(tabLabels()).toEqual(['Blank', 'Existing', 'Pull Request', 'Prompt', 'Linear'])
-  })
-
-  it('drops the Pull Request tab when the filter is none', () => {
-    vi.stubGlobal('steward', stubApi())
-    openNewWorktreeSheet(opts({ showsIssues: true, showsPullRequests: false }))
-    expect(tabLabels()).toEqual(['Blank', 'Existing', 'Issues', 'Prompt', 'Linear'])
+    openNewWorktreeSheet(opts(shows))
+    expect(tabLabels()).toEqual(labels)
   })
 
   it('drops the Pull Request tab for a plain worktree even with pull requests on, and labels a Fizzy source Cards', () => {

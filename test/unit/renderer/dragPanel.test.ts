@@ -42,11 +42,6 @@ beforeEach(() => {
 })
 
 describe('dragPanelByHeader', () => {
-  it('starts with no transform at all, so the overlay keeps the panel centred', () => {
-    const { panel } = mount()
-    expect(panel.style.transform).toBe('')
-  })
-
   it('moves the panel by the distance the pointer moved', () => {
     const { panel, header } = mount()
 

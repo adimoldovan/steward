@@ -6,10 +6,6 @@ describe('vmWorkspaceRoot', () => {
     expect(vmWorkspaceRoot('/Users/me/OrbStack/dev-vm/srv/app')).toBe('/srv/app')
   })
 
-  it('translates a bridge path with a different user and machine', () => {
-    expect(vmWorkspaceRoot('/Users/x/OrbStack/dev-vm/home/x/proj')).toBe('/home/x/proj')
-  })
-
   it('translates the bridge root itself to /', () => {
     expect(vmWorkspaceRoot('/Users/me/OrbStack/dev-vm')).toBe('/')
   })
@@ -22,10 +18,6 @@ describe('vmWorkspaceRoot', () => {
 describe('bridgeRoot', () => {
   it('extracts the bridge prefix, dropping everything past the machine name', () => {
     expect(bridgeRoot('/Users/me/OrbStack/dev-vm/srv/app')).toBe('/Users/me/OrbStack/dev-vm')
-  })
-
-  it('extracts the bridge prefix for a different user and machine', () => {
-    expect(bridgeRoot('/Users/x/OrbStack/dev-vm/home/x/proj')).toBe('/Users/x/OrbStack/dev-vm')
   })
 
   it('returns the bridge root itself unchanged when the path names no deeper VM path', () => {

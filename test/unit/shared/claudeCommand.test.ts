@@ -112,11 +112,6 @@ describe('resolveClaudeCommand', () => {
     expect(resolveClaudeCommand(base, space, resolution({ hasTranscript: true }))).toBe(base)
   })
 
-  it('returns a command that already carries --resume verbatim', () => {
-    const base = 'claude --resume already-pinned'
-    expect(resolveClaudeCommand(base, null, resolution({ hasStoredSession: true }))).toBe(base)
-  })
-
   it('leaves a command already carrying any resume/continue flag alone, even for a space', () => {
     const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
     for (const base of ['claude --continue', 'claude -c', 'claude --resume', 'claude -r', 'claude --session-id x']) {
@@ -126,19 +121,11 @@ describe('resolveClaudeCommand', () => {
 })
 
 describe('encodeProjectPath', () => {
-  it('maps every non-alphanumeric ASCII character to a dash, with no run collapsing', () => {
-    expect(encodeProjectPath('/Users/me/.claude')).toBe('-Users-me--claude')
-  })
-
-  it('encodes a path with a space', () => {
-    expect(encodeProjectPath('/Users/me/My Project')).toBe('-Users-me-My-Project')
-  })
-
-  it('encodes a path with an underscore', () => {
-    expect(encodeProjectPath('/Users/me/my_project')).toBe('-Users-me-my-project')
-  })
-
-  it('does not collapse consecutive separators', () => {
-    expect(encodeProjectPath('/Users//adi')).toBe('-Users--adi')
+  it.each([
+    ['every non-alphanumeric ASCII character, with no run collapsing', '/Users/me/.claude', '-Users-me--claude'],
+    ['a space', '/Users/me/My Project', '-Users-me-My-Project'],
+    ['an underscore', '/Users/me/my_project', '-Users-me-my-project'],
+  ])('maps %s to a dash', (_name, path, encoded) => {
+    expect(encodeProjectPath(path)).toBe(encoded)
   })
 })

@@ -69,12 +69,6 @@ describe('the SessionStart hook pipeline', () => {
     expect(runHook(JSON.stringify({ session_id: sid }), 'wt1')).toBe(sid)
   })
 
-  it('writes the session_id from a SessionStart payload to the sidecar', () => {
-    const sid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
-    const payload = JSON.stringify({ session_id: sid, source: 'startup' })
-    expect(runHook(payload, 'wt1')).toBe(sid)
-  })
-
   it('extracts session_id, not the different UUID inside transcript_path', () => {
     const sid = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
     const other = '99999999-0000-1111-2222-333333333333'

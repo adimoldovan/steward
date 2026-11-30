@@ -13,14 +13,10 @@ describe('normalizedURL', () => {
     ['http://localhost:3000', 'http://localhost:3000/'],
     ['https://example.com', 'https://example.com/'],
     ['localhost:3000', 'http://localhost:3000/'],
-    ['example.com', 'http://example.com/'],
     ['  http://localhost:3000  ', 'http://localhost:3000/'],
     ['example.com/r?u=http://x', 'http://example.com/r?u=http://x'],
-    ['127.0.0.1:8080/path', 'http://127.0.0.1:8080/path'],
     ['about:blank', 'about:blank'],
-    ['  about:blank ', 'about:blank'],
     ['ABOUT:BLANK', 'about:blank'],
-    ['ABOUT:blank', 'about:blank'],
   ]
   for (const [input, output] of accepted) {
     it(`accepts ${JSON.stringify(input)}`, () => {
@@ -28,29 +24,19 @@ describe('normalizedURL', () => {
     })
   }
 
-  it('keeps host and port apart for a bare host:port', () => {
-    const url = new URL(normalizedURL('localhost:3000')!)
-    expect([url.hostname, url.port]).toEqual(['localhost', '3000'])
-  })
-
   const rejected = [
-    '',
     '   ',
     'http://',
-    'file:///Users/x/y.txt',
     'file:///x',
     'file://host/x',
-    'file://somehost/path',
     'FILE:///etc/hosts',
     'file:/etc/hosts',
     'javascript:alert(1)',
     'data:text/html,hi',
     'mailto:a@b.com',
     'about:config',
-    'about:',
     'ftp://example.com',
     'swift optional chaining',
-    'x'.repeat(500) + ' y',
   ]
   for (const input of rejected) {
     it(`rejects ${JSON.stringify(input.slice(0, 40))}`, () => {

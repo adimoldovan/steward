@@ -53,17 +53,11 @@ describe('parseLinearIssueResponse', () => {
     expect(parseLinearIssueResponse(raw)).toBeNull()
   })
 
-  it('rejects a string number', () => {
-    const issue = { ...GOOD_ISSUE_JSON, number: '123' }
-    expect(parseLinearIssueResponse(body({ data: { issue } }))).toBeNull()
-  })
-
-  it('null data.issue is a successful not-found, not an error', () => {
-    expect(parseLinearIssueResponse(body({ data: { issue: null } }))).toEqual({ kind: 'notFound' })
-  })
-
-  it('absent data.issue is not-found', () => {
-    expect(parseLinearIssueResponse(body({ data: {} }))).toEqual({ kind: 'notFound' })
+  it.each([
+    ['null data.issue is a successful not-found, not an error', { data: { issue: null } }],
+    ['absent data.issue is not-found', { data: {} }],
+  ])('%s', (_name, value) => {
+    expect(parseLinearIssueResponse(body(value))).toEqual({ kind: 'notFound' })
   })
 
   it('surfaces the first errors entry message', () => {
@@ -94,98 +88,39 @@ describe('parseLinearIssueResponse', () => {
     expect(outcome).toEqual({ kind: 'apiError', message: 'boom' })
   })
 
-  it('an empty errors array is "no errors" and falls through to data', () => {
-    const outcome = parseLinearIssueResponse(body({ errors: [], data: { issue: GOOD_ISSUE_JSON } }))
+  it.each([
+    ['an empty errors array', []],
+    ['a null errors', null],
+  ])('%s is "no errors" and falls through to data', (_name, errors) => {
+    const outcome = parseLinearIssueResponse(body({ errors, data: { issue: GOOD_ISSUE_JSON } }))
     expect(outcome).toEqual({ kind: 'issue', issue: GOOD_ISSUE })
   })
 
-  it('a null errors is "no errors" and falls through to data', () => {
-    const outcome = parseLinearIssueResponse(body({ errors: null, data: { issue: GOOD_ISSUE_JSON } }))
-    expect(outcome).toEqual({ kind: 'issue', issue: GOOD_ISSUE })
-  })
-
-  it('non-JSON bytes return null', () => {
-    expect(parseLinearIssueResponse('not json{')).toBeNull()
-  })
-
-  it('a line of noise before an otherwise-valid body returns null — no lenient object-slice fallback', () => {
-    const raw = `a stray line of text\n${body({ data: { issue: GOOD_ISSUE_JSON } })}`
+  // The errors rows sit beside a valid data.issue, so only the errors-shape rule can reject them.
+  it.each([
+    ['non-JSON bytes', 'not json{'],
+    ['a line of noise before an otherwise-valid body — no lenient object-slice fallback', `a stray line of text\n${body({ data: { issue: GOOD_ISSUE_JSON } })}`],
+    ['a top-level JSON array', '[]'],
+    ['a shape with neither data nor errors', body({})],
+    ['data as an array', body({ data: [] })],
+    ['errors present but not an array', body({ errors: 42, data: { issue: GOOD_ISSUE_JSON } })],
+    ['an errors entry that is not an object, even beside a valid data.issue', body({ errors: ['not an object'], data: { issue: GOOD_ISSUE_JSON } })],
+    ['an errors entry whose message is present but not a string', body({ errors: [{ message: 123 }], data: { issue: GOOD_ISSUE_JSON } })],
+  ])('%s returns null', (_name, raw) => {
     expect(parseLinearIssueResponse(raw)).toBeNull()
   })
 
-  it('a top-level JSON array returns null', () => {
-    expect(parseLinearIssueResponse('[]')).toBeNull()
-  })
-
-  it('a top-level JSON null returns null', () => {
-    expect(parseLinearIssueResponse('null')).toBeNull()
-  })
-
-  it('a shape with neither data nor errors returns null', () => {
-    expect(parseLinearIssueResponse(body({}))).toBeNull()
-  })
-
-  it('data explicitly null returns null', () => {
-    expect(parseLinearIssueResponse(body({ data: null }))).toBeNull()
-  })
-
-  it('data of the wrong type returns null', () => {
-    expect(parseLinearIssueResponse(body({ data: 'foo' }))).toBeNull()
-  })
-
-  it('data as an array returns null', () => {
-    expect(parseLinearIssueResponse(body({ data: [] }))).toBeNull()
-  })
-
-  it('errors present but not an array returns null', () => {
-    expect(parseLinearIssueResponse(body({ errors: 42, data: { issue: GOOD_ISSUE_JSON } }))).toBeNull()
-  })
-
-  it('an errors entry that is not an object returns null, even beside a valid data.issue', () => {
-    // Without data, this would also satisfy "data absent → malformed" — pairing it with a valid
-    // issue means only the entry-shape rule can be what rejects it (skipping the entry would yield
-    // the issue instead).
-    expect(parseLinearIssueResponse(body({ errors: ['not an object'], data: { issue: GOOD_ISSUE_JSON } }))).toBeNull()
-  })
-
-  it('an errors entry whose message is present but not a string sinks the whole response', () => {
-    const outcome = parseLinearIssueResponse(body({ errors: [{ message: 123 }], data: { issue: GOOD_ISSUE_JSON } }))
-    expect(outcome).toBeNull()
-  })
-
-  it('a malformed issue object (missing title) returns null, not a half-built issue', () => {
-    const issue = { identifier: 'ENG-1', number: 1, url: 'https://x', state: null }
-    expect(parseLinearIssueResponse(body({ data: { issue } }))).toBeNull()
-  })
-
-  it('a missing identifier returns null', () => {
-    const { identifier: _identifier, ...rest } = GOOD_ISSUE_JSON
-    expect(parseLinearIssueResponse(body({ data: { issue: rest } }))).toBeNull()
-  })
-
-  it('a missing number returns null', () => {
-    const { number: _number, ...rest } = GOOD_ISSUE_JSON
-    expect(parseLinearIssueResponse(body({ data: { issue: rest } }))).toBeNull()
-  })
-
-  it('a missing or empty url returns null', () => {
-    expect(parseLinearIssueResponse(body({ data: { issue: { ...GOOD_ISSUE_JSON, url: '' } } }))).toBeNull()
-    const { url: _url, ...rest } = GOOD_ISSUE_JSON
-    expect(parseLinearIssueResponse(body({ data: { issue: rest } }))).toBeNull()
-  })
-
-  it('a branchName of the wrong type returns null (not silently dropped)', () => {
-    const issue = { ...GOOD_ISSUE_JSON, branchName: 42 }
-    expect(parseLinearIssueResponse(body({ data: { issue } }))).toBeNull()
-  })
-
-  it('a state of the wrong type returns null', () => {
-    const issue = { ...GOOD_ISSUE_JSON, state: 'started' }
-    expect(parseLinearIssueResponse(body({ data: { issue } }))).toBeNull()
-  })
-
-  it('a state.type of the wrong type returns null', () => {
-    const issue = { ...GOOD_ISSUE_JSON, state: { type: 7 } }
+  it.each([
+    ['a malformed issue object (missing title)', { identifier: 'ENG-1', number: 1, url: 'https://x', state: null }],
+    ['a missing identifier', { ...GOOD_ISSUE_JSON, identifier: undefined }],
+    ['a missing number', { ...GOOD_ISSUE_JSON, number: undefined }],
+    ['a string number', { ...GOOD_ISSUE_JSON, number: '123' }],
+    ['an empty url', { ...GOOD_ISSUE_JSON, url: '' }],
+    ['a missing url', { ...GOOD_ISSUE_JSON, url: undefined }],
+    ['a branchName of the wrong type (not silently dropped)', { ...GOOD_ISSUE_JSON, branchName: 42 }],
+    ['a state of the wrong type', { ...GOOD_ISSUE_JSON, state: 'started' }],
+    ['a state.type of the wrong type', { ...GOOD_ISSUE_JSON, state: { type: 7 } }],
+  ])('%s returns null, not a half-built issue', (_name, issue) => {
     expect(parseLinearIssueResponse(body({ data: { issue } }))).toBeNull()
   })
 

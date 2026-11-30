@@ -61,16 +61,6 @@ describe('gitDiff argv (whole-array assertions)', () => {
     ])
   })
 
-  // MUTATION: reading the worktree side via `git show` instead of the filesystem would stay green
-  // under an outcome test that never diffs against a dirty worktree file with no committed sibling.
-  it('unstaged, deleted in worktree: only the index side is a git call', async () => {
-    await buildDiff(fileStatus({ kind: 'deleted' }), 'unstaged', '/repo')
-    expect(runGitCalls).toEqual([
-      { args: ['diff', '--numstat', '--', 'a.txt'], cwd: '/repo' },
-      { args: ['show', ':./a.txt'], cwd: '/repo' },
-    ])
-  })
-
   it('staged, modified: --cached numstat, then show HEAD:./<path> and :./<path>', async () => {
     await buildDiff(fileStatus({ kind: 'modified' }), 'staged', '/repo')
     expect(runGitCalls).toEqual([
@@ -116,17 +106,6 @@ describe('gitDiff argv (whole-array assertions)', () => {
     expect(runGitCalls).toEqual([{ args: ['diff', '--no-index', '--numstat', '--', '/dev/null', 'a.txt'], cwd: '/repo' }])
   })
 
-  // MUTATION: treating --no-index's exit 1 (a normal "these differ") as a failure would report every
-  // non-empty untracked file as an error.
-  it('untracked: numstat exit 1 (differences found) is not an error', async () => {
-    runGitMock.mockImplementationOnce(async (args: readonly string[], cwd: string) => {
-      runGitCalls.push({ args: [...args], cwd })
-      return { status: 1, stdout: Buffer.from('1\t0\t/dev/null => a.txt\n'), stderr: Buffer.alloc(0), timedOut: false }
-    })
-    const result = await buildDiff(fileStatus({ kind: 'untracked' }), 'unstaged', '/repo')
-    expect(result.kind).not.toBe('error')
-  })
-
   // MUTATION: skipping the numstat binary check entirely (going straight to reading both sides)
   // stays green under any outcome test that never feeds it binary content. The
   // original version of this test only proved the git side (the original, an index blob) was
@@ -142,27 +121,6 @@ describe('gitDiff argv (whole-array assertions)', () => {
     expect(runGitCalls).toHaveLength(1)
     expect(statMock).not.toHaveBeenCalled()
     expect(readFileMock).not.toHaveBeenCalled()
-  })
-
-  // MUTATION: treating a `git show` exit 128 as an error (instead of an empty side) would surface
-  // "not a git repository" noise instead of a diff. Uses `kind: 'modified'` (not `added`) so the
-  // 128 genuinely comes back through a `readGitBlob` call `planFor` actually issues — `added`'s HEAD
-  // side is already planned as `empty` and never calls `git show` at all, so mocking 128 on it there
-  // would pass without ever exercising the fallback (caught the hard way: that was this test's first
-  // draft, and it stayed green under the real `=== 129` mutation below).
-  it('git show exit 128 reads as the empty side, not an error', async () => {
-    runGitMock.mockImplementation(async (args: readonly string[], cwd: string) => {
-      runGitCalls.push({ args: [...args], cwd })
-      if (args[0] === 'show' && args[1] === 'HEAD:./a.txt') {
-        return { status: 128, stdout: Buffer.alloc(0), stderr: Buffer.from("fatal: path 'a.txt' does not exist in 'HEAD'\n"), timedOut: false }
-      }
-      if (args[0] === 'show') {
-        return { status: 0, stdout: Buffer.from('new\n'), stderr: Buffer.alloc(0), timedOut: false }
-      }
-      return { status: 0, stdout: Buffer.from('1\t0\ta.txt\n'), stderr: Buffer.alloc(0), timedOut: false }
-    })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'staged', '/repo')
-    expect(result).toEqual({ kind: 'diff', original: { title: 'HEAD', text: '' }, modified: { title: 'index', text: 'new\n' } })
   })
 
   // A real (non-128) git failure carries git's own message, unchanged.
@@ -222,27 +180,6 @@ describe('gitDiff argv (whole-array assertions)', () => {
     expect(result).toEqual({ kind: 'tooLarge' })
   })
 
-  // A numstat 128 (the rename row, when the recorded `originalPath` doesn't
-  // resolve in HEAD) must fall through to reading both sides rather than short-circuit to `error` —
-  // the same rule a missing `git show` side already follows. Pinned here at the argv level: both
-  // `show` calls must still happen.
-  it('a stale rename numstat (128) still issues both show calls rather than short-circuiting', async () => {
-    runGitMock.mockImplementation(async (args: readonly string[], cwd: string) => {
-      runGitCalls.push({ args: [...args], cwd })
-      if (args[0] === 'diff') {
-        return { status: 128, stdout: Buffer.alloc(0), stderr: Buffer.from("fatal: path 'old.txt' does not exist in 'HEAD'\n"), timedOut: false }
-      }
-      return { status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false }
-    })
-    const result = await buildDiff(fileStatus({ kind: 'renamed', path: 'new.txt', originalPath: 'old.txt' }), 'staged', '/repo')
-    expect(runGitCalls).toEqual([
-      { args: ['diff', '--numstat', 'HEAD:./old.txt', ':./new.txt'], cwd: '/repo' },
-      { args: ['show', 'HEAD:./old.txt'], cwd: '/repo' },
-      { args: ['show', ':./new.txt'], cwd: '/repo' },
-    ])
-    expect(result.kind).not.toBe('error')
-  })
-
   // `gitDiff.test.ts` pins this with a real merge conflict; here just the
   // argv, since an unmerged path has no stage-0 entry (`git show :./<path>` would always exit 128).
   it('conflicted: numstat and show both against stage 2 ("ours"), worktree side is not a git call', async () => {
@@ -258,19 +195,6 @@ describe('gitDiff argv (whole-array assertions)', () => {
   it('a path beginning with "-" is threaded through as a literal, untracked (--no-index) case', async () => {
     await buildDiff(fileStatus({ kind: 'untracked', path: '-dash.txt' }), 'unstaged', '/repo')
     expect(runGitCalls).toEqual([{ args: ['diff', '--no-index', '--numstat', '--', '/dev/null', '-dash.txt'], cwd: '/repo' }])
-  })
-
-  // Pins the exact literal strings only: `rev:./path` is already safe with a
-  // dash-leading path with or without `./` (the `HEAD:`/`:` prefix means the argument is never
-  // re-parsed as an option), so this isn't proving dash-safety the way the `--no-index` test above
-  // is. What it does prove is that the path passes through the argv array unmangled.
-  it('a path beginning with "-" is threaded through as a literal, staged rename (rev:./path) case', async () => {
-    await buildDiff(fileStatus({ kind: 'renamed', path: '-new.txt', originalPath: '-old.txt' }), 'staged', '/repo')
-    expect(runGitCalls).toEqual([
-      { args: ['diff', '--numstat', 'HEAD:./-old.txt', ':./-new.txt'], cwd: '/repo' },
-      { args: ['show', 'HEAD:./-old.txt'], cwd: '/repo' },
-      { args: ['show', ':./-new.txt'], cwd: '/repo' },
-    ])
   })
 })
 

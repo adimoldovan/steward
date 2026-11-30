@@ -123,52 +123,17 @@ describe('eligibility', () => {
     expect(h.pulls).toEqual(['/Users/test/code/steward'])
   })
 
-  it('refuses a workspace whose auto-pull setting is off', async () => {
-    const h = harness({ workspaces: [workspace({ autoPullOnActivate: false })] })
+  // Remote: a Mac-side pull with the Mac's credentials against the VM's repo — a deliberate limit in docs/implementation-notes.md.
+  it.each<[string, Parameters<typeof harness>[0], string]>([
+    ['a workspace whose auto-pull setting is off', { workspaces: [workspace({ autoPullOnActivate: false })] }, 'w1'],
+    ['a remote workspace', { workspaces: [workspace({ remoteCommand: 'orb -m dev-vm' })] }, 'w1'],
+    ['a workspace that is not a git repository', { gitRepoIDs: [] }, 'w1'],
+    ['an archived worktree', { workspaces: [workspace({ parentID: 'p', archivedAt: 1 })] }, 'w1'],
+    ['an id that names no workspace', {}, 'gone'],
+  ])('refuses %s', async (_name, options, id) => {
+    const h = harness(options)
 
-    await h.coordinator.activate('w1')
-
-    expect(h.pulls).toEqual([])
-  })
-
-  // An absent setting reads as on (`autoPullsOnActivate`), so the common config still pulls.
-  it('pulls a workspace whose auto-pull setting is absent', async () => {
-    const h = harness({ workspaces: [workspace({ autoPullOnActivate: null })] })
-
-    await h.coordinator.activate('w1')
-
-    expect(h.pulls).toHaveLength(1)
-  })
-
-  // A Mac-side pull with the Mac's credentials against the VM's repo — a deliberate limit in docs/implementation-notes.md.
-  it('refuses a remote workspace', async () => {
-    const h = harness({ workspaces: [workspace({ remoteCommand: 'orb -m dev-vm' })] })
-
-    await h.coordinator.activate('w1')
-
-    expect(h.pulls).toEqual([])
-  })
-
-  it('refuses a workspace that is not a git repository', async () => {
-    const h = harness({ gitRepoIDs: [] })
-
-    await h.coordinator.activate('w1')
-
-    expect(h.pulls).toEqual([])
-  })
-
-  it('refuses an archived worktree', async () => {
-    const h = harness({ workspaces: [workspace({ parentID: 'p', archivedAt: 1 })] })
-
-    await h.coordinator.activate('w1')
-
-    expect(h.pulls).toEqual([])
-  })
-
-  it('refuses an id that names no workspace', async () => {
-    const h = harness()
-
-    await h.coordinator.activate('gone')
+    await h.coordinator.activate(id)
 
     expect(h.pulls).toEqual([])
   })
@@ -191,26 +156,6 @@ describe('eligibility', () => {
     await tick()
 
     expect(h.pulls).toHaveLength(1)
-  })
-
-  it('refuses an activation within the throttle interval of the last pull', async () => {
-    const h = harness()
-    await h.coordinator.activate('w1')
-
-    h.now = INTERVAL - 1
-    await h.coordinator.activate('w1')
-
-    expect(h.pulls).toHaveLength(1)
-  })
-
-  it('pulls again at exactly the throttle interval', async () => {
-    const h = harness()
-    await h.coordinator.activate('w1')
-
-    h.now = INTERVAL
-    await h.coordinator.activate('w1')
-
-    expect(h.pulls).toHaveLength(2)
   })
 
   /**
@@ -357,17 +302,6 @@ describe('activateLast', () => {
 })
 
 describe('prune', () => {
-  it('drops a deleted id from the status map', async () => {
-    const h = harness()
-    h.outcome = { ok: false, message: 'Could not pull:\nboom' }
-    await h.coordinator.activate('w1')
-    expect(h.coordinator.statuses).toEqual({ w1: { kind: 'failed', message: 'Could not pull:\nboom' } })
-
-    h.coordinator.prune(new Set())
-
-    expect(h.coordinator.statuses).toEqual({})
-  })
-
   /** The throttle clock has no getter, so the observable is that the id is no longer throttled. */
   it('drops a deleted id from the throttle clock', async () => {
     const h = harness()

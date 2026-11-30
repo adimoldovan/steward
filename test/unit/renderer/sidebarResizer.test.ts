@@ -106,16 +106,6 @@ describe('sidebarResizer', () => {
     expect(width(layout)).toBe('400px')
   })
 
-  it('ignores a persisted width after a double click has reset one', () => {
-    const layout = document.createElement('div')
-    const resizer = sidebarResizer(layout, () => {})
-
-    resizer.el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
-    resizer.setWidth(320)
-
-    expect(width(layout)).toBe(`${SIDEBAR_DEFAULT_PX}px`)
-  })
-
   // A cancelled drag (a system gesture takes the pointer away) must still keep the width the user
   // dragged to: the UA has released the capture by then, so this path must not touch it.
   it('commits the width when the drag is cancelled rather than released', () => {

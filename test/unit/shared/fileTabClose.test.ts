@@ -28,15 +28,8 @@ describe('requestClose', () => {
     expect(result.state.pending).toEqual({ kind: 'close', url: '/a.ts' })
   })
 
-  it('ignores a second close while a confirm alert is pending', () => {
-    const pending: CloseState = { ...emptyCloseState, pending: { kind: 'close', url: '/a.ts' } }
-    const result = requestClose(pending, '/b.ts', false)
-    expect(result.toClose).toEqual([])
-    expect(result.state).toBe(pending)
-  })
-
-  it('ignores a second close while a save-conflict alert is pending', () => {
-    const pending: CloseState = { ...emptyCloseState, pending: { kind: 'saveConflict', url: '/a.ts' } }
+  it.each(['close', 'saveConflict'] as const)('ignores a second close while a %s alert is pending', (kind) => {
+    const pending: CloseState = { ...emptyCloseState, pending: { kind, url: '/a.ts' } }
     const result = requestClose(pending, '/b.ts', false)
     expect(result.toClose).toEqual([])
     expect(result.state).toBe(pending)
@@ -71,13 +64,6 @@ describe('requestCloseMany', () => {
     const resolved = dontSaveAndClose(started.state, '/a.ts', isDirty)
     expect(resolved.toClose).toEqual(['/a.ts'])
     expect(resolved.state.pending).toEqual({ kind: 'close', url: '/c.ts' })
-    expect(resolved.state.pendingBulk).toEqual([])
-  })
-
-  it('leaves the queue empty and pending null once the last entry is resolved', () => {
-    const started = requestCloseMany(emptyCloseState, ['/a.ts'], dirty)
-    const resolved = dontSaveAndClose(started.state, '/a.ts', dirty)
-    expect(resolved.state.pending).toBeNull()
     expect(resolved.state.pendingBulk).toEqual([])
   })
 

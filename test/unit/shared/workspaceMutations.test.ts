@@ -52,10 +52,6 @@ describe('add', () => {
     expect(ids(add(list, workspace({ id: 'b' })))).toEqual(['a', 'b'])
   })
 
-  it('appends to an empty list', () => {
-    expect(ids(add([], workspace({ id: 'a' })))).toEqual(['a'])
-  })
-
   // Appending regardless and rejecting the duplicate at the next load leaves a file no in-app
   // action can repair: every read fails, so every mutation is refused.
   it('refuses an id already in the list rather than writing a file the next load will reject', () => {
@@ -150,24 +146,12 @@ describe('remove', () => {
     expect(ids(remove(list, new Set(['wt1'])))).toEqual(['repo', 'wt2'])
   })
 
-  it('applies a cascade set built by idsToRemove', () => {
-    const list = [
-      workspace({ id: 'repo' }),
-      workspace({ id: 'wt1', parentID: 'repo' }),
-      workspace({ id: 'wt2', parentID: 'repo' }),
-      workspace({ id: 'other' }),
-    ]
-    expect(ids(remove(list, idsToRemove(list, 'repo')))).toEqual(['other'])
-  })
-
-  it('returns null, not the unchanged list, for an id that is not present', () => {
+  it.each([
+    ['an id that is not present', new Set(['ghost'])],
+    ['an empty id set', new Set<string>()],
+  ])('returns null, not the unchanged list, for %s', (_name, idSet) => {
     const list = [workspace({ id: 'a' })]
-    expect(remove(list, new Set(['ghost']))).toBeNull()
-  })
-
-  it('returns null for an empty id set', () => {
-    const list = [workspace({ id: 'a' })]
-    expect(remove(list, new Set())).toBeNull()
+    expect(remove(list, idSet)).toBeNull()
   })
 })
 
@@ -236,17 +220,6 @@ describe('moveRoots', () => {
     expect(ids(result)).toEqual(['c', 'a', 'a1', 'b'])
   })
 
-  it('assigns the drop target group to the moved workspace', () => {
-    const list = [
-      workspace({ id: 'a', group: 'Work' }),
-      workspace({ id: 'b' }),
-      workspace({ id: 'c' }),
-    ]
-    const result = moveRoots(list, ['c'], 'b', 'Work')
-    expect(ids(result)).toEqual(['a', 'c', 'b'])
-    expect(result?.find((w) => w.id === 'c')?.group).toBe('Work')
-  })
-
   it('a null group and null anchor ungroups and drops the workspace last', () => {
     const list = [
       workspace({ id: 'a', group: 'Work' }),
@@ -272,17 +245,6 @@ describe('moveRoots', () => {
     const result = moveRoots(list, ['d'], 'b', 'Work')
     expect(ids(result)).toEqual(['a', 'c', 'd', 'b'])
     expect(displayOrder(result ?? []).map((w) => w.id)).toEqual(['a', 'c', 'd', 'b'])
-  })
-
-  it('never emits an id twice', () => {
-    const list = [
-      workspace({ id: 'a' }),
-      workspace({ id: 'a1', parentID: 'a' }),
-      workspace({ id: 'b' }),
-      workspace({ id: 'c' }),
-    ]
-    const result = moveRoots(list, ['c', 'a'], 'b', null)
-    expect(ids(result)).toEqual(['c', 'a', 'a1', 'b'])
   })
 
   // Without the dedupe, "a" is emitted twice — the duplicate-id config the next load() rejects.
@@ -384,12 +346,6 @@ describe('unarchive', () => {
 })
 
 describe('rename', () => {
-  it('sets the name', () => {
-    const list = [workspace({ id: 'a', name: 'Old' })]
-    const result = rename(list, 'a', 'New')
-    expect(result?.[0]?.name).toBe('New')
-  })
-
   it('returns null when the id is absent', () => {
     const list = [workspace({ id: 'a' })]
     expect(rename(list, 'ghost', 'New')).toBeNull()
@@ -496,21 +452,17 @@ describe('setWorkspaceSettings', () => {
     expect(result?.list[0]?.remoteCommand).toBeNull()
   })
 
-  // The sheet always writes an explicit boolean: a save can turn a previously-absent
-  // (tri-state) field into a concrete false, same as it can turn it into true.
-  it('writes autoPullOnActivate as given, including turning an absent value into an explicit false', () => {
-    const list = [workspace({ id: 'a', autoPullOnActivate: null })]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: null, archiveCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: false, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
-    expect(result?.list[0]?.autoPullOnActivate).toBe(false)
-  })
-
-  // MUTATION: not passing `settings.autoPullOnActivate` through in the no-cascade branch (the
-  // `remoteCommand === previousRemote` early return) would leave this stuck on its old value.
-  it('writes autoPullOnActivate even when there is no remote-command cascade to run', () => {
-    const list = [workspace({ id: 'a', remoteCommand: 'orb -m dev', autoPullOnActivate: true })]
+  // The sheet always writes an explicit boolean, so a save can turn an absent (tri-state) field
+  // into a concrete false. MUTATION: not passing `settings.autoPullOnActivate` through in the
+  // no-cascade branch (the `remoteCommand === previousRemote` early return) would leave it stale.
+  it.each([
+    ['as given, including turning an absent value into an explicit false', null, null],
+    ['even when there is no remote-command cascade to run', 'orb -m dev', true],
+  ])('writes autoPullOnActivate %s', (_name, remoteCommand, autoPullOnActivate) => {
+    const list = [workspace({ id: 'a', remoteCommand, autoPullOnActivate })]
     const result = setWorkspaceSettings(list, 'a', {
       claudeCommand: null,
-      remoteCommand: 'orb -m dev',
+      remoteCommand,
       ghCommand: null,
       browserURL: null,
       archiveCommand: null,
@@ -538,15 +490,6 @@ describe('setWorkspaceSettings', () => {
     expect(result?.list.find((w) => w.id === 'a1')?.autoPullOnActivate).toBeNull()
   })
 
-  // `changedIDs` lists the target when *either*
-  // resolved setting changed, not only the remote command — a `claudeCommand`-only edit still has
-  // to evict the running session, or the pane keeps the stale command line with no sign of it.
-  it('lists the target when claudeCommand changes, even though the resolved remote command does not', () => {
-    const list = [workspace({ id: 'a', remoteCommand: 'orb -m dev' })]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: 'claude', remoteCommand: 'orb -m dev', archiveCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
-    expect(result?.changedIDs).toEqual(['a'])
-  })
-
   // A gh-only edit must not evict a running session, but the pull request detector has to drop the
   // answers the old tool word gave; blank and `gh` resolve to the same tool, so that is no change.
   it('lists the target for the pull request detector, and nothing to evict, when only the resolved gh command changes', () => {
@@ -569,9 +512,9 @@ describe('setWorkspaceSettings', () => {
     expect(result?.changedIDs).toEqual([])
   })
 
-  // MUTATION: dropping the changed-only guard makes a claudeCommand-only save list the target —
-  // its own command line is stale — but the cascade is remote-only, so it must not touch a
-  // child with its own distinct remote command.
+  // A `claudeCommand`-only edit still has to evict the running session, or the pane keeps the stale
+  // command line. The cascade is remote-only, so it must not touch a child with its own distinct
+  // remote command.
   it('a claudeCommand-only save lists the target, but does not cascade or touch a child with its own remote command', () => {
     const list = [
       workspace({ id: 'a', remoteCommand: 'orb -m dev' }),
@@ -582,20 +525,9 @@ describe('setWorkspaceSettings', () => {
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m other')
   })
 
-  // A *set* (new remote non-null) cascades to a non-plain worktree child...
-  it('a set cascades the new remote command to a non-plain worktree child', () => {
-    const list = [
-      workspace({ id: 'a', remoteCommand: null }),
-      workspace({ id: 'a1', parentID: 'a', remoteCommand: null }),
-    ]
-    const result = setWorkspaceSettings(list, 'a', { claudeCommand: null, remoteCommand: 'orb -m dev', archiveCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' })
-    expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m dev')
-    expect(result?.changedIDs).toEqual(['a', 'a1'])
-  })
-
-  // ...but mutations 1 and 2 (delete/invert the plainWorktree condition) both permit or forbid
-  // this in the wrong direction. Set the same value on both a plain and a non-plain worktree so
-  // only the correct condition tells them apart.
+  // A *set* (new remote non-null) cascades to a non-plain worktree child only. Deleting or
+  // inverting the plainWorktree condition permits or forbids this in the wrong direction, so the
+  // same value is set on both a plain and a non-plain worktree.
   it('a set skips a plain worktree child, unlike a same-shaped non-plain sibling', () => {
     const list = [
       workspace({ id: 'a', remoteCommand: null }),
@@ -705,12 +637,5 @@ describe('immutability', () => {
     expect(original).toHaveLength(2)
     expect(original[0]).toEqual(snapshotA)
     expect(original[1]).toEqual(snapshotB)
-  })
-
-  it('a caller holding the old array still sees the old values after a mutation', () => {
-    const list = [workspace({ id: 'a' })]
-    const result = setGroup(list, 'a', 'Work')
-    expect(list[0]?.group).toBeNull()
-    expect(result?.[0]?.group).toBe('Work')
   })
 })

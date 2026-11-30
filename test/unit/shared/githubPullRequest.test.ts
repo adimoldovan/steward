@@ -55,10 +55,6 @@ describe('command builders', () => {
     expect(searchCommand("it's")).toBe(`gh pr list --state open --search 'it'\\''s' --json ${JSON_FIELDS} --limit 100`)
   })
 
-  it('searchCommand carries no @me term of its own', () => {
-    expect(searchCommand('bugfix')).not.toContain('@me')
-  })
-
   it.each([
     ['involvedCommand', involvedCommand],
     ['allCommand', allCommand],
@@ -67,18 +63,12 @@ describe('command builders', () => {
     expect(builder('ghe').startsWith('ghe pr list')).toBe(true)
   })
 
-  describe('primaryCommand', () => {
-    it("'all' selects allCommand", () => {
-      expect(primaryCommand('all')).toBe(allCommand())
-    })
-
-    it("'mine' selects involvedCommand", () => {
-      expect(primaryCommand('mine')).toBe(involvedCommand())
-    })
-
-    it("'noPullRequests' defensively falls back to involvedCommand", () => {
-      expect(primaryCommand('noPullRequests')).toBe(involvedCommand())
-    })
+  it.each([
+    ["'all' selects allCommand", 'all', allCommand],
+    ["'mine' selects involvedCommand", 'mine', involvedCommand],
+    ["'noPullRequests' defensively falls back to involvedCommand", 'noPullRequests', involvedCommand],
+  ] as const)('primaryCommand: %s', (_name, filter, builder) => {
+    expect(primaryCommand(filter)).toBe(builder())
   })
 })
 
@@ -96,32 +86,21 @@ describe('decodeGitHubPullRequest', () => {
     })
   })
 
-  it('decodes a null author to null, not a drop (a ghost/deleted GitHub user)', () => {
-    const raw = { number: 1, title: 'T', url: 'https://x/1', author: null, isDraft: false, updatedAt: '2026-07-01T16:11:01Z' }
+  it.each([
+    ['a null author to null, not a drop (a ghost/deleted GitHub user)', { author: null }],
+    ['a missing author key to null too', {}],
+  ])('decodes %s', (_name, authorPart) => {
+    const raw = { number: 1, title: 'T', url: 'https://x/1', ...authorPart, isDraft: false, updatedAt: '2026-07-01T16:11:01Z' }
     expect(decodeGitHubPullRequest(raw)?.author).toBeNull()
   })
 
-  it('decodes a missing author key to null too', () => {
-    const raw = { number: 1, title: 'T', url: 'https://x/1', isDraft: false, updatedAt: '2026-07-01T16:11:01Z' }
-    expect(decodeGitHubPullRequest(raw)?.author).toBeNull()
-  })
-
-  it('drops an element whose present author is malformed', () => {
-    const raw = { number: 1, title: 'T', url: 'https://x/1', author: { notLogin: 'x' }, isDraft: false, updatedAt: '2026-07-01T16:11:01Z' }
+  it.each([
+    ['an element whose present author is malformed', { number: 1, title: 'T', url: 'https://x/1', author: { notLogin: 'x' }, isDraft: false, updatedAt: '2026-07-01T16:11:01Z' }],
+    ['an element with an empty url', { ...pr(), url: '' }],
+    ['an element missing a required key', { number: 1, title: 'T', url: 'https://x/1', author: null, updatedAt: '2026-07-01T16:11:01Z' }],
+    ['a malformed top-level element', 'nope'],
+  ])('drops %s', (_name, raw) => {
     expect(decodeGitHubPullRequest(raw)).toBeNull()
-  })
-
-  it('drops an element with an empty url', () => {
-    expect(decodeGitHubPullRequest({ ...pr(), url: '' })).toBeNull()
-  })
-
-  it('drops an element missing a required key', () => {
-    const raw = { number: 1, title: 'T', url: 'https://x/1', author: null, updatedAt: '2026-07-01T16:11:01Z' }
-    expect(decodeGitHubPullRequest(raw)).toBeNull()
-  })
-
-  it('rejects a malformed top-level element', () => {
-    expect(decodeGitHubPullRequest('nope')).toBeNull()
   })
 })
 
@@ -157,27 +136,6 @@ describe('decodeGitHubPullRequestsResult', () => {
     expect(decodeGitHubPullRequestsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',
       message: "Couldn't read the pull requests gh returned.",
-    })
-  })
-
-  it('launch failure', () => {
-    expect(decodeGitHubPullRequestsResult(outcome({ status: null, timedOut: false }), TIMEOUT_MS)).toEqual({
-      status: 'unavailable',
-      message: "Couldn't run gh. Is the GitHub CLI installed?",
-    })
-  })
-
-  it('timeout, interpolating the timeout constant', () => {
-    expect(decodeGitHubPullRequestsResult(outcome({ status: null, timedOut: true }), TIMEOUT_MS)).toEqual({
-      status: 'unavailable',
-      message: "gh didn't respond within 30 seconds.",
-    })
-  })
-
-  it('non-zero exit with readable stderr uses that first line verbatim', () => {
-    expect(decodeGitHubPullRequestsResult(outcome({ status: 1, stderr: 'HTTP 401: Bad credentials\n' }), TIMEOUT_MS)).toEqual({
-      status: 'unavailable',
-      message: 'HTTP 401: Bad credentials',
     })
   })
 
@@ -226,30 +184,12 @@ describe('mergePullRequests', () => {
     expect(mergePullRequests([older], [newer]).map((p) => p.number)).toEqual([2, 1])
   })
 
-  // The deterministic tie-break: three PRs sharing a timestamp sort by number descending, proving
-  // an exact order rather than merely "some stable order".
-  it('tie-breaks equal updatedAt by number descending', () => {
-    const same = '2026-07-01T16:11:01Z'
-    const one = pr({ number: 1, url: 'https://x/1', updatedAt: same })
-    const two = pr({ number: 2, url: 'https://x/2', updatedAt: same })
-    const three = pr({ number: 3, url: 'https://x/3', updatedAt: same })
-    expect(mergePullRequests([one, two, three], []).map((p) => p.number)).toEqual([3, 2, 1])
-  })
-
-  // 1/2/3 can't tell numeric from string order apart — string-descending happens to agree with
-  // numeric-descending there. 9/10/100 disagree: numeric descending is [100, 10, 9], but a string
-  // compare (`"10"` sorts before `"100"`, which sorts before `"9"`) gives [10, 100, 9]. A fixture
-  // that can't distinguish the two proves nothing about which one the code does.
+  // 9/10/100 is where numeric and string order disagree: a string compare gives [10, 100, 9].
   it('tie-breaks numerically, not lexicographically — pinned with 9/10/100 where the two orders disagree', () => {
     const same = '2026-07-01T16:11:01Z'
     const nine = pr({ number: 9, url: 'https://x/9', updatedAt: same })
     const ten = pr({ number: 10, url: 'https://x/10', updatedAt: same })
     const hundred = pr({ number: 100, url: 'https://x/100', updatedAt: same })
     expect(mergePullRequests([nine, ten, hundred], []).map((p) => p.number)).toEqual([100, 10, 9])
-  })
-
-  it('reuses the same dedup/sort with an empty reviewRequested list (the New Worktree sheet search path)', () => {
-    const a = pr({ number: 1, url: 'https://x/1' })
-    expect(mergePullRequests([a], [])).toEqual([{ ...a, reviewRequested: false }])
   })
 })

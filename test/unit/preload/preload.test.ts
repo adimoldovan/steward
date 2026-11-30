@@ -3,10 +3,8 @@ import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { GitFileStatus } from '../../../src/shared/gitStatus.ts'
 
 /**
- * MINOR-10: `test/` had `main/`, `renderer/` and `shared/` but no `preload/`, so every
- * IPC channel name in `src/preload/preload.ts` was unpinned — renaming one ships a dead bridge
- * that nothing notices until someone clicks it. This never touches a real Electron runtime:
- * `contextBridge`/`ipcRenderer` are stand-ins, the same shape `ipc.test.ts` uses for `ipcMain`.
+ * Pins every IPC channel name in `src/preload/preload.ts`: renaming one ships a dead bridge that
+ * nothing notices until someone clicks it. `contextBridge`/`ipcRenderer` are stand-ins.
  */
 
 interface Call {
@@ -70,7 +68,7 @@ describe('preload bridge', () => {
   // would make this `undefined` (the mocked `ipcRenderer.invoke` never resolves synchronously) —
   // it must not be an IPC handler for a value that never changes.
   it('exposes home as a constant, not an IPC call', () => {
-    expect(typeof api.home).toBe('string')
+    expect(api.home).toBe(process.env.HOME)
     expect(api.home.length).toBeGreaterThan(0)
     expect(invoked.some((call) => call.channel.toLowerCase().includes('home'))).toBe(false)
   })
@@ -183,13 +181,9 @@ it('passes the sheet channels exactly their own arguments', () => {
 })
 
 /**
- * The `worktrees.*` surface, pinned with its **arguments** rather than its channel alone. `archive`
- * and `commitArchive` invoke one channel and differ only in a `false`/`true` literal, which decides
- * whether the handler archives or commits-and-advances (`worktrees.ts`) — so a channel-only
- * assertion, which is what `invokeCases` above makes, pins neither of them. Flipping
- * `commitArchive`'s `true` to `false` leaves the confirmation's Archive button re-entering
- * `archiveWorktree`, which returns at once because the same worktree is already confirming: the
- * affirmative button on a destructive prompt would do nothing, for ever.
+ * The `worktrees.*` surface, pinned with its arguments. `archive` and `commitArchive` invoke one
+ * channel and differ only in a `false`/`true` literal: flip it and the confirmation's Archive
+ * button does nothing, for ever.
  */
 const worktreeInvokeCases: ReadonlyArray<[string, string, unknown[], () => unknown]> = [
   ['worktrees.create', 'worktrees:create', ['p', { kind: 'blank', name: 'n' }, '', false, false], () =>
@@ -250,15 +244,9 @@ it.each(sendCases)('%s sends %s', (_name, channel, call) => {
 })
 
 /**
- * Every `ipcRenderer.on` registration in `preload.ts`. Two were once missing, and
- * `worktrees.onStateChanged` was the expensive one: breaking both halves of `'worktrees:state'` left
- * the whole suite green while the renderer received no worktree-flow push at all — no row spinner,
- * no dirty-archive confirmation, no flow error, no archived-list `removingIDs`. Main pins its half
- * of the string and every renderer test stubs the other half, so nothing else can see the break.
- *
- * The `it.each` below asserts the **subscribe** channel and the **unsubscribe** channel and listener
- * both. A disposer that removes a different function, or the right function from a different
- * channel, is the same invisible break as a wrong subscribe.
+ * Every `ipcRenderer.on` registration in `preload.ts`. Main pins its half of each channel string
+ * and every renderer test stubs the other half, so nothing else sees a break here. The unsubscribe
+ * channel and listener are asserted too: a disposer that removes the wrong one is the same break.
  */
 const onCases: ReadonlyArray<[string, string, () => () => void]> = [
   ['workspaces.onChanged', 'config:changed', () => api.workspaces.onChanged(() => {})],
@@ -289,12 +277,8 @@ it.each(onCases)('%s subscribes on %s and unsubscribes the same listener from th
 })
 
 /**
- * The guard for this file: a bridge member that is in no table is untested, and this is how the
- * `worktrees.*` surface got shipped unpinned twice — once for `invoke`/`send`, once for `on`. Rather
- * than trusting the next reader to notice, the tables are checked against the live bridge.
- *
- * `menu.on` is the one deliberate exclusion: its channel is an argument, not a literal, so it has a
- * test of its own below rather than a table row.
+ * A bridge member that is in no table is untested, so the tables are checked against the live
+ * bridge. These members have a test of their own below instead of a table row.
  */
 const HAND_TESTED_MEMBERS: readonly string[] = ['menu.on', 'lifecycle.onDirtyDocuments', 'lifecycle.onSaveDocuments']
 

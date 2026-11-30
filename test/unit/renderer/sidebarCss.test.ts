@@ -9,13 +9,9 @@ import { WORK_STATUSES } from '../../../src/shared/status.ts'
 const here = dirname(fileURLToPath(import.meta.url))
 const css = readFileSync(join(here, '..', '..', '..', 'src', 'renderer', 'sidebar.css'), 'utf8')
 
-// Review Important 2: `.name-idle` etc. set `color` directly on the name/label span, which
-// always beats an inherited value from `.sidebar-row--selected` regardless of the ancestor
-// rule's specificity — a selected row's name stayed muted grey on the blue selection
-// background. This asserts the override survives, rather than a computed-style check:
-// happy-dom's getComputedStyle does not reliably resolve descendant-combinator specificity
-// (verified empirically against a minimal repro), so a computed-color assertion here would be
-// a false-negative-prone test, not a real regression guard.
+// `.name-idle` etc. set `color` on the name span, which beats the value inherited from
+// `.sidebar-row--selected`, so a selected row's name stayed muted grey. Source text, not computed
+// style: happy-dom's getComputedStyle does not resolve descendant-combinator specificity.
 describe('sidebar.css selection cascade', () => {
   it('overrides the name-style color on a selected row, for both the row name and the group label', () => {
     const nameIdx = css.indexOf('.sidebar-row--selected .sidebar-name')
@@ -44,12 +40,7 @@ describe('sidebar.css archived modal actions', () => {
 // The sidebar row's "+" and its in-flight spinner (`sidebarRows.ts`), and the worktree
 // error alert's window-wide backdrop (`sidebar.ts`) — new classes that would otherwise exist only
 // in the markup, with nothing in the stylesheet actually rendering them.
-/**
- * The declaration block of the rule that names `selector`, wherever in that rule's selector list it
- * sits. An `indexOf` on the literal source text pinned the list's *order* instead, so adding a
- * sibling selector or re-ordering the list — neither of which changes a rendered pixel — reddened
- * these with "expected -1 to be greater than -1".
- */
+/** The declaration blocks of the rules that name `selector`, wherever in the selector list it sits. */
 function rulesFor(selector: string): string[] {
   return css
     .replace(/\/\*[\s\S]*?\*\//g, '')
@@ -200,10 +191,6 @@ describe('sidebar.css collapsed layout', () => {
   })
 })
 
-/**
- * The owner logo and the initial it falls back to are one 22px box, shown in both sidebar states —
- * so neither rule may be scoped to the rail. They were, while the logo was a rail-only mark.
- */
 describe('sidebar.css worktree separator', () => {
   it('draws between adjacent worktree rows and hides in the rail', () => {
     expect(ruleBlock('.sidebar-row--worktree + .sidebar-row--worktree::before')).toContain("content: ''")
@@ -211,6 +198,10 @@ describe('sidebar.css worktree separator', () => {
   })
 })
 
+/**
+ * The owner logo and the initial it falls back to are one 22px box, shown in both sidebar states —
+ * so neither rule may be scoped to the rail. They were, while the logo was a rail-only mark.
+ */
 describe('sidebar.css workspace logo box', () => {
   it('shows the initial in both sidebar states, not only in the rail', () => {
     expect(ruleBlock('.sidebar-row--workspace::before')).toContain('content: attr(data-initial)')

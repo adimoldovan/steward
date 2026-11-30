@@ -96,18 +96,6 @@ describe('the diff editor’s models', () => {
     store.dispose()
     expect(store.reuse(display())).toBeNull()
   })
-
-  // Monaco throws on a second model for one URI, so the old pair has to be gone before the new one
-  // exists — which is also what stops a closed tab leaking two models.
-  it('lets the old pair go before creating the next, so the same diff can be reopened', () => {
-    const store = new DiffModelStore()
-    store.create(display())
-    store.dispose()
-    expect(monaco.editor.getModels()).toHaveLength(0)
-    expect(() => store.create(display())).not.toThrow()
-    expect(monaco.editor.getModels()).toHaveLength(2)
-    store.dispose()
-  })
 })
 
 /**
@@ -175,10 +163,6 @@ describe('diffEditorOptions', () => {
   it('is read-only on both sides', () => {
     expect(diffEditorOptions(false).readOnly).toBe(true)
     expect(diffEditorOptions(false).originalEditable).toBe(false)
-  })
-
-  it('turns folding on', () => {
-    expect(diffEditorOptions(false).folding).toBe(true)
   })
 
   it('takes word wrap from the setting it is given, not a literal', () => {

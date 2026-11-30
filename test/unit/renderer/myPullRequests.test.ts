@@ -31,6 +31,7 @@ beforeEach(() => {
   reads = []
   opened = []
   creates = []
+  vi.useFakeTimers()
   vi.stubGlobal('steward', {
     myPullRequests: {
       read: (query: MyPullRequestsQuery, sections: readonly MyPullRequestsSection[]) =>
@@ -49,12 +50,13 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   document.body.replaceChildren()
 })
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
-const afterFilterDelay = () => new Promise((resolve) => setTimeout(resolve, OWNER_FILTER_DELAY_MS + 10))
+const settle = () => vi.advanceTimersByTimeAsync(0)
+const afterFilterDelay = () => vi.advanceTimersByTimeAsync(OWNER_FILTER_DELAY_MS)
 const ownerBoxes = (view: MyPullRequestsView) => [...view.el.querySelectorAll<HTMLInputElement>('.my-pulls__owner input')]
 const titles = (view: MyPullRequestsView, section: MyPullRequestsSection) =>
   [...view.el.querySelectorAll(`[data-section="${section}"] .my-pulls-row__title`)].map((el) => el.textContent)

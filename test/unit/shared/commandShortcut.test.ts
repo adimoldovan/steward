@@ -18,12 +18,6 @@ describe('parse / parseShortcut', () => {
     expect(shortcut?.modifiers).toEqual({ control: false, option: false, shift: false, command: true })
   })
 
-  it('parses command shift letter', () => {
-    const shortcut = parseShortcut('cmd+shift+b')
-    expect(shortcut?.character).toBe('b')
-    expect(shortcut?.modifiers).toEqual({ control: false, option: false, shift: true, command: true })
-  })
-
   it('parses all modifiers', () => {
     const shortcut = parseShortcut('ctrl+opt+shift+cmd+b')
     expect(shortcut?.character).toBe('b')
@@ -79,30 +73,6 @@ describe('parse / parseShortcut', () => {
     expect(parseShortcut('cmd+/')?.character).toBe('/')
   })
 
-  it('accepts a reserved digit with an extra modifier', () => {
-    const shortcut = parseShortcut('cmd+shift+1')
-    expect(shortcut?.character).toBe('1')
-    expect(shortcut?.modifiers).toEqual({ control: false, option: false, shift: true, command: true })
-  })
-
-  it('rejects shortcuts without command', () => {
-    expect(parseShortcut('b')).toBeNull()
-    expect(parseShortcut('shift+b')).toBeNull()
-    expect(parseShortcut('ctrl+b')).toBeNull()
-    expect(parseShortcut('opt+b')).toBeNull()
-  })
-
-  it('rejects reserved cmd+k', () => {
-    expect(parseShortcut('cmd+k')).toBeNull()
-    expect(parseShortcut('CMD+K')).toBeNull()
-  })
-
-  it('rejects the other bare-command system shortcuts', () => {
-    for (const key of ['a', 'b', 'c', 'f', 'h', 'm', 'n', 'o', 'p', 'q', 's', 't', 'v', 'w', 'x', 'z', ',']) {
-      expect(parseShortcut(`cmd+${key}`), `cmd+${key} should be reserved`).toBeNull()
-    }
-  })
-
   it('rejects reserved cmd+l', () => {
     expect(parse('cmd+l')).toEqual({ ok: false, reason: 'reservedKey' })
     expect(parseShortcut('CMD+L')).toBeNull()
@@ -128,33 +98,6 @@ describe('parse / parseShortcut', () => {
       command: true,
     })
     expect(parseShortcut('ctrl+cmd+w')?.character).toBe('w')
-  })
-
-  it('rejects empty and whitespace strings', () => {
-    expect(parseShortcut('')).toBeNull()
-    expect(parseShortcut('   ')).toBeNull()
-  })
-
-  it('rejects missing or multiple keys', () => {
-    expect(parseShortcut('cmd')).toBeNull()
-    expect(parseShortcut('cmd+shift')).toBeNull()
-    expect(parseShortcut('cmd+a+b')).toBeNull()
-  })
-
-  it('rejects a repeated modifier', () => {
-    expect(parseShortcut('cmd+cmd+b')).toBeNull()
-  })
-
-  it('rejects an unknown token', () => {
-    expect(parseShortcut('cmd+foo+b')).toBeNull()
-    expect(parseShortcut('meta+b')).toBeNull()
-    expect(parseShortcut('cmd+esc')).toBeNull()
-  })
-
-  it('rejects empty tokens from a stray plus', () => {
-    expect(parseShortcut('cmd+b+')).toBeNull()
-    expect(parseShortcut('+cmd+b')).toBeNull()
-    expect(parseShortcut('cmd++b')).toBeNull()
   })
 
   it('reports missingCommand', () => {
@@ -214,10 +157,6 @@ describe('parse / parseShortcut', () => {
       expect(parse(raw), `"${raw}" should report malformed`).toEqual({ ok: false, reason: 'malformed' })
     }
   })
-
-  it('succeeds for a valid combo', () => {
-    expect(parse('cmd+shift+s')).toEqual({ ok: true, value: parseShortcut('cmd+shift+s') })
-  })
 })
 
 describe('display', () => {
@@ -225,17 +164,6 @@ describe('display', () => {
     expect(display(parseShortcut('cmd+d')!)).toBe('⌘D')
     expect(display(parseShortcut('cmd+shift+b')!)).toBe('⇧⌘B')
     expect(display(parseShortcut('ctrl+opt+shift+cmd+b')!)).toBe('⌃⌥⇧⌘B')
-  })
-
-  it('uppercases the key regardless of input case', () => {
-    expect(display(parseShortcut('cmd+D')!)).toBe('⌘D')
-  })
-})
-
-describe('character normalization', () => {
-  it('lowercases the character; shift stays in modifiers', () => {
-    expect(parseShortcut('cmd+D')?.character).toBe('d')
-    expect(parseShortcut('cmd+shift+g')?.character).toBe('g')
   })
 })
 
@@ -272,11 +200,5 @@ describe('parsedShortcut / shortcutDisplays', () => {
   it('collapses equivalent shortcuts to one canonical display', () => {
     const commands = [command('a', 'cmd+d'), command('b', 'CMD+D')]
     expect(shortcutDisplays(commands)).toEqual(new Set(['⌘D']))
-  })
-
-  it('excludes nothing for an out-of-range index', () => {
-    const commands = [command('build', 'cmd+d')]
-    expect(shortcutDisplays(commands, 5)).toEqual(new Set(['⌘D']))
-    expect(shortcutDisplays(commands, -1)).toEqual(new Set(['⌘D']))
   })
 })

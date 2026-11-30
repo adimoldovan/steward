@@ -230,26 +230,15 @@ describe('bindCommandShortcuts', () => {
 })
 
 describe('isBareCommandKeydown', () => {
-  it('is true for bare ⌘K', () => {
-    expect(isBareCommandKeydown(keydown({ key: 'k', metaKey: true }), 'k')).toBe(true)
-  })
-
-  // MUTATION: dropping the shift check leaves this red — ⇧⌘K
-  // would still read as the bare palette toggle and collide with a command bound to it.
-  it('is false for ⇧⌘K', () => {
-    expect(isBareCommandKeydown(keydown({ key: 'K', metaKey: true, shiftKey: true }), 'k')).toBe(false)
-  })
-
-  it('is false for ⌃⌘K and ⌥⌘K', () => {
-    expect(isBareCommandKeydown(keydown({ key: 'k', metaKey: true, ctrlKey: true }), 'k')).toBe(false)
-    expect(isBareCommandKeydown(keydown({ key: 'k', metaKey: true, altKey: true }), 'k')).toBe(false)
-  })
-
-  it('is false without ⌘ at all', () => {
-    expect(isBareCommandKeydown(keydown({ key: 'k' }), 'k')).toBe(false)
-  })
-
-  it('is false for the wrong key', () => {
-    expect(isBareCommandKeydown(keydown({ key: 'j', metaKey: true }), 'k')).toBe(false)
+  // ⇧⌘K must not read as the bare palette toggle: a command can be bound to it.
+  it.each([
+    { name: 'true for bare ⌘K', init: { key: 'k', metaKey: true }, expected: true },
+    { name: 'false for ⇧⌘K', init: { key: 'K', metaKey: true, shiftKey: true }, expected: false },
+    { name: 'false for ⌃⌘K', init: { key: 'k', metaKey: true, ctrlKey: true }, expected: false },
+    { name: 'false for ⌥⌘K', init: { key: 'k', metaKey: true, altKey: true }, expected: false },
+    { name: 'false without ⌘ at all', init: { key: 'k' }, expected: false },
+    { name: 'false for the wrong key', init: { key: 'j', metaKey: true }, expected: false },
+  ])('is $name', ({ init, expected }) => {
+    expect(isBareCommandKeydown(keydown(init), 'k')).toBe(expected)
   })
 })

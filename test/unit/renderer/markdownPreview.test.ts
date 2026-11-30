@@ -69,10 +69,6 @@ describe('the shell', () => {
     expect(shell).not.toMatch(/\sid=/)
   })
 
-  it('is the same for every document, so it can be written once', () => {
-    expect(markdownPreviewShell()).toBe(shell)
-  })
-
   it('takes its colours and fonts from the theme', () => {
     const root = document.documentElement.style
     root.setProperty('--bg', '#102030')

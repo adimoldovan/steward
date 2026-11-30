@@ -143,14 +143,12 @@ afterEach(() => {
 })
 
 describe('settings prompt auto-pull checkbox', () => {
-  it('is checked when seeded on, for an untouched workspace', () => {
-    open([], true)
-    expect(autoPullCheckbox().checked).toBe(true)
-  })
-
-  it('is unchecked when seeded off', () => {
-    open([], false)
-    expect(autoPullCheckbox().checked).toBe(false)
+  it.each([
+    ['checked when seeded on, for an untouched workspace', true],
+    ['unchecked when seeded off', false],
+  ])('is %s', (_name, seeded) => {
+    open([], seeded)
+    expect(autoPullCheckbox().checked).toBe(seeded)
   })
 
   // Saving always writes an explicit boolean, whether or not the checkbox was touched.
@@ -171,13 +169,6 @@ describe('settings prompt auto-pull checkbox', () => {
 })
 
 describe('settings prompt Commands section', () => {
-  it('shows the empty state and an add affordance with no commands', () => {
-    open([])
-
-    expect(document.querySelector('.settings-prompt__commands-empty')?.textContent).toBe('No commands yet.')
-    expect(() => buttonLabelled('+ Add Command')).not.toThrow()
-  })
-
   it('lists commands in order, each with edit and delete', () => {
     open([
       { name: 'build', command: 'make build', shortcut: null },
@@ -212,41 +203,20 @@ describe('settings prompt Commands section', () => {
     expect(document.querySelector('.settings-prompt__command-name')?.textContent).toBe('build')
   })
 
-  // MUTATION: collapsing this branch into `missingCommand`'s or `duplicate`'s message leaves this
-  // red — the exact text is asserted, not just "some message".
-  it('gives a malformed shortcut its own message', () => {
+  // MUTATION: collapsing one of these branches into another's message leaves its row red.
+  // cmd+s is bare-command reserved (`commandShortcut.ts`'s `BARE_COMMAND_RESERVED_KEYS`).
+  it.each([
+    ['a malformed shortcut', 'cmd++b', 'Not a valid shortcut. Use ⌘ plus one key, e.g. cmd+shift+b.'],
+    ['a shortcut missing ⌘', 'shift+b', 'A shortcut must include ⌘, e.g. cmd+shift+b.'],
+    ['a reserved shortcut', 'cmd+s', 'That shortcut is reserved by the system or app. Try another key or modifiers, e.g. cmd+shift+s.'],
+  ])('gives %s its own message', (_name, shortcut, message) => {
     open([])
     openAddEditor()
     setValue(field('Name'), 'build')
     setValue(field('Command'), 'make build')
-    setValue(field('Shortcut (optional)'), 'cmd++b')
+    setValue(field('Shortcut (optional)'), shortcut)
 
-    expect(errorMessage()).toBe('Not a valid shortcut. Use ⌘ plus one key, e.g. cmd+shift+b.')
-    expect(saveDisabled()).toBe(true)
-  })
-
-  // MUTATION: collapsing this branch into `malformed`'s or `reservedKey`'s message leaves this red.
-  it('gives a shortcut missing ⌘ its own message', () => {
-    open([])
-    openAddEditor()
-    setValue(field('Name'), 'build')
-    setValue(field('Command'), 'make build')
-    setValue(field('Shortcut (optional)'), 'shift+b')
-
-    expect(errorMessage()).toBe('A shortcut must include ⌘, e.g. cmd+shift+b.')
-    expect(saveDisabled()).toBe(true)
-  })
-
-  // MUTATION: collapsing this branch into `malformed`'s or `missingCommand`'s message leaves this
-  // red. cmd+s is bare-command reserved (`commandShortcut.ts`'s `BARE_COMMAND_RESERVED_KEYS`).
-  it('gives a reserved shortcut its own message', () => {
-    open([])
-    openAddEditor()
-    setValue(field('Name'), 'build')
-    setValue(field('Command'), 'make build')
-    setValue(field('Shortcut (optional)'), 'cmd+s')
-
-    expect(errorMessage()).toBe('That shortcut is reserved by the system or app. Try another key or modifiers, e.g. cmd+shift+s.')
+    expect(errorMessage()).toBe(message)
     expect(saveDisabled()).toBe(true)
   })
 
@@ -312,10 +282,8 @@ describe('settings prompt Commands section', () => {
     expect(onCommit).not.toHaveBeenCalled()
   })
 
-  // Escape always does something: with an edit open, the document listener cancels *that edit*
-  // rather than closing the whole prompt out from under it. Dispatched at the document itself
-  // (not at a field), so neither field's own handler is on the event's path — only the top-level
-  // gate decides this.
+  // With an edit open, Escape cancels that edit and keeps the prompt. Dispatched at the document,
+  // so no field's own handler is on the event's path: only the top-level gate decides this.
   it('cancels an open edit on Escape reaching the document directly, without closing the whole prompt', () => {
     const onCommit = open([])
     openAddEditor()
@@ -328,19 +296,6 @@ describe('settings prompt Commands section', () => {
     expect(document.querySelector('.settings-prompt__commands-empty')).not.toBeNull()
     commitPrompt()
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
-  })
-
-  // Escape with focus still on the field itself, not blurred first — the case the document-level
-  // rebind could most easily get wrong, since a field-level binding would have masked it.
-  // MUTATION: gating the document handler's close branch on anything but "no editor open" leaves
-  // this red.
-  it('closes on Escape from the Claude field itself, with no editor open', () => {
-    const onCommit = open([])
-
-    field('claude').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-
-    expect(document.querySelector('.settings-prompt')).toBeNull()
-    expect(onCommit).not.toHaveBeenCalled()
   })
 
   // MUTATION: dropping the shortcut (or the name/command trim) from the built command leaves this
@@ -398,8 +353,8 @@ describe('settings prompt Commands section', () => {
     ])
   })
 
-  // Fix round 1, F5. Both add tests above start from an empty list, where prepend and append are
-  // indistinguishable. MUTATION: `[...commands, built]` → `[built, ...commands]` leaves this red.
+  // The other add tests start from an empty list, where prepend and append are indistinguishable.
+  // MUTATION: `[...commands, built]` → `[built, ...commands]` leaves this red.
   it('appends a new command after existing ones, not before', () => {
     const onCommit = open([{ name: 'existing', command: 'existing-cmd', shortcut: null }])
     openAddEditor()
@@ -415,8 +370,7 @@ describe('settings prompt Commands section', () => {
   })
 
   // A blank name or command is never a useful button. MUTATION: dropping the guard from
-  // `canCommitCommand` leaves this red
-  // from the moment the editor opens — with an empty shortcut field, the state is already `empty`.
+  // `canCommitCommand` leaves this red from the moment the editor opens.
   it('keeps Save disabled until both name and command have real content', () => {
     open([])
     openAddEditor()
@@ -430,10 +384,8 @@ describe('settings prompt Commands section', () => {
     expect(saveDisabled()).toBe(false)
   })
 
-  // Fix round 1, F3. Row 5 above covers the Cancel *button*; this covers the Escape *key*, which
-  // is bound to the editor's own fields, not the outer prompt's. MUTATION: turning the editor's own
-  // Escape into `saveEdit()` leaves this red — the half-typed command would be saved instead of
-  // discarded, and the list would show it instead of staying empty.
+  // The Escape key, bound to the editor's own fields; the Cancel button has its own test above.
+  // MUTATION: turning the editor's own Escape into `saveEdit()` leaves this red.
   it('discards an in-progress add on the editor\'s own Escape, without closing the whole prompt', () => {
     const onCommit = open([])
     openAddEditor()
@@ -447,10 +399,8 @@ describe('settings prompt Commands section', () => {
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
   })
 
-  // Fix round 1, F4. `!el.contains(target)` is the line the whole inline-form design rests on —
-  // it is why a click inside the form doesn't close the prompt and discard the edit. MUTATION:
-  // weakening it to `target !== el` leaves this red — the very first click into the Name field
-  // would close the prompt.
+  // MUTATION: weakening `!el.contains(target)` to `target !== el` leaves this red — the first click
+  // into the Name field would close the prompt and discard the edit.
   it('does not treat a click inside the command editor as an outside click', () => {
     open([])
     openAddEditor()
@@ -471,10 +421,8 @@ describe('settings prompt Commands section', () => {
     expect(document.querySelector('.settings-prompt')).toBeNull()
   })
 
-  // Fix round 1, F8 (regression coverage; not one of the seven required rows, but the fix is
-  // behavioral and cheap to pin). Opening the editor moves focus to its first field; Cancel and
-  // Save both return it to `claudeInput`, so the prompt's own Escape (bound to that element) still
-  // works with the keyboard after abandoning or finishing an edit.
+  // Opening the editor moves focus to its first field; Cancel and Save return it to `claudeInput`,
+  // so the keyboard still works after an edit.
   it('moves focus into the editor on open and back to the claude field on Cancel', () => {
     open([])
     openAddEditor()

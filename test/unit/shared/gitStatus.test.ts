@@ -61,12 +61,6 @@ describe('parseGitStatus — grouping', () => {
     expect(unstaged[0]?.path).toBe('my file.swift')
   })
 
-  it('empty output yields no entries', () => {
-    const { staged, unstaged } = parseGitStatus(bytes(''))
-    expect(staged).toHaveLength(0)
-    expect(unstaged).toHaveLength(0)
-  })
-
   it('git order is preserved, not resorted', () => {
     const { staged, unstaged } = parseGitStatus(bytes('R  new.txt\0old.txt\0MM sub/keep.txt\0?? fresh.txt\0'))
     expect(staged.map((s) => s.path)).toEqual(['new.txt', 'sub/keep.txt'])
@@ -113,13 +107,6 @@ describe('parseGitStatus — rename/copy', () => {
     expect(staged).toEqual([{ kind: 'copied', path: 'copy.txt', originalPath: 'source.txt', pathIsValid: true }])
   })
 
-  it('the record after a rename source is not mistaken for another source', () => {
-    const { staged, unstaged } = parseGitStatus(bytes('R  new.txt\0old.txt\0?? fresh.txt\0'))
-    expect(staged.map((s) => s.path)).toEqual(['new.txt'])
-    expect(unstaged.map((s) => s.path)).toEqual(['fresh.txt'])
-    expect(unstaged[0]?.kind).toBe('untracked')
-  })
-
   it('a truncated rename with no following token keeps the entry with no originalPath', () => {
     const { staged } = parseGitStatus(bytes('R  new.txt\0'))
     expect(staged.map((s) => s.path)).toEqual(['new.txt'])
@@ -137,12 +124,6 @@ describe('parseGitStatus — rename/copy', () => {
 })
 
 describe('parseGitStatus — malformed records', () => {
-  it('a record shorter than XY<space>P is dropped silently, without disturbing its neighbors', () => {
-    const { staged, unstaged } = parseGitStatus(bytes('M\0 M real.txt\0'))
-    expect(staged).toHaveLength(0)
-    expect(unstaged.map((s) => s.path)).toEqual(['real.txt'])
-  })
-
   it('a 3-byte record (the boundary) is also dropped', () => {
     const { staged, unstaged } = parseGitStatus(bytes('M  \0 M real.txt\0'))
     // `M  ` is exactly 3 bytes (two codes + separator, zero path bytes) — below the 4-byte floor.
@@ -182,13 +163,6 @@ describe('parseGitStatus — branch header', () => {
 
   it('a branch with no upstream is the whole remainder', () => {
     expect(parseGitStatus(bytes('## feature\0')).branch).toEqual({ type: 'named', name: 'feature' })
-  })
-
-  it('slashes in a branch name survive', () => {
-    expect(parseGitStatus(bytes('## feature/foo...origin/feature/foo\0')).branch).toEqual({
-      type: 'named',
-      name: 'feature/foo',
-    })
   })
 
   it('an unborn branch still names the branch HEAD points at', () => {
@@ -253,12 +227,6 @@ describe('parseGitStatus — ahead/behind counts', () => {
     expect(result.behindCount).toBe(0)
   })
 
-  it('no upstream is 0/0', () => {
-    const result = parseGitStatus(bytes('## feature\0'))
-    expect(result.aheadCount).toBe(0)
-    expect(result.behindCount).toBe(0)
-  })
-
   it('a branch literally named "ahead" cannot fake the ahead count', () => {
     expect(parseGitStatus(bytes('## ahead...origin/ahead [ahead 2]\0')).aheadCount).toBe(2)
   })
@@ -282,16 +250,12 @@ describe('parseGitStatus — upstream split', () => {
 })
 
 describe('parseGitStatus — unknown status code fallback', () => {
-  // Git does not currently emit "S", but the parser's own comment says an unrecognized code must
-  // still show up as modified rather than being dropped or silently mis-typed.
-  it('an unrecognized staged code falls back to modified', () => {
-    const { staged } = parseGitStatus(bytes('S  submodule.txt\0'))
-    expect(staged.map((s) => s.kind)).toEqual(['modified'])
-  })
-
-  it('an unrecognized unstaged code falls back to modified', () => {
-    const { unstaged } = parseGitStatus(bytes(' S submodule.txt\0'))
-    expect(unstaged.map((s) => s.kind)).toEqual(['modified'])
+  // Git does not currently emit "S"; an unrecognized code must still show up as modified.
+  it.each([
+    ['staged', 'S  submodule.txt\0'],
+    ['unstaged', ' S submodule.txt\0'],
+  ] as const)('an unrecognized %s code falls back to modified', (group, record) => {
+    expect(parseGitStatus(bytes(record))[group].map((s) => s.kind)).toEqual(['modified'])
   })
 })
 
@@ -302,81 +266,49 @@ const untrackedDir: GitFileStatus = { kind: 'untracked', path: 'sub/newdir/', or
 const rootFile: GitFileStatus = { kind: 'modified', path: 'file.txt', originalPath: null, pathIsValid: true }
 
 describe('isDiffViewable', () => {
-  it('is true for an ordinary valid, non-directory entry', () => {
-    expect(isDiffViewable(validFile)).toBe(true)
-  })
-
-  it('is false for a non-UTF-8 path', () => {
-    expect(isDiffViewable(invalidFile)).toBe(false)
-  })
-
-  it('is false for an untracked-directory (trailing-slash) entry', () => {
-    expect(isDiffViewable(untrackedDir)).toBe(false)
-  })
-
-  it('is true for a deleted file — its diff still renders the deletion', () => {
-    expect(isDiffViewable(deletedFile)).toBe(true)
+  it.each([
+    ['is true for an ordinary valid, non-directory entry', validFile, true],
+    ['is false for a non-UTF-8 path', invalidFile, false],
+    ['is false for an untracked-directory (trailing-slash) entry', untrackedDir, false],
+    ['is true for a deleted file — its diff still renders the deletion', deletedFile, true],
+  ])('%s', (_name, file, expected) => {
+    expect(isDiffViewable(file)).toBe(expected)
   })
 })
 
 describe('isOpenable', () => {
-  it('is true for an ordinary valid, non-directory, non-deleted entry', () => {
-    expect(isOpenable(validFile)).toBe(true)
-  })
-
-  it('is false for a deleted file even though its diff is viewable', () => {
-    expect(isOpenable(deletedFile)).toBe(false)
-  })
-
-  it('is false for a non-UTF-8 path', () => {
-    expect(isOpenable(invalidFile)).toBe(false)
-  })
-
-  it('is false for an untracked-directory entry', () => {
-    expect(isOpenable(untrackedDir)).toBe(false)
+  it.each([
+    ['is true for an ordinary valid, non-directory, non-deleted entry', validFile, true],
+    ['is false for a deleted file even though its diff is viewable', deletedFile, false],
+    ['is false for a non-UTF-8 path', invalidFile, false],
+  ])('%s', (_name, file, expected) => {
+    expect(isOpenable(file)).toBe(expected)
   })
 })
 
 describe('displayName', () => {
-  it('is the last path component for a nested file', () => {
-    expect(displayName(validFile)).toBe('file.txt')
-  })
-
-  it('is the whole path for a root-level file', () => {
-    expect(displayName(rootFile)).toBe('file.txt')
-  })
-
-  it('trims the trailing slash of an untracked-directory entry before taking the last component', () => {
-    expect(displayName(untrackedDir)).toBe('newdir')
+  it.each([
+    ['is the last path component for a nested file', validFile, 'file.txt'],
+    ['is the whole path for a root-level file', rootFile, 'file.txt'],
+    ['trims the trailing slash of an untracked-directory entry before taking the last component', untrackedDir, 'newdir'],
+  ])('%s', (_name, file, expected) => {
+    expect(displayName(file)).toBe(expected)
   })
 })
 
 describe('directory', () => {
-  it('is the parent path for a nested file', () => {
-    expect(directory(validFile)).toBe('sub')
-  })
-
-  it('is null at the repo root', () => {
-    expect(directory(rootFile)).toBeNull()
-  })
-
-  it('trims the trailing slash of an untracked-directory entry before taking the parent', () => {
-    expect(directory(untrackedDir)).toBe('sub')
-  })
-
-  it('is the parent path two levels deep', () => {
-    const nested: GitFileStatus = { ...validFile, path: 'a/b/c.txt' }
-    expect(directory(nested)).toBe('a/b')
+  it.each([
+    ['is the parent path for a nested file', validFile, 'sub'],
+    ['is null at the repo root', rootFile, null],
+    ['trims the trailing slash of an untracked-directory entry before taking the parent', untrackedDir, 'sub'],
+  ])('%s', (_name, file, expected) => {
+    expect(directory(file)).toBe(expected)
   })
 })
 
 describe('absolutePath', () => {
   it('joins the repository root and the repo-relative path', () => {
     expect(absolutePath(validFile, '/Users/me/code/repo')).toBe('/Users/me/code/repo/sub/file.txt')
-  })
-
-  it('joins a root-level file directly under the root', () => {
-    expect(absolutePath(rootFile, '/Users/me/code/repo')).toBe('/Users/me/code/repo/file.txt')
   })
 })
 

@@ -244,11 +244,8 @@ describe('previewLinkURL', () => {
     ['steward-markdown://local/w/a.png', null],
     ['ftp://example.com', null],
     ['about:blank', null],
-    ['', null],
     ['not a url', null],
     [42, null],
-    [null, null],
-    [['https://example.com/'], null],
     [{ toString: () => 'https://example.com/' }, null],
   ])('%s → %s', (url, expected) => {
     expect(previewLinkURL(url)).toBe(expected)

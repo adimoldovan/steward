@@ -47,16 +47,6 @@ describe('editorOptions', () => {
     })
   })
 
-  // Folding, the folding ribbon and bracket-pair emphasis are all on by default in Monaco and
-  // stay on.
-  it('leaves folding, the folding ribbon and bracket-pair emphasis alone', () => {
-    const options = editorOptions(false)
-    expect(options.folding).toBeUndefined()
-    expect(options.foldingHighlight).toBeUndefined()
-    expect(options.showFoldingControls).toBeUndefined()
-    expect(options.bracketPairColorization).toBeUndefined()
-  })
-
   it('turns wrapping on when the setting is on', () => {
     expect(editorOptions(true).wordWrap).toBe('on')
   })

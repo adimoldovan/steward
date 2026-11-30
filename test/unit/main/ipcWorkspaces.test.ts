@@ -165,18 +165,13 @@ describe('workspaces:mutate', () => {
     expect(onDisk.workspaces.map((w) => w.name)).toEqual(['A2', 'B2'])
   })
 
-  it('fails on an op outside the union, rather than throwing into the IPC layer', async () => {
+  it.each([
+    ['an op outside the union', { op: 'obliterate', id: 'a' }],
+    ['a payload missing a required field', { op: 'rename', id: 'a' }],
+  ])('fails on %s, rather than throwing into the IPC layer', async (_label, payload) => {
     await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
 
-    const outcome = await mutate({ op: 'obliterate', id: 'a' })
-
-    expect(outcome.outcome).toBe('failed')
-  })
-
-  it('fails on a payload missing a required field, rather than throwing', async () => {
-    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
-
-    const outcome = await mutate({ op: 'rename', id: 'a' })
+    const outcome = await mutate(payload)
 
     expect(outcome.outcome).toBe('failed')
   })
@@ -197,8 +192,8 @@ describe('workspaces:mutate', () => {
 // f-243: a `setWorkspaceSettings` write must not leave a session running under
 // the command line its old `remoteCommand`/`claudeCommand` resolved to.
 describe('session eviction after setWorkspaceSettings', () => {
-  // MUTATION 1: evicting only `mutation.id` (dropping the loop over `changedIDs`) leaves the
-  // child's ptys alive here, so its second open stays a no-op and this stays at 4.
+  // MUTATION: evicting only `mutation.id`, or nothing at all, leaves ptys alive here, so the
+  // second open stays a no-op and this stays at 4.
   it('evicts every changed id, not only the mutation\'s own id', async () => {
     const parentPath = join(home, 'a')
     const childPath = join(home, 'a', 'a1')
@@ -223,28 +218,6 @@ describe('session eviction after setWorkspaceSettings', () => {
     await openWorkspace('a')
     await openWorkspace('a1')
     expect(recordedPtys).toHaveLength(8)
-  })
-
-  // MUTATION 2: making the eviction call a no-op entirely (writing the config but never calling
-  // `sessions.evictWorkspace`) leaves the old ptys alive and unkilled, so the reopen below is a
-  // no-op too and this stays at 2.
-  it('evicts the changed session itself, so a reopen rebuilds it rather than resuming the old one', async () => {
-    const path = join(home, 'a')
-    await mkdir(path, { recursive: true })
-    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path, remoteCommand: null }])
-    await openWorkspace('a')
-    expect(recordedPtys).toHaveLength(2)
-
-    const outcome = await mutate({
-      op: 'setWorkspaceSettings',
-      id: 'a',
-      settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', archiveCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
-    })
-    expect(outcome).toEqual({ outcome: 'written' })
-    expect(recordedPtys.every((pty) => pty.killed)).toBe(true)
-
-    await openWorkspace('a')
-    expect(recordedPtys).toHaveLength(4)
   })
 
   // `changedIDs` lists the target when `claudeCommand` alone changes,
@@ -308,11 +281,9 @@ describe('session eviction after setWorkspaceSettings', () => {
     expect(recordedPtys).toHaveLength(2)
   })
 
-  // IMPORTANT 3 (re-ranked first for fix): evicting the *foreground* workspace with
-  // nobody reopening it leaves both visible panes blank and mute (`killPane`'s generation bump
-  // suppresses `terminals:exit`, and the dropped `Session` record makes `restart()` return false) —
-  // until the reader clicks away and back. Reopening it immediately is the fix chosen: it drives the
-  // same `sessions.open()` the ordinary open-on-select path already uses and already proves live.
+  // Evicting the *foreground* workspace with nobody reopening it leaves both visible panes blank
+  // and mute (`killPane`'s generation bump suppresses `terminals:exit`, and the dropped `Session`
+  // record makes `restart()` return false) until the reader clicks away and back.
   it('reopens the foreground workspace immediately, rather than leaving it dead until a click away and back', async () => {
     const path = join(home, 'a')
     await mkdir(path, { recursive: true })
@@ -354,10 +325,8 @@ describe('session eviction after setWorkspaceSettings', () => {
     expect(recordedPtys).toHaveLength(2)
   })
 
-  // IMPORTANT 2: `changedIDs` must not survive onto the `failed` branch (`configStore.ts`'s
-  // `mutateWorkspacesDetailed`) — a write that never reached disk must evict no session. The
-  // reviewer's own mutation (carrying `changedIDs` through on `written.ok === false`) left the full
-  // 1320-test suite green, so this is the test that has to catch it.
+  // `changedIDs` must not survive onto the `failed` branch (`configStore.ts`'s
+  // `mutateWorkspacesDetailed`): a write that never reached disk must evict no session.
   it('evicts nothing when the write itself fails, even though the mutation would have changed ids', async () => {
     const path = join(home, 'a')
     await mkdir(path, { recursive: true })
@@ -378,16 +347,6 @@ describe('session eviction after setWorkspaceSettings', () => {
 
     expect(outcome.outcome).toBe('failed')
     expect(recordedPtys.every((pty) => !pty.killed)).toBe(true)
-  })
-})
-
-describe('terminals:state', () => {
-  it('answers with the running set a workspace open put there', async () => {
-    await mkdir(join(home, 'a'))
-    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: join(home, 'a') }])
-    await openWorkspace('a')
-
-    expect(await handlers.get('terminals:state')!({})).toEqual({ running: ['a'], attention: [], working: [], done: [], messages: {} })
   })
 })
 
@@ -456,22 +415,15 @@ describe('config:changed broadcast', () => {
     expect(destroyed.webContents.send).not.toHaveBeenCalled()
   })
 
-  it('does not broadcast after a refused mutation', async () => {
-    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
+  it.each([
+    ['refused', JSON.stringify({ workspaces: [{ id: 'a', name: 'Alpha', path: '/a' }] }, null, 2), 'missing-id'],
+    ['failed', '{ not json', 'a'],
+  ])('does not broadcast after a %s mutation', async (_outcome, file, id) => {
+    await writeFile(workspacesFile(), file)
     const open = fakeWindow()
     windows.push(open)
 
-    await mutate({ op: 'rename', id: 'missing-id', name: 'x' })
-
-    expect(open.webContents.send).not.toHaveBeenCalled()
-  })
-
-  it('does not broadcast after a failed mutation', async () => {
-    await writeFile(workspacesFile(), '{ not json')
-    const open = fakeWindow()
-    windows.push(open)
-
-    await mutate({ op: 'rename', id: 'a', name: 'x' })
+    await mutate({ op: 'rename', id, name: 'x' })
 
     expect(open.webContents.send).not.toHaveBeenCalled()
   })

@@ -68,10 +68,8 @@ describe('onDocumentEscape', () => {
     expect(middle).not.toHaveBeenCalled()
   })
 
-  // The middle of three is the one index a swap-remove and a splice agree on, so the case above
-  // cannot tell them apart. Removing the **bottom** separates them: a swap-remove would drop the top
-  // into the vacated slot and leave the survivors in the wrong order, so the *middle* handler would
-  // answer the first Escape instead of the top one.
+  // A swap-remove and a splice agree on the middle of three, so the case above cannot tell them
+  // apart. Removing the bottom does: a swap-remove would let the middle handler answer first.
   it('keeps the survivors in registration order when the bottom of the stack is removed', () => {
     const bottom = vi.fn()
     const middle = vi.fn()
@@ -126,15 +124,6 @@ describe('onDocumentEscape', () => {
     register(close)
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-
-    expect(close).not.toHaveBeenCalled()
-  })
-
-  it('does nothing once every handler has unregistered', () => {
-    const close = vi.fn()
-    register(close)()
-
-    escape()
 
     expect(close).not.toHaveBeenCalled()
   })

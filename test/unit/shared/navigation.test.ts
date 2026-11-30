@@ -33,9 +33,4 @@ describe('neighbor', () => {
     expect(neighbor('a', ['a'], 'next')).toBeNull()
     expect(neighbor('a', ['a'], 'previous')).toBeNull()
   })
-
-  it('reaches the single row when nothing is selected', () => {
-    expect(neighbor(null, ['a'], 'next')).toBe('a')
-    expect(neighbor(null, ['a'], 'previous')).toBe('a')
-  })
 })

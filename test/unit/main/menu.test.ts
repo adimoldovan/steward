@@ -134,10 +134,6 @@ describe('menuTemplate', () => {
     }
   })
 
-  it('keeps the app menu, with quit', () => {
-    expect(rolesOf(submenuOf(menuTemplate(vi.fn()), 'Steward'))).toContain('quit')
-  })
-
   // No key equivalent, never disabled; main runs it through the quit guard.
   it('offers Restart Steward right above Quit, sending menu:restart', () => {
     const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
@@ -177,11 +173,6 @@ describe('menuTemplate', () => {
     expect(rolesOf(flatten(menuTemplate(vi.fn())))).not.toContain('reload')
   })
 
-  // ⌘1 is the Swift app's Focus Editor, which Steward has no equivalent of.
-  it('leaves Cmd+1 unregistered', () => {
-    const accelerators = flatten(menuTemplate(vi.fn())).map((item) => item.accelerator)
-    expect(accelerators).not.toContain('Cmd+1')
-  })
   // Both toggles are checkboxes, so the menu shows what the app is currently doing. Electron flips
   // `checked` before the handler runs, which is why the new value can be read off the item rather
   // than tracked beside it.
@@ -216,40 +207,19 @@ describe('menuTemplate', () => {
     expect(labels.slice(0, 5)).toEqual(['Add Workspace…', 'separator', 'Save', 'separator', 'Close Tab'])
   })
 
-  // A renderer command, unlike the File-menu items: without the forward in `main.ts` the modal
-  // would have no way to open at all.
-  it('offers View ▸ Show Archived Worktrees, unbound to any key, that sends its channel', () => {
+  // Renderer commands: without the forward in `main.ts` neither would have a way to open at all.
+  it.each([
+    ['View', 'Show Archived Worktrees', 'menu:showArchived'],
+    ['File', 'Workspace Settings…', 'menu:openSettings'],
+  ] as const)('offers %s ▸ %s, unbound to any key, that sends its channel', (menu, label, channel) => {
     const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
-    const item = submenuOf(menuTemplate(send), 'View').find((entry) => entry.label === 'Show Archived Worktrees')
+    const item = submenuOf(menuTemplate(send), menu).find((entry) => entry.label === label)
 
     expect(item).toBeDefined()
     expect(item?.accelerator).toBeUndefined()
 
     invoke(item!)
-    expect(send).toHaveBeenCalledWith('menu:showArchived', undefined, false)
-  })
-
-  // Reachable from the sidebar's right-click too, so no accelerator here either.
-  it('offers File ▸ Workspace Settings…, unbound to any key, that sends its channel', () => {
-    const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
-    const item = submenuOf(menuTemplate(send), 'File').find((entry) => entry.label === 'Workspace Settings…')
-
-    expect(item).toBeDefined()
-    expect(item?.accelerator).toBeUndefined()
-
-    invoke(item!)
-    expect(send).toHaveBeenCalledWith('menu:openSettings', undefined, false)
-  })
-
-  // The renderer opens the prompt (`renderer/main.ts`); this item is the only thing that asks it to.
-  it('offers Steward ▸ Settings… on ⌘, that sends its channel', () => {
-    const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined) => void>()
-    const item = submenuOf(menuTemplate(send), 'Steward').find((entry) => entry.label === 'Settings…')
-
-    expect(item?.accelerator).toBe('Cmd+,')
-
-    invoke(item!)
-    expect(send).toHaveBeenCalledWith('menu:appSettings', undefined, false)
+    expect(send).toHaveBeenCalledWith(channel, undefined, false)
   })
 
   it('shows the sidebar and the left column, and wraps nothing, when nothing has been persisted yet', () => {

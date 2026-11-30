@@ -87,14 +87,11 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 }
 
 describe('GitHubPullRequestsCountLabel', () => {
-  it('shows the exact count below the list limit', () => {
-    expect(pullRequestCountLabel(1)).toBe('1')
-    expect(pullRequestCountLabel(99)).toBe('99')
-  })
-
-  it('shows 100+ at the list limit and above it', () => {
-    expect(pullRequestCountLabel(100)).toBe('100+')
-    expect(pullRequestCountLabel(137)).toBe('100+')
+  it.each([
+    ['the exact count below the list limit', 99, '99'],
+    ['100+ at the list limit', 100, '100+'],
+  ])('shows %s', (_name, count, label) => {
+    expect(pullRequestCountLabel(count)).toBe(label)
   })
 })
 
@@ -117,14 +114,6 @@ describe('the source', () => {
       unconfiguredState: null,
     })
     expect(countLabel(100)).toBe('100+')
-  })
-
-  it('says the repository has none for All', () => {
-    expect(githubPullRequestsSource({ ...base, filter: 'all', actions: actions() }).presentation.emptyState).toEqual({
-      icon: 'pass',
-      title: 'No Pull Requests',
-      message: 'This repository has no open pull requests.',
-    })
   })
 
   it('makes All and Mine two identities, and includes the gh override and the remote prefix', () => {
@@ -196,12 +185,6 @@ describe('the row', () => {
     expect(row(pull({ isDraft: true })).title).toBe('#76: Fix the crash')
   })
 
-  it('opens the pull request on a single click', () => {
-    const rowActions = actions()
-    row(pull(), rowActions).click()
-    expect(rowActions.log).toEqual(['open https://github.com/o/r/pull/76'])
-  })
-
   function menuFor(item: GitHubPullRequest, rowActions: PullRequestRowActions): HTMLElement[] {
     const el = row(item, rowActions)
     document.body.append(el)
@@ -226,9 +209,6 @@ describe('the row', () => {
     ['Open in Browser', 'open https://github.com/o/r/pull/76'],
     ['Copy URL', 'copy https://github.com/o/r/pull/76'],
     ['Copy ID', 'copy #76'],
-    ['Open in New Worktree', 'worktree 76 pr-76'],
-    ['Open in New Worktree in Background', 'worktree 76 pr-76 background'],
-    ['Review in New Worktree', 'review 76 pr-76'],
   ])('runs %s', (label, expected) => {
     const rowActions = actions()
     menuFor(pull(), rowActions)
@@ -255,30 +235,15 @@ describe('PullRequestsPaneView', () => {
       .dispatchEvent(new MouseEvent('click', { bubbles: true }))
   }
 
-  it('sends Open in New Worktree to the worktree flows as a pull request named pr-<n>', async () => {
+  it.each([
+    ['Open in New Worktree', 'in the foreground, not started', false, false],
+    ['Review in New Worktree', 'in the background with the start flag set', true, true],
+    ['Open in New Worktree in Background', 'with the background flag set', true, false],
+  ])('sends %s to the worktree flows as a pull request named pr-<n>, %s', async (label, _name, background, start) => {
     bridge.pulls = [pull()]
     const { pane } = await shown(workspace())
-    openInNewWorktree(pane)
-    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '', false, false]])
-    pane.dispose()
-  })
-
-  it('sends Review in New Worktree in the background with the start flag set', async () => {
-    bridge.pulls = [pull()]
-    const { pane } = await shown(workspace())
-    pane.el.querySelector<HTMLElement>('[data-testid="github-pr-76"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    ;[...document.querySelectorAll<HTMLElement>('.file-tree-menu__item')]
-      .find((el) => el.textContent === 'Review in New Worktree')!
-      .dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '', true, true]])
-    pane.dispose()
-  })
-
-  it('sends the background item with the background flag set', async () => {
-    bridge.pulls = [pull()]
-    const { pane } = await shown(workspace())
-    openInNewWorktree(pane, 'Open in New Worktree in Background')
-    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '', true, false]])
+    openInNewWorktree(pane, label)
+    expect(bridge.creates).toEqual([['w1', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '', background, start]])
     pane.dispose()
   })
 

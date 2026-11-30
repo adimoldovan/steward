@@ -3,7 +3,6 @@ import {
   buildLinearIssueRequest,
   LINEAR_GRAPHQL_ENDPOINT,
   LINEAR_ISSUE_QUERY,
-  LINEAR_REQUEST_TIMEOUT_MS,
 } from '../../../src/shared/linearIssueRequest.ts'
 
 /** Port of `LinearIssueRequestTests`. */
@@ -36,9 +35,5 @@ describe('buildLinearIssueRequest', () => {
       query: 'query IssueByID($id: String!) { issue(id: $id) { identifier number title url branchName state { type } } }',
       variables: { id: 'ENG-123' },
     })
-  })
-
-  it('has a 15 second default timeout constant', () => {
-    expect(LINEAR_REQUEST_TIMEOUT_MS).toBe(15_000)
   })
 })

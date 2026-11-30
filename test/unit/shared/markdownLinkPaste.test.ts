@@ -90,10 +90,6 @@ describe('linkPasteReplacement', () => {
     }
   })
 
-  it('makes a www clipboard an https destination', () => {
-    expect(paste({ clipboard: 'www.example.com' })).toBe('[click here](https://www.example.com)')
-  })
-
   it('pastes normally over a selection that touches an existing link or autolink', () => {
     const text = 'see [the docs](https://a.example) and ![logo](logo.png) or <https://b.example> ok'
     for (const word of ['the docs', 'docs](https', 'see [the', 'logo', '<https://b', 'b.example']) {

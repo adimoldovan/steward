@@ -119,13 +119,9 @@ describe('TerminalPaneView', () => {
   })
 
   /**
-   * The resize after a replay is what makes Claude Code redraw a screen the replay got wrong, but
-   * the kernel sends SIGWINCH only on a change, and a re-selected pane is usually the size it was.
-   * The restore waits, because Node reads the size late and two back-to-back resizes look like none.
-   * The second case is the control: with nothing replayed there is nothing to repair. A fit inside
-   * the shrink, as the ResizeObserver's first one can be, must not restore early, the restore must
-   * send the size the pane has by then rather than the one it had at the shrink, and the fit after
-   * the timer checks the shrink happens once, not on every later fit.
+   * Claude Code redraws only on SIGWINCH, which the kernel sends only on a size change, so a replay
+   * shrinks the pane by one row and restores it after a wait. The second row is the control. A fit
+   * inside the shrink must not restore early, and the shrink happens once, not on every later fit.
    */
   it.each([
     ['repaints through another size after a replay', 'scrollback\r\n', [23], [23], [23, 30], [23, 30, 30]],
@@ -338,12 +334,8 @@ describe('TerminalPaneView', () => {
   })
 
   /**
-   * Copy on selection. The guard matters more than the copy: clearing a selection fires the same
-   * event with nothing selected, and copying that would wipe the clipboard on a stray click.
-   *
-   * Driven through the listener the constructor actually registers — captured off
-   * `onSelectionChange` rather than exposed by a test-only method — so a pane that stopped
-   * subscribing would fail these, not pass them.
+   * Clearing a selection fires the same event with nothing selected, and copying that would wipe
+   * the clipboard on a stray click. Driven through the listener the constructor registers.
    */
   describe('copy on selection', () => {
     const original = Object.getOwnPropertyDescriptor(Terminal.prototype, 'onSelectionChange')

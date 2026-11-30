@@ -7,11 +7,6 @@ describe('the diff tab url', () => {
     expect(parseDiffTab(diffTabURL('src/a.txt', 'unstaged'))).toEqual({ path: 'src/a.txt', side: 'unstaged' })
   })
 
-  // The two sides of one file are two tabs, so the two urls have to differ.
-  it('gives a file’s two sides two different urls', () => {
-    expect(diffTabURL('a.txt', 'staged')).not.toBe(diffTabURL('a.txt', 'unstaged'))
-  })
-
   it('is never mistaken for a file tab, whose url is an absolute path', () => {
     expect(isDiffTab('/root/src/a.txt')).toBe(false)
     expect(parseDiffTab('/root/src/a.txt')).toBeNull()

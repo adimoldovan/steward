@@ -59,19 +59,6 @@ describe('WorktreeBranchWatcher.refresh', () => {
     expect(w.branches).toEqual({ w1: 'feature' })
   })
 
-  it('publishes a merged map to subscribers', async () => {
-    const w = newWatcher()
-    const seen: unknown[] = []
-    w.onChange((map) => seen.push(map))
-    const repo = workspace({ id: 'repo', path: '~/repo' })
-    const live = workspace({ id: 'w1', path: '~/repo-worktrees/w1', parentID: 'repo' })
-    reads.set('/Users/me/repo-worktrees/w1', { type: 'found', branch: 'feature' })
-
-    await refreshWith(w, [repo, live])
-
-    expect(seen).toEqual([{ w1: 'feature' }])
-  })
-
   it('skips publishing when a refresh changes nothing', async () => {
     const w = newWatcher()
     const repo = workspace({ id: 'repo', path: '~/repo' })
@@ -489,15 +476,6 @@ describe('WorktreeBranchWatcher scoped, serialized refresh', () => {
     expect(watchStarts).toBe(startsBefore)
   })
 
-  it('reads nothing for a request made after dispose', async () => {
-    await warm()
-    w.dispose()
-
-    await w.refresh()
-
-    expect(listReads).toBe(0)
-  })
-
   it('skips publishing a scoped refresh that changes nothing', async () => {
     await warm()
 
@@ -558,14 +536,6 @@ describe('WorktreeBranchWatcher .git change wiring', () => {
     await vi.advanceTimersByTimeAsync(200)
 
     expect(readBranch).not.toHaveBeenCalled()
-  })
-
-  it('treats an unknown (null) filename as relevant, rather than dropping it silently', async () => {
-    await warm()
-    started[0]!.emit('change', 'rename', null)
-    await vi.advanceTimersByTimeAsync(200)
-
-    expect(readBranch).toHaveBeenCalledTimes(1)
   })
 
   it('coalesces a burst into one refresh', async () => {

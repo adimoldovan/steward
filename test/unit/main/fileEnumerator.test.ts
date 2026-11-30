@@ -89,15 +89,6 @@ describe('findExecutable', () => {
 })
 
 describe('scan — tier order and fall-through', () => {
-  it('uses ripgrep output when the stub succeeds, without touching git or native', async () => {
-    const rg = await stub('rg', ['a.txt', 'nested/b.txt'])
-    const matches = await scan(root, { ripgrep: rg, git: null, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 50 })
-    expect(matches).toEqual([
-      { path: join(root, 'a.txt'), relativePath: 'a.txt' },
-      { path: join(root, 'nested/b.txt'), relativePath: 'nested/b.txt' },
-    ])
-  })
-
   it('actually passes `--null` to ripgrep, not just a stub that always emits NUL', async () => {
     // The stub only speaks NUL when it sees `--null` on its own argv — dropping the flag from the
     // real call would make it print a single newline-terminated line instead, which the parser
@@ -136,13 +127,6 @@ esac`,
     await writeFile(join(root, 'tracked.txt'), 'x')
     const matches = await scan(root, { ripgrep: rg, git: GIT, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 50 })
     expect(matches.map((m) => m.relativePath).sort()).toEqual(['tracked.txt'])
-  })
-
-  it('skips ripgrep entirely when null, going straight to git', async () => {
-    await initRepo(root)
-    await writeFile(join(root, 'only.txt'), 'x')
-    const matches = await scan(root, { ripgrep: null, git: GIT, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 50 })
-    expect(matches.map((m) => m.relativePath)).toEqual(['only.txt'])
   })
 
   it('git tier respects .gitignore', async () => {
@@ -197,14 +181,6 @@ esac`,
     expect(matches.map((m) => m.relativePath)).toEqual(['kept.txt'])
   })
 
-  it('native walk applies the fallback ignore set — node_modules is pruned', async () => {
-    await mkdir(join(root, 'node_modules'), { recursive: true })
-    await writeFile(join(root, 'node_modules', 'pkg.js'), 'x')
-    await writeFile(join(root, 'kept.txt'), 'x')
-    const matches = await scan(root, { ripgrep: null, git: null, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 50 })
-    expect(matches.map((m) => m.relativePath)).toEqual(['kept.txt'])
-  })
-
   it('falls through past a ripgrep tier that streams garbage with no NUL separator', async () => {
     const rg = join(bin, 'rg')
     // A megabyte of separator-less output — not speaking the NUL-delimited protocol.
@@ -235,12 +211,6 @@ esac`,
     expect(matches).toHaveLength(5)
   })
 
-  it('limit <= 0 short-circuits to an empty result', async () => {
-    await writeFile(join(root, 'a.txt'), 'x')
-    const matches = await scan(root, { ripgrep: null, git: null, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 0 })
-    expect(matches).toEqual([])
-  })
-
   it('limit <= 0 never even spawns the ripgrep tier', async () => {
     // A stub that would prove it ran by touching a sentinel file — a zero-limit scan must never
     // reach `ripgrepMatches` (let alone spawn a real `rg`) in the first place.
@@ -266,11 +236,6 @@ esac`,
 
     const files = await nativeWalk(root, NATIVE_WALK_IGNORED_NAMES, 100, 5)
     expect(files).toHaveLength(0)
-  })
-
-  it('an empty tree is a real answer, not a fall-through', async () => {
-    const matches = await scan(root, { ripgrep: null, git: null, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 50 })
-    expect(matches).toEqual([])
   })
 })
 

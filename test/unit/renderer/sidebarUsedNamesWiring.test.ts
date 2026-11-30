@@ -1,16 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-/**
- * The sheet's own `loadUsedNames` type (`NewWorktreeSheetOptions`) is
- * `() => Promise<UsedNames>`, so `null` — "could not tell" — has a legal place to go, with no
- * promise that never settles standing in for it. That type is gated by `newWorktreeSheet.test.ts`;
- * what's missing is proof the *production* call site actually hands the sheet that value, rather
- * than collapsing it into an asserted-empty `Set` before the sheet ever sees it. Proven by mocking
- * `openNewWorktreeSheet` itself, capturing the `loadUsedNames` the sidebar passes it, and calling
- * that function directly — the naive `.then((n) => new Set(n ?? []))` adapter this guards against
- * left every other test in the suite green (it round-trips through `classifyWorktreeName`, which
- * cannot tell `null` from an empty `Set` apart).
- */
+// Mocks `openNewWorktreeSheet` to capture the options the sidebar's production call site passes.
+// A `.then((n) => new Set(n ?? []))` adapter there would turn `null` ("could not tell") into an
+// empty set, and no other test can tell the two apart.
 const { openSpy } = vi.hoisted(() => ({ openSpy: vi.fn((_options: unknown) => () => {}) }))
 vi.mock('../../../src/renderer/newWorktreeSheet.ts', () => ({ openNewWorktreeSheet: openSpy }))
 
@@ -19,6 +11,7 @@ import { SidebarView } from '../../../src/renderer/sidebar.ts'
 import type { NewWorktreeSheetOptions } from '../../../src/renderer/newWorktreeSheet.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { stubStewardApi } from '../helpers/stewardApi.ts'
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -56,141 +49,19 @@ interface Extra {
 }
 
 function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): StewardApi {
-  return {
-    versions: { electron: '1', node: '1', chrome: '1' },
-    home: '/Users/test',
-    dialog: {
-      chooseFolder: () => Promise.resolve(null),
-      chooseTextFile: () => Promise.resolve(null),
-    },
+  return stubStewardApi({
     workspaces: {
       read: () => Promise.resolve({ ok: true, workspaces: [workspace(extra.workspace)] }),
       gitRepos: () => Promise.resolve(extra.gitRepos ?? []),
-      logos: () => Promise.resolve({}),
-      branches: () => Promise.resolve({}),
-      onBranchesChanged: () => () => {},
-      pullRequests: () => Promise.resolve({}),
-      onPullRequestsChanged: () => () => {},
-      ciPolls: () => Promise.resolve({}),
-      onCIPollsChanged: () => () => {},
-      viewerLogins: () => Promise.resolve({}),
-      onViewerLoginsChanged: () => () => {},
-      recheckPullRequest: () => Promise.resolve(),
-      activated: () => {},
-      add: () => {},
-      onAutoPullChanged: () => () => {},
-      mutate: () => Promise.resolve({ outcome: 'refused' }),
-      remove: () => Promise.resolve({ outcome: 'refused' } as const),
-      onEvicted: () => () => {},
-      onSelect: () => () => {},
-      onChanged: () => () => {},
     },
     worktrees: {
-      create: extra.create ?? (() => Promise.resolve(null)),
-      quickCreate: () => Promise.resolve(null),
-      rename: () => Promise.resolve(null),
       usedNames,
-      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
-      archive: () => Promise.resolve(null),
-      commitArchive: () => Promise.resolve(null),
-      delete: () => Promise.resolve(null),
-      advanceDirtyArchive: () => {},
-      dismissError: () => {},
-      onStateChanged: extra.onStateChanged ?? (() => () => {}),
+      ...(extra.create && { create: extra.create }),
+      ...(extra.onStateChanged && { onStateChanged: extra.onStateChanged }),
     },
-    uiState: {
-      collapsedGroups: () => Promise.resolve([]),
-      setCollapsedGroups: () => Promise.resolve(),
-      foldedWorktrees: () => Promise.resolve([]),
-      setFoldedWorktrees: () => Promise.resolve(),
-      splitRatio: () => Promise.resolve(0.5),
-      sidebarWidth: () => Promise.resolve(260),
-      setSidebarWidth: () => Promise.resolve(),
-      markdownPreviewRatio: () => Promise.resolve(0.5),
-      setMarkdownPreviewRatio: () => Promise.resolve(),
-      setSplitRatio: () => Promise.resolve(),
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
-      setStartCommands: () => Promise.resolve(),
-      tasksFolder: () => Promise.resolve(''),
-      setTasksFolder: () => Promise.resolve(null),
-      defaultClaudeCommand: () => Promise.resolve('claude'),
-      setDefaultClaudeCommand: () => Promise.resolve(),
-      wordWrap: () => Promise.resolve(false),
-      setWordWrap: () => Promise.resolve(),
-      fileTreeVisible: () => Promise.resolve(true),
-      setFileTreeVisible: () => Promise.resolve(),
-      sidebarVisible: () => Promise.resolve(true),
-      setSidebarVisible: () => Promise.resolve(),
-      columnRatios: () => Promise.resolve(null),
-      setColumnRatios: () => {},
-      openFiles: () => Promise.resolve(null),
-      setOpenFiles: () => {},
-    },
-    menu: { on: () => () => {} },
-    terminals: {
-      domRenderer: false,
-      open: () => Promise.resolve(),
-      attach: () => Promise.resolve({ buffered: '', alive: false }),
-      detach: () => {},
-      write: () => {},
-      writeBinary: () => {},
-      typed: () => {},
-      resize: () => {},
-      restart: () => Promise.resolve(true),
-      setForeground: () => {},
-      stop: () => {},
-      onData: () => () => {},
-      onExit: () => () => {},
-      state: () => Promise.resolve({ running: [], attention: [], working: [], done: [], messages: {} }),
-      onState: () => () => {},
-    },
-    files: {
-      list: () => Promise.resolve({ kind: 'ok', entries: [] }),
-      enumerate: () => Promise.resolve([]),
-      read: () => Promise.resolve({ kind: 'denied' }),
-      pathKind: () => Promise.resolve('missing'),
-      bytes: () => Promise.resolve(null),
-      write: () => Promise.resolve({ outcome: 'denied' }),
-      create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      move: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      trash: () => Promise.resolve('not implemented'),
-      watch: () => {},
-      unwatch: () => {},
-      reveal: () => {},
-      onChanged: () => () => {},
-    },
-    git: {
-      status: () =>
-        Promise.resolve({
-          repositoryRoot: null,
-          branch: { type: 'unknown' as const },
-          aheadCount: 0,
-          behindCount: 0,
-          staged: [],
-          unstaged: [],
-          statusUnreadable: false,
-        }),
-      stage: () => Promise.resolve({ ok: true as const }),
-      unstage: () => Promise.resolve({ ok: true as const }),
-      discard: () => Promise.resolve({ ok: true as const }),
-      diff: () => Promise.resolve({ kind: 'empty' as const }),
-      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null, base: null }),
-      commitFiles: () => Promise.resolve(null),
-      commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
-      fetch: () => Promise.resolve({ ok: true as const }),
-      pull: () => Promise.resolve({ ok: true as const }),
-      push: () => Promise.resolve({ ok: true as const }),
-    },
-    browser: { routePullRequestLinks: () => {} },
-    external: { openInVSCode: () => {}, openInITerm: () => {}, openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: () => {} },
-    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {}, ...extra.remoteLists },
-    tasks: { list: () => Promise.resolve([]), add: () => Promise.resolve(null), update: () => Promise.resolve(null), delete: () => Promise.resolve(false) },
-    linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null), ...extra.linear },
-    myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
-    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {}, updateInstalled: () => Promise.resolve(false), onUpdateInstalled: () => () => {}, restart: () => {} },
-    activity: { log: () => Promise.resolve(null), onRefresh: () => () => {} },
-  }
+    remoteLists: extra.remoteLists ?? {},
+    linear: extra.linear ?? {},
+  })
 }
 
 const stores: GitRepoIDStore[] = []

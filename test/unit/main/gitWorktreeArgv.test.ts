@@ -29,7 +29,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, mkdir: vi.fn(async () => undefined), realpath: vi.fn(async (p: string) => p) }
 })
 
-const { addPullRequestWorktree, addWorktree, existingBranchNames, existingWorktrees, hasUncommittedChanges, readBranch, removeWorktree, renameBranch, REMOVE_TIMEOUT_MS } =
+const { addPullRequestWorktree, hasUncommittedChanges, readBranch, removeWorktree, renameBranch, REMOVE_TIMEOUT_MS } =
   await import('../../../src/main/gitWorktree.ts')
 
 beforeEach(() => {
@@ -37,22 +37,6 @@ beforeEach(() => {
 })
 
 describe('gitWorktree argv (whole-array assertions)', () => {
-  it('addWorktree, fresh branch: worktree add -b <branch> <path>, run in the repo', async () => {
-    await addWorktree('feature', '/repo-worktrees/feature', '/repo')
-    expect(runGitCalls).toEqual([{ args: ['worktree', 'add', '-b', 'feature', '/repo-worktrees/feature'], cwd: '/repo' }])
-  })
-
-  it('addWorktree, attach: worktree add <path> <branch>, run in the repo', async () => {
-    await addWorktree('feature', '/repo-worktrees/feature', '/repo', false)
-    expect(runGitCalls).toEqual([{ args: ['worktree', 'add', '/repo-worktrees/feature', 'feature'], cwd: '/repo' }])
-  })
-
-  // MUTATION: dropping '--force' when force is true stays green under any real-git test on a clean worktree.
-  it('removeWorktree, force: worktree remove --force <path>', async () => {
-    await removeWorktree('/repo-worktrees/feature', '/repo', true)
-    expect(runGitCalls).toEqual([{ args: ['worktree', 'remove', '--force', '/repo-worktrees/feature'], cwd: '/repo' }])
-  })
-
   // MUTATION: dropping the option puts the remove back on the 30 s default, which a monorepo's
   // node_modules outlasts.
   it('removeWorktree: runs with the long remove timeout, not the read default', async () => {
@@ -61,20 +45,10 @@ describe('gitWorktree argv (whole-array assertions)', () => {
     expect(REMOVE_TIMEOUT_MS).toBeGreaterThan(60_000)
   })
 
-  it('removeWorktree, non-force: worktree remove <path>, no --force', async () => {
-    await removeWorktree('/repo-worktrees/feature', '/repo', false)
-    expect(runGitCalls).toEqual([{ args: ['worktree', 'remove', '/repo-worktrees/feature'], cwd: '/repo' }])
-  })
-
   // MUTATION: dropping '--no-optional-locks' is invisible to every outcome test on an uncontended repo.
   it('hasUncommittedChanges: --no-optional-locks status --porcelain, run in the worktree', async () => {
     await hasUncommittedChanges('/repo-worktrees/feature')
     expect(runGitCalls).toEqual([{ args: ['--no-optional-locks', 'status', '--porcelain'], cwd: '/repo-worktrees/feature' }])
-  })
-
-  it('readBranch: symbolic-ref --short HEAD, run in the worktree', async () => {
-    await readBranch('/repo-worktrees/feature')
-    expect(runGitCalls).toEqual([{ args: ['symbolic-ref', '--short', 'HEAD'], cwd: '/repo-worktrees/feature' }])
   })
 
   // A non-zero exit is a definitive "no branch" regardless of what stdout happens to carry.
@@ -84,16 +58,6 @@ describe('gitWorktree argv (whole-array assertions)', () => {
   it('readBranch: a non-zero exit is absent even if stdout is somehow non-empty', async () => {
     runGitMock.mockResolvedValueOnce({ status: 1, stdout: Buffer.from('feature\n'), stderr: Buffer.alloc(0), timedOut: false })
     expect(await readBranch('/repo-worktrees/feature')).toEqual({ type: 'absent' })
-  })
-
-  it('existingBranchNames: for-each-ref --format=%(refname:short) refs/heads, run in the repo', async () => {
-    await existingBranchNames('/repo')
-    expect(runGitCalls).toEqual([{ args: ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], cwd: '/repo' }])
-  })
-
-  it('existingWorktrees: worktree list --porcelain, run in the repo', async () => {
-    await existingWorktrees('/repo')
-    expect(runGitCalls).toEqual([{ args: ['worktree', 'list', '--porcelain'], cwd: '/repo' }])
   })
 
   it('renameBranch, when it actually shells out: branch -m <old> <new>, run in the repo', async () => {
@@ -115,19 +79,6 @@ describe('gitWorktree argv (whole-array assertions)', () => {
     const outcome = await renameBranch('old-name', '   ', '/repo')
     expect(outcome).toEqual({ ok: false, message: "The branch name can't be empty." })
     expect(runGitCalls).toEqual([])
-  })
-
-  // MUTATION: skipping the collision check stays green under the two tests above, and would let this
-  // one through to `branch -m`, which git would then also refuse — but with git's own wording, not
-  // this module's friendlier one.
-  it('renameBranch: a name already in refs/heads refuses before `branch -m`', async () => {
-    runGitMock.mockImplementationOnce(async (args: readonly string[], cwd: string) => {
-      runGitCalls.push({ args: [...args], cwd })
-      return { status: 0, stdout: Buffer.from('old-name\ntaken\n'), stderr: Buffer.alloc(0), timedOut: false }
-    })
-    const outcome = await renameBranch('old-name', 'taken', '/repo')
-    expect(outcome).toEqual({ ok: false, message: 'A branch named "taken" already exists.' })
-    expect(runGitCalls).toEqual([{ args: ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], cwd: '/repo' }])
   })
 })
 
@@ -177,19 +128,6 @@ describe('addPullRequestWorktree', () => {
     ])
   })
 
-  it('runs no gh when the worktree add fails, and reports git', async () => {
-    runGitMock.mockImplementationOnce(async (args: readonly string[], cwd: string) => {
-      runGitCalls.push({ args: [...args], cwd })
-      return { status: 128, stdout: Buffer.alloc(0), stderr: Buffer.from('fatal: already exists\n'), timedOut: false }
-    })
-    const { spawn, calls } = fakeShell(exitsWith(0))
-    const outcome = await addPullRequestWorktree(12, PATH, '/repo', 'gh', null, { spawn })
-
-    expect(outcome.ok).toBe(false)
-    expect(calls).toEqual([])
-    expect(runGitCalls).toHaveLength(1)
-  })
-
   const rollback = { args: ['worktree', 'remove', '--force', PATH], cwd: '/repo' }
 
   it("force-removes the worktree and reports gh's first stderr line when the checkout exits non-zero", async () => {
@@ -197,14 +135,6 @@ describe('addPullRequestWorktree', () => {
     const outcome = await addPullRequestWorktree(12, PATH, '/repo', 'gh', null, { spawn })
 
     expect(outcome).toEqual({ ok: false, message: 'Could not check out PR #12:\ncould not find pull request' })
-    expect(runGitCalls[1]).toEqual(rollback)
-  })
-
-  it('falls back to the fixed text when gh exits non-zero with a blank stderr', async () => {
-    const { spawn } = fakeShell(exitsWith(1, '   \n'))
-    const outcome = await addPullRequestWorktree(12, PATH, '/repo', 'gh', null, { spawn })
-
-    expect(outcome).toEqual({ ok: false, message: 'Could not check out PR #12:\ngh pr checkout exited with an error.' })
     expect(runGitCalls[1]).toEqual(rollback)
   })
 

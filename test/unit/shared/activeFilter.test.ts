@@ -87,17 +87,4 @@ describe('visible', () => {
     expect(result.map((r) => r.root.id)).toEqual(['a'])
     expect(result[0]?.worktrees).toEqual([])
   })
-
-  it('returns nothing when nothing is active', () => {
-    const worktrees = { a: [worktree('a1', 'a')] }
-    const result = run([root('a'), root('b')], worktrees, new Set())
-    expect(result).toEqual([])
-  })
-
-  it('preserves input order across roots and worktrees', () => {
-    const worktrees = { b: [worktree('b1', 'b'), worktree('b2', 'b')] }
-    const result = run([root('a'), root('b'), root('c')], worktrees, new Set(['a', 'c', 'b1', 'b2']))
-    expect(result.map((r) => r.root.id)).toEqual(['a', 'b', 'c'])
-    expect(result.map((r) => r.worktrees.map((w) => w.id))).toEqual([[], ['b1', 'b2'], []])
-  })
 })

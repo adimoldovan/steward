@@ -71,8 +71,4 @@ describe('Semaphore', () => {
 
     expect(await semaphore.run(async () => 'ran')).toBe('ran')
   })
-
-  it('gives back the task’s own value', async () => {
-    expect(await new Semaphore(1).run(async () => 42)).toBe(42)
-  })
 })

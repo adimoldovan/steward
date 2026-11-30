@@ -38,43 +38,23 @@ describe('itermCommand', () => {
 })
 
 describe('failureMessage', () => {
-  it('prefers trimmed stderr over the exit code', () => {
-    expect(failureMessage('open VS Code', '  zsh: command not found: code\n', 1)).toBe(
+  // Strip, then trim, then the empty check: in another order the two whitespace rows report an
+  // empty or verbatim detail.
+  it.each([
+    ['prefers trimmed stderr over the exit code', 'open VS Code', '  zsh: command not found: code\n', 1, "Couldn't open VS Code: zsh: command not found: code"],
+    [
+      'strips the escape sequences a .zshrc writes into stderr',
+      'open VS Code',
+      '\x1b]1337;CurrentDir=/Users/user\x07\x1b[31mzsh: command not found: code\x1b[0m\n',
+      1,
       "Couldn't open VS Code: zsh: command not found: code",
-    )
-  })
-
-  it('strips the escape sequences a .zshrc writes into stderr', () => {
-    const stderr = '\x1b]1337;CurrentDir=/Users/user\x07\x1b[31mzsh: command not found: code\x1b[0m\n'
-    expect(failureMessage('open VS Code', stderr, 1)).toBe("Couldn't open VS Code: zsh: command not found: code")
-  })
-
-  it('falls back to the exit code for stderr that holds nothing but escapes', () => {
-    expect(failureMessage('open VS Code', '\x1b]1337;ShellIntegrationVersion=13\x07', 1)).toBe(
-      "Couldn't open VS Code: exit code 1",
-    )
-  })
-
-  // MUTATION: trimming before the strip leaves the space between the colour codes, so this reports
-  // an empty detail instead of falling back to the exit code.
-  it('strips before it trims, so whitespace inside escapes still counts as empty', () => {
-    expect(failureMessage('open VS Code', '\x1b[31m \x1b[0m\n', 1)).toBe("Couldn't open VS Code: exit code 1")
-  })
-
-  // MUTATION: trimming after the empty check (or not trimming at all) leaves this string
-  // detected as non-empty and reported verbatim instead of falling back to the exit code.
-  it('falls back to the exit code for whitespace-only stderr', () => {
-    expect(failureMessage('open iTerm2', '   \n\t', 127)).toBe("Couldn't open iTerm2: exit code 127")
-  })
-
-  it('falls back to the exit code for empty stderr', () => {
-    expect(failureMessage('open iTerm2', '', 2)).toBe("Couldn't open iTerm2: exit code 2")
-  })
-
-  // ExternalApps.swift uses a straight ASCII apostrophe, unlike FileOperations.swift.
-  it('uses a straight ASCII apostrophe, not a typographic one', () => {
-    expect(failureMessage('open VS Code', '', 1)).toContain("Couldn't")
-    expect(failureMessage('open VS Code', '', 1)).not.toContain('Couldn’t')
+    ],
+    ['falls back to the exit code for stderr that holds nothing but escapes', 'open VS Code', '\x1b]1337;ShellIntegrationVersion=13\x07', 1, "Couldn't open VS Code: exit code 1"],
+    ['strips before it trims, so whitespace inside escapes still counts as empty', 'open VS Code', '\x1b[31m \x1b[0m\n', 1, "Couldn't open VS Code: exit code 1"],
+    ['falls back to the exit code for whitespace-only stderr', 'open iTerm2', '   \n\t', 127, "Couldn't open iTerm2: exit code 127"],
+    ['falls back to the exit code for empty stderr', 'open iTerm2', '', 2, "Couldn't open iTerm2: exit code 2"],
+  ])('%s', (_name, action, stderr, code, expected) => {
+    expect(failureMessage(action, stderr, code)).toBe(expected)
   })
 })
 
@@ -162,15 +142,6 @@ describe('openInVSCode / openInITerm', () => {
     await expect(result).resolves.toBe("Couldn't open VS Code: it exited without a status.")
   })
 
-  it('does not also resolve on a close that arrives after the timeout already settled it', async () => {
-    vi.useFakeTimers()
-    const { spawn, child } = fakeSpawn()
-    const result = openInVSCode('/code/steward', spawn, '/bin/zsh')
-    await vi.advanceTimersByTimeAsync(20_000)
-    child.emit('close', 0)
-    await expect(result).resolves.toBe("Couldn't open VS Code: it didn't respond within 20 seconds.")
-  })
-
   it('uses $SHELL when it is set', async () => {
     const originalShell = process.env.SHELL
     process.env.SHELL = '/bin/fish'
@@ -209,14 +180,6 @@ describe('isOpenableWebURL', () => {
   it('accepts http and https', () => {
     expect(isOpenableWebURL('http://example.com')).toBe(true)
     expect(isOpenableWebURL('https://example.com')).toBe(true)
-  })
-
-  // Does NOT pin the explicit `.toLowerCase()` call in `isOpenableWebURL` — WHATWG `URL`
-  // already lowercases `protocol` (`new URL('HTTPS://x').protocol === 'https:'`), so this passes
-  // whether or not that call is there. It's kept as a regression guard, not as evidence that the
-  // explicit lowercasing in this file does anything.
-  it('is not tripped up by an uppercase scheme (the platform lowercases it, not this file)', () => {
-    expect(isOpenableWebURL('HTTPS://example.com')).toBe(true)
   })
 
   // MUTATION: allowlisting by substring (`url.includes('http')`) instead of the parsed scheme

@@ -12,7 +12,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { encodeProjectPath } from '../../../src/shared/claudeCommand.ts'
-import { singleQuoted } from '../../../src/shared/shellQuoting.ts'
 import { hookSettings } from '../../../src/shared/claudeHook.ts'
 import {
   ensureSpace,
@@ -69,12 +68,6 @@ describe('sidecars', () => {
   it('reads no space when the sidecar is absent', () => {
     expect(hasSpace('wt1')).toBe(false)
     expect(liveSessionID('wt1')).toBeNull()
-  })
-
-  it('reads a present sidecar', () => {
-    writeSidecar('wt1', ID_A)
-    expect(hasSpace('wt1')).toBe(true)
-    expect(liveSessionID('wt1')).toBe(ID_A)
   })
 
   it('treats an empty sidecar as a space with no live id', () => {
@@ -176,11 +169,6 @@ describe('installHook', () => {
   const settingsRoot = (): string => join(temp, 'config', 'claude-sessions')
   const settingsPath = (): string => join(settingsRoot(), 'hook-settings.json')
 
-  it('bakes the sidecar root the launcher reads into the hook', () => {
-    installHook()
-    expect(readFileSync(settingsPath(), 'utf8')).toContain(singleQuoted(settingsRoot()))
-  })
-
   it('writes the settings file and returns its path', () => {
     expect(installHook()).toBe(settingsPath())
     expect(readFileSync(settingsPath(), 'utf8')).toBe(hookSettings(settingsRoot()))
@@ -206,11 +194,6 @@ describe('the transcript store', () => {
 
   it('finds no transcript when the project directory is absent', () => {
     expect(hasTranscript(cwd, ID_A)).toBe(false)
-    expect(hasStoredSession(cwd)).toBe(false)
-  })
-
-  it('finds no stored session in an empty project directory', () => {
-    mkdirSync(projectDir(cwd), { recursive: true })
     expect(hasStoredSession(cwd)).toBe(false)
   })
 

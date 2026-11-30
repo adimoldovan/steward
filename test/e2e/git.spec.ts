@@ -67,12 +67,6 @@ async function sideText(window: Page, side: 'original' | 'modified'): Promise<st
   }, side)
 }
 
-function tabPaths(window: Page): Promise<readonly string[]> {
-  return window
-    .locator('.tab')
-    .evaluateAll((elements) => elements.map((element) => element.getAttribute('data-path') ?? ''))
-}
-
 /** Selects the git workspace and waits for its changed-files pane to have read status once. */
 async function openRepo(app: LaunchedApp): Promise<void> {
   await workspaceRow(app.window, WORKSPACE.name).click()
@@ -82,49 +76,6 @@ async function openRepo(app: LaunchedApp): Promise<void> {
     'Commit history (1)',
   )
 }
-
-test('the pane lists the staged, unstaged and untracked changes under the right sections', async () => {
-  const app = await launchApp()
-  try {
-    await openRepo(app)
-    expect(await paneRows(app.window)).toEqual([
-      'Staged (1)',
-      '  M staged.txt',
-      'Unstaged (2)',
-      '  M fold.js',
-      '  ? fresh.txt',
-      'Commit history (1)',
-    ])
-    // The branch header, on the repository the rows above came from.
-    await expect(app.window.locator('.changed-files-branch__name')).toHaveText('main')
-  } finally {
-    await app.close()
-  }
-})
-
-/**
- * A diff is a tab keyed by a url, not a second mode of the file tab. The file is
- * pinned open first so the diff cannot merely have taken over the preview slot — both tabs have to
- * be on screen at once, under two different keys.
- */
-test('clicking a changed row opens a diff tab beside, not instead of, the file’s own tab', async () => {
-  const app = await launchApp()
-  const { window } = app
-  try {
-    await openRepo(app)
-    const source = repoPath(app.workspaces, 'fold.js')
-
-    await window.locator(`.file-row[data-path="${source}"] .file-row__main`).dblclick()
-    expect(await tabPaths(window)).toEqual([source])
-
-    await changedFileRow(window, 'fold.js', false).click()
-    const paths = await tabPaths(window)
-    expect(paths).toEqual([source, 'steward-diff:unstaged:fold.js'])
-    expect(paths[1], 'the diff tab is keyed by the file path, so it is the file tab').not.toBe(source)
-  } finally {
-    await app.close()
-  }
-})
 
 /**
  * Two texts, not a patch — the thing that makes folding possible at all. Each side

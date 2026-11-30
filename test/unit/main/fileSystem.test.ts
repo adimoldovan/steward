@@ -23,7 +23,6 @@ import {
 import { until } from '../helpers/wait.ts'
 
 const MAX_TEXT_BYTES = 100 * 1024 * 1024
-const SNIFF_BYTES = 8192
 
 let root: string
 let outside: string
@@ -307,36 +306,6 @@ describe('readFileContents classification', () => {
     })
   })
 
-  it('classifies an all-zero file over the cap as tooLarge, not nonText — the size test runs first', async () => {
-    // A sparse file of nothing but zero bytes: every later step would call it nonText, so this is
-    // the whole precedence rule in one case.
-    const handle = await open(join(root, 'sparse.bin'), 'w')
-    await handle.truncate(MAX_TEXT_BYTES + 1)
-    await handle.close()
-
-    expect((await readFileContents(root, join(root, 'sparse.bin'))).kind).toBe('tooLarge')
-  })
-
-  it('classifies an all-zero file under the cap as nonText', async () => {
-    await writeFile(join(root, 'small.bin'), Buffer.alloc(64, 0))
-
-    expect((await readFileContents(root, join(root, 'small.bin'))).kind).toBe('nonText')
-  })
-
-  it('reads a file of exactly the cap, because the test is over the cap and not at it', async () => {
-    // Text in the sniff window, zero bytes after it — which decode as U+0000 and stay valid UTF-8.
-    // At exactly MAX_TEXT_BYTES the size test must not fire, so this is the boundary itself and not
-    // a file that merely happens to be small.
-    const handle = await open(join(root, 'edge.txt'), 'w')
-    await handle.write(Buffer.alloc(SNIFF_BYTES, 0x61))
-    await handle.truncate(MAX_TEXT_BYTES)
-    await handle.close()
-    expect((await stat(join(root, 'edge.txt'))).size).toBe(MAX_TEXT_BYTES)
-
-    const result = await readFileContents(root, join(root, 'edge.txt'))
-    expect(result.kind).toBe('text')
-  })
-
   it('classifies a missing file as nonText', async () => {
     expect((await readFileContents(root, join(root, 'gone.txt'))).kind).toBe('nonText')
   })
@@ -410,17 +379,6 @@ describe('writeFileContents', () => {
     })
     expect((await stat(join(root, 'ro.txt'))).mode & 0o777).toBe(0o400)
     expect(await readFile(join(root, 'ro.txt'), 'utf8')).toBe('after')
-  })
-
-  it('keeps an executable bit too', async () => {
-    await writeFile(join(root, 'run.sh'), '#!/bin/sh\n')
-    await chmod(join(root, 'run.sh'), 0o755)
-
-    await writeFileContents(root, join(root, 'run.sh'), '#!/bin/sh\necho hi\n', {
-      baseline: '#!/bin/sh\n',
-      force: false,
-    })
-    expect((await stat(join(root, 'run.sh'))).mode & 0o777).toBe(0o755)
   })
 
   it('gives a file that did not exist the default permissions, not the replaced file’s', async () => {

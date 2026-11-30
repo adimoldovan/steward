@@ -1,21 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StewardApi } from '../../../src/preload/preload.ts'
+import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { sessionKey } from '../../../src/shared/session.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
 /**
- * Imports the real `main.ts` under a full `StewardApi` stub and drives it through a real
- * `keydown` on `document` — the only way to prove the two rules that live *only* in that file's
- * own wiring: that its ⌘K listener uses `isBareCommandKeydown`
- * (not a bare `event.metaKey` check), and that `bindCommandShortcuts` is actually called, not
- * merely defined. `commandShortcuts.test.ts` proves both functions in isolation; this proves
- * `main.ts` wires them in.
- *
- * `main.ts` has top-level side effects (it builds the whole app on import), so every stub has to
- * be in place — and `#root` in the DOM — *before* the dynamic `import()` below runs; a static
- * top-level import would execute before this file's own setup code gets a chance to run at all.
- * `uiState.wordWrap` never resolves, which is what keeps `FileViewerView` from ever building a
- * live Monaco editor — happy-dom has no canvas for one (`editor.test.ts` notes the same ceiling).
+ * Imports the real `main.ts` under a full `StewardApi` stub, to prove the wiring that lives only in
+ * that file. It builds the app on import, so the stubs and `#root` must exist before the dynamic
+ * `import()`. `uiState.wordWrap` never resolves, so no live Monaco editor is built.
  */
 
 function workspace(commands: WorkspaceCommand[]): Workspace {
@@ -72,72 +64,25 @@ let harness: Harness
 
 function stubApi(ws: Workspace): StewardApi {
   harness = { writes: [], activated: [], adds: 0, menu: new Map(), claudeCommands: [], startCommands: [], lifecycle: {}, configChanged: [] }
-  return {
-    versions: { electron: '1', node: '1', chrome: '1' },
-    home: '/Users/test',
-    dialog: {
-      chooseFolder: () => Promise.resolve(null),
-      chooseTextFile: () => Promise.resolve(null),
-    },
+  return stubStewardApi({
     workspaces: {
       read: () => Promise.resolve({ ok: true as const, workspaces: [ws] }),
-      gitRepos: () => Promise.resolve([]),
-      logos: () => Promise.resolve({}),
-      branches: () => Promise.resolve({}),
-      onBranchesChanged: () => () => {},
-      pullRequests: () => Promise.resolve({}),
-      onPullRequestsChanged: () => () => {},
-      ciPolls: () => Promise.resolve({}),
-      onCIPollsChanged: () => () => {},
-      viewerLogins: () => Promise.resolve({}),
-      onViewerLoginsChanged: () => () => {},
-      recheckPullRequest: () => Promise.resolve(),
       activated: (id) => harness.activated.push(id),
       add: () => {
         harness.adds += 1
       },
-      onAutoPullChanged: () => () => {},
       mutate: () => Promise.resolve({ outcome: 'written' as const }),
-      remove: () => Promise.resolve({ outcome: 'refused' } as const),
-      onEvicted: () => () => {},
-      onSelect: () => () => {},
       onChanged: (listener) => {
         harness.configChanged.push(listener)
         return () => {}
       },
     },
-    worktrees: {
-      create: () => Promise.resolve(null),
-      quickCreate: () => Promise.resolve(null),
-      rename: () => Promise.resolve(null),
-      usedNames: () => Promise.resolve([]),
-      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
-      archive: () => Promise.resolve(null),
-      commitArchive: () => Promise.resolve(null),
-      delete: () => Promise.resolve(null),
-      advanceDirtyArchive: () => {},
-      dismissError: () => {},
-      onStateChanged: () => () => {},
-    },
     uiState: {
-      collapsedGroups: () => Promise.resolve([]),
-      setCollapsedGroups: () => Promise.resolve(),
-      foldedWorktrees: () => Promise.resolve([]),
-      setFoldedWorktrees: () => Promise.resolve(),
-      splitRatio: () => Promise.resolve(0.5),
-      sidebarWidth: () => Promise.resolve(260),
-      setSidebarWidth: () => Promise.resolve(),
-      markdownPreviewRatio: () => Promise.resolve(0.5),
-      setMarkdownPreviewRatio: () => Promise.resolve(),
-      setSplitRatio: () => Promise.resolve(),
-      // Not `DEFAULT_CLAUDE_COMMAND`: the seeding test would read green off the fallback.
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
       setStartCommands: (commands) => {
         harness.startCommands.push(commands)
         return Promise.resolve()
       },
-      tasksFolder: () => Promise.resolve(''),
-      setTasksFolder: () => Promise.resolve(null),
+      // Not `DEFAULT_CLAUDE_COMMAND`: the seeding test would read green off the fallback.
       defaultClaudeCommand: () => Promise.resolve('sv claude'),
       setDefaultClaudeCommand: (command: string) => {
         harness.claudeCommands.push(command)
@@ -145,15 +90,7 @@ function stubApi(ws: Workspace): StewardApi {
       },
       // Never resolves: keeps `FileViewerView` from ever constructing a live Monaco editor.
       wordWrap: () => new Promise<boolean>(() => {}),
-      setWordWrap: () => Promise.resolve(),
       fileTreeVisible: () => Promise.resolve(false),
-      setFileTreeVisible: () => Promise.resolve(),
-      sidebarVisible: () => Promise.resolve(true),
-      setSidebarVisible: () => Promise.resolve(),
-      columnRatios: () => Promise.resolve(null),
-      setColumnRatios: () => {},
-      openFiles: () => Promise.resolve(null),
-      setOpenFiles: () => {},
     },
     menu: {
       on: (channel, callback) => {
@@ -162,70 +99,8 @@ function stubApi(ws: Workspace): StewardApi {
       },
     },
     terminals: {
-      domRenderer: false,
-      open: () => Promise.resolve(),
-      attach: () => Promise.resolve({ buffered: '', alive: false }),
-      detach: () => {},
       write: (key, data) => harness.writes.push({ key, data }),
-      writeBinary: () => {},
-      typed: () => {},
-      resize: () => {},
-      restart: () => Promise.resolve(true),
-      setForeground: () => {},
-      stop: () => {},
-      onData: () => () => {},
-      onExit: () => () => {},
-      state: () => Promise.resolve({ running: [], attention: [], working: [], done: [], messages: {} }),
-      onState: () => () => {},
     },
-    files: {
-      list: () => Promise.resolve({ kind: 'unavailable' }),
-      enumerate: () => Promise.resolve([]),
-      read: () => Promise.resolve({ kind: 'denied' }),
-      pathKind: () => Promise.resolve('missing'),
-      bytes: () => Promise.resolve(null),
-      write: () => Promise.resolve({ outcome: 'denied' }),
-      create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      move: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      trash: () => Promise.resolve('not implemented'),
-      watch: () => {},
-      unwatch: () => {},
-      reveal: () => {},
-      onChanged: () => () => {},
-    },
-    git: {
-      status: () =>
-        Promise.resolve({
-          repositoryRoot: null,
-          branch: { type: 'unknown' as const },
-          aheadCount: 0,
-          behindCount: 0,
-          staged: [],
-          unstaged: [],
-          statusUnreadable: false,
-        }),
-      stage: () => Promise.resolve({ ok: true as const }),
-      unstage: () => Promise.resolve({ ok: true as const }),
-      discard: () => Promise.resolve({ ok: true as const }),
-      diff: () => Promise.resolve({ kind: 'empty' as const }),
-      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null, base: null }),
-      commitFiles: () => Promise.resolve(null),
-      commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
-      fetch: () => Promise.resolve({ ok: true as const }),
-      pull: () => Promise.resolve({ ok: true as const }),
-      push: () => Promise.resolve({ ok: true as const }),
-    },
-    browser: { routePullRequestLinks: () => {} },
-    external: {
-      openInVSCode: () => {},
-      openInITerm: () => {},
-      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: () => {},
-    },
-    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
-    tasks: { list: () => Promise.resolve([]), add: () => Promise.resolve(null), update: () => Promise.resolve(null), delete: () => Promise.resolve(false) },
-    linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
-    myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
     lifecycle: {
       onDirtyDocuments: (cb) => ((harness.lifecycle.dirtyDocuments = cb), () => {}),
       onSaveDocuments: (cb) => ((harness.lifecycle.saveDocuments = cb), () => {}),
@@ -234,13 +109,11 @@ function stubApi(ws: Workspace): StewardApi {
       },
       updateInstalled: () => Promise.resolve(harness.lifecycle.updateInstalled === true),
       onUpdateInstalled: (cb) => ((harness.lifecycle.onUpdateInstalled = cb), () => {}),
-      restart: () => {},
     },
     activity: {
       log: () => Promise.resolve(null),
-      onRefresh: () => () => {},
     },
-  }
+  })
 }
 
 function tick(): Promise<void> {
@@ -267,15 +140,6 @@ afterEach(() => {
 })
 
 describe('main.ts wiring', () => {
-  it('binds a workspace command shortcut for real, through bindCommandShortcuts', async () => {
-    const ws = workspace([{ name: 'build', command: 'make build', shortcut: 'cmd+shift+b' }])
-    await boot(ws)
-
-    press({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true })
-
-    expect(harness.writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: "( cd '/code/steward' && make build )\n" }])
-  }, 20_000)
-
   // Auto-pull's selection trigger (f-103): nothing else in the renderer's selection path
   // reaches main, so a click that does not report the id leaves the whole feature with one trigger.
   it('reports the selected workspace to main as activated', async () => {

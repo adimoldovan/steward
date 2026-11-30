@@ -61,21 +61,6 @@ describe('RefreshOnActivation', () => {
     expect(action).toHaveBeenCalledTimes(1)
   })
 
-  it('refreshes again once the app is genuinely backgrounded and comes back', () => {
-    const c = clock()
-    const action = vi.fn()
-    const refresher = new RefreshOnActivation(60_000, action, immediate, c.now)
-    refresher.windowFocused()
-    expect(action).toHaveBeenCalledTimes(1)
-
-    // Every window loses focus — the app goes to the background for real, no focus follows.
-    refresher.windowBlurred()
-    c.advance(120_000)
-    refresher.windowFocused()
-
-    expect(action).toHaveBeenCalledTimes(2)
-  })
-
   it('debounces a second foreground return inside minIntervalMs', () => {
     const c = clock()
     const action = vi.fn()

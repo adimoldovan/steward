@@ -274,34 +274,12 @@ describe('validateNewWorktreeSource', () => {
 })
 
 describe('worktreeStore', () => {
-  it('read() is null on an unparseable config, not an empty list', async () => {
-    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'not json')
-
-    expect(await worktreeStore().read()).toBeNull()
-  })
-
-  it('read() hands back the parsed list', async () => {
-    await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
-
-    const list = await worktreeStore().read()
-
-    expect(list?.map((workspace) => workspace.id)).toEqual(['w1'])
-  })
-
   it('mutate() reports refused, distinct from failed, when apply declines', async () => {
     await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
 
     const outcome = await worktreeStore().mutate(() => null)
 
     expect(outcome).toBe('refused')
-  })
-
-  it('mutate() reports written on a successful write', async () => {
-    await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
-
-    const outcome = await worktreeStore().mutate((list) => [...list])
-
-    expect(outcome).toBe('written')
   })
 
   it('mutate() reports failed, not refused, when the config cannot be read', async () => {

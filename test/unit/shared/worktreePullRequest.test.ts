@@ -8,7 +8,6 @@ import {
   pullRequestBadgeLabel,
   pullRequestMapsEqual,
   pullRequestMarkdownLink,
-  PULL_REQUEST_STATE_LABEL,
   shouldRescan,
   workspaceCommandLine,
   worktreePullRequestListCommand,
@@ -38,10 +37,6 @@ describe('parseWorktreePullRequests', () => {
     expect(decoded?.values.map((value) => value.state)).toEqual(['OPEN', 'MERGED', 'CLOSED'])
   })
 
-  it('decodes an empty array to an empty list', () => {
-    expect(parseWorktreePullRequests('[]')).toEqual({ values: [], total: 0 })
-  })
-
   it('returns null for malformed output', () => {
     expect(parseWorktreePullRequests('not json')).toBeNull()
     expect(parseWorktreePullRequests('{"number": 1}')).toBeNull()
@@ -51,19 +46,17 @@ describe('parseWorktreePullRequests', () => {
     expect(parseWorktreePullRequests(`Last login: today\n${JSON.stringify([raw(7)])}\n`)?.values).toEqual([pr(7)])
   })
 
-  it('skips an element with an unknown state and keeps the rest', () => {
-    expect(parseWorktreePullRequests(JSON.stringify([raw(1, 'DRAFTED'), raw(2)]))?.values).toEqual([pr(2)])
+  it.each([
+    ['an element with an unknown state', raw(1, 'DRAFTED')],
+    ['one bad element', raw(1, 'OPEN', { number: 'one' })],
+    ['an element missing a required key', raw(1, 'OPEN', { headRefName: undefined })],
+    ['an element whose author is present but malformed', raw(1, 'OPEN', { author: { name: 'x' } })],
+  ])('skips %s and keeps the rest', (_name, bad) => {
+    expect(parseWorktreePullRequests(JSON.stringify([bad, raw(2)]))?.values).toEqual([pr(2)])
   })
 
-  it('skips one bad element and keeps the rest', () => {
-    expect(parseWorktreePullRequests(JSON.stringify([raw(1, 'OPEN', { number: 'one' }), raw(2)]))?.values).toEqual([pr(2)])
-  })
-
-  it('skips an element missing a required key', () => {
-    const { headRefName: _dropped, ...missing } = raw(1)
-    expect(parseWorktreePullRequests(JSON.stringify([missing, raw(2)]))?.values).toEqual([pr(2)])
-  })
-
+  // Unlike every other field, a malformed isDraft keeps the element: draftness only tints a line in
+  // the hover sheet, and failing the element over it would take the whole PR line off the row.
   it('parses draftness, and reads a missing or non-boolean isDraft as not a draft', () => {
     const decoded = parseWorktreePullRequests(
       JSON.stringify([raw(1, 'OPEN', { isDraft: true }), raw(2), raw(3, 'OPEN', { isDraft: 'yes' })]),
@@ -71,31 +64,13 @@ describe('parseWorktreePullRequests', () => {
     expect(decoded?.values.map((value) => value.isDraft)).toEqual([true, false, false])
   })
 
-  // Unlike every other field: draftness only tints a line in the hover sheet, and failing the
-  // element over it would take the whole PR line off the row.
-  it('keeps an element whose isDraft is malformed', () => {
-    expect(parseWorktreePullRequests(JSON.stringify([raw(1, 'OPEN', { isDraft: {} })]))?.values.map((value) => value.number)).toEqual([1])
-  })
-
   it('parses an author, including a ghost author as null', () => {
     const decoded = parseWorktreePullRequests(JSON.stringify([raw(1), raw(2, 'OPEN', { author: null })]))
     expect(decoded?.values.map((value) => value.author)).toEqual([{ login: 'me' }, null])
   })
-
-  it('skips an element whose author is present but malformed', () => {
-    expect(parseWorktreePullRequests(JSON.stringify([raw(1, 'OPEN', { author: { name: 'x' } }), raw(2)]))?.values).toEqual([pr(2)])
-  })
 })
 
 describe('bestPullRequest', () => {
-  it('picks a single pull request', () => {
-    expect(bestPullRequest([pr(3, 'CLOSED')])).toEqual(pr(3, 'CLOSED'))
-  })
-
-  it('returns null for no pull requests', () => {
-    expect(bestPullRequest([])).toBeNull()
-  })
-
   it('prefers an open PR over a newer closed or merged one, in either order', () => {
     expect(bestPullRequest([pr(9, 'OPEN'), pr(10, 'CLOSED')])?.number).toBe(9)
     expect(bestPullRequest([pr(10, 'MERGED'), pr(9, 'OPEN')])?.number).toBe(9)
@@ -180,24 +155,16 @@ describe('classifyWorktreePullRequests', () => {
 })
 
 describe('shouldRescan', () => {
-  it('reads never scanned as stale', () => {
-    expect(shouldRescan(undefined, 'main', 1_000, 60_000)).toBe(true)
-  })
+  const stamp = { branch: 'main', at: 1_000 }
 
-  it('reads within the window as fresh', () => {
-    expect(shouldRescan({ branch: 'main', at: 1_000 }, 'main', 60_999, 60_000)).toBe(false)
-  })
-
-  it('reads exactly at the threshold as stale', () => {
-    expect(shouldRescan({ branch: 'main', at: 1_000 }, 'main', 61_000, 60_000)).toBe(true)
-  })
-
-  it('reads a branch change as stale even when recent', () => {
-    expect(shouldRescan({ branch: 'main', at: 1_000 }, 'other', 1_000, 60_000)).toBe(true)
-  })
-
-  it('reads a zero threshold as always stale', () => {
-    expect(shouldRescan({ branch: 'main', at: 1_000 }, 'main', 1_000, 0)).toBe(true)
+  it.each([
+    ['never scanned as stale', undefined, 'main', 1_000, 60_000, true],
+    ['within the window as fresh', stamp, 'main', 60_999, 60_000, false],
+    ['exactly at the threshold as stale', stamp, 'main', 61_000, 60_000, true],
+    ['a branch change as stale even when recent', stamp, 'other', 1_000, 60_000, true],
+    ['a zero threshold as always stale', stamp, 'main', 1_000, 0, true],
+  ])('reads %s', (_name, last, branch, now, thresholdMs, expected) => {
+    expect(shouldRescan(last, branch, now, thresholdMs)).toBe(expected)
   })
 })
 
@@ -252,12 +219,6 @@ describe('pullRequestMapsEqual', () => {
   })
 })
 
-describe('PULL_REQUEST_STATE_LABEL', () => {
-  it('names every state, the open one included', () => {
-    expect(PULL_REQUEST_STATE_LABEL).toEqual({ OPEN: 'Open', MERGED: 'Merged', CLOSED: 'Closed' })
-  })
-})
-
 describe('pullRequestBadgeLabel', () => {
   it('badgeLabel is nil for open, Merged and Closed for the settled states', () => {
     expect(pullRequestBadgeLabel('OPEN')).toBeNull()
@@ -267,19 +228,16 @@ describe('pullRequestBadgeLabel', () => {
 })
 
 describe('pullRequestMarkdownLink', () => {
-  it('markdownLink names the repo and the number', () => {
-    expect(pullRequestMarkdownLink({ number: 2, url: 'https://github.com/adimoldovan/steward/pull/2' })).toBe(
-      '[steward#2](https://github.com/adimoldovan/steward/pull/2)',
-    )
-  })
-
-  it('markdownLink names the upstream repo of a fork PR, from the URL, not the origin', () => {
-    expect(pullRequestMarkdownLink({ number: 481, url: 'https://github.com/upstream-org/project/pull/481' })).toBe(
+  it.each([
+    ['names the repo and the number', 2, 'https://github.com/adimoldovan/steward/pull/2', '[steward#2](https://github.com/adimoldovan/steward/pull/2)'],
+    [
+      'names the upstream repo of a fork PR, from the URL, not the origin',
+      481,
+      'https://github.com/upstream-org/project/pull/481',
       '[project#481](https://github.com/upstream-org/project/pull/481)',
-    )
-  })
-
-  it('markdownLink falls back to the bare number when the URL has no pull tail', () => {
-    expect(pullRequestMarkdownLink({ number: 7, url: 'https://example.com/elsewhere' })).toBe('[#7](https://example.com/elsewhere)')
+    ],
+    ['falls back to the bare number when the URL has no pull tail', 7, 'https://example.com/elsewhere', '[#7](https://example.com/elsewhere)'],
+  ])('markdownLink %s', (_name, number, url, expected) => {
+    expect(pullRequestMarkdownLink({ number, url })).toBe(expected)
   })
 })

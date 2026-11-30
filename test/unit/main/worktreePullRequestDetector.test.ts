@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Spawn } from '../../../src/main/externalApps.ts'
 import { WorktreeBranchWatcher } from '../../../src/main/worktreeBranchWatcher.ts'
 import {
@@ -465,6 +465,10 @@ describe('readWorktreePullRequest', () => {
 })
 
 describe('wirePullRequestDetector', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   class FakeWatch extends EventEmitter {
     close(): void {}
   }
@@ -542,14 +546,15 @@ describe('wirePullRequestDetector', () => {
     await until(() => t.calls.length > 0)
     t.calls.length = 0
 
+    vi.useFakeTimers()
     t.watches[0]!.emit('change', 'rename', 'refs/heads/b')
-    await new Promise((resolve) => setTimeout(resolve, 400))
+    await vi.advanceTimersByTimeAsync(400)
     await t.branchWatcher.refresh(new Set(['repo']))
     expect(t.calls).toEqual([])
 
     t.branchReads.set('/Users/me/w1', { type: 'found', branch: 'c' })
     t.watches[0]!.emit('change', 'rename', 'HEAD')
-    await until(() => t.calls.length > 0)
+    await vi.advanceTimersByTimeAsync(200)
     expect(t.calls).toEqual(['refresh {"w1":"c"}'])
   })
 
@@ -557,7 +562,7 @@ describe('wirePullRequestDetector', () => {
     const t = wired([repo, w1, w2])
     t.configChanged()
     await until(() => t.calls.length > 0)
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await flush()
     expect(t.calls).toEqual(['prune w1,w2'])
   })
 

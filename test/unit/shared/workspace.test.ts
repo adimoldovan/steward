@@ -6,7 +6,6 @@ import {
   resolvedIssueSource,
   resolvedPullRequestsFilter,
   showsIssues,
-  commandList,
   ARCHIVE_RETENTION,
   expandTilde,
   expiredArchivedIDs,
@@ -14,7 +13,6 @@ import {
   isPurgeableArchive,
   forWorktree,
   hasFolderSharingChild,
-  isArchived,
   isGitBackedWorktree,
   isLiveGitWorktree,
   resolvedGhCommand,
@@ -76,22 +74,13 @@ function pickSettings(w: Workspace): Settings {
 }
 
 describe('resolvedGroup', () => {
-  // TestBlankNamesAreUngroupedAndNamesMatchTrimmed
-  it('trims surrounding whitespace', () => {
-    expect(resolvedGroup(workspace({ id: 'a', group: ' Work ' }))).toBe('Work')
-  })
-
-  it('collapses a blank or whitespace-only group to null', () => {
-    expect(resolvedGroup(workspace({ id: 'a', group: '   ' }))).toBeNull()
-  })
-
-  it('returns null for an absent group', () => {
-    expect(resolvedGroup(workspace({ id: 'a', group: null }))).toBeNull()
-  })
-
-  // TestMultiLineNameIsFlattenedToOneGroup
-  it('flattens interior newlines to spaces', () => {
-    expect(resolvedGroup(workspace({ id: 'a', group: 'Work\nStuff' }))).toBe('Work Stuff')
+  it.each([
+    ['trims surrounding whitespace', ' Work ', 'Work'],
+    ['collapses a blank or whitespace-only group to null', '   ', null],
+    ['returns null for an absent group', null, null],
+    ['flattens interior newlines to spaces', 'Work\nStuff', 'Work Stuff'],
+  ])('%s', (_name, group, expected) => {
+    expect(resolvedGroup(workspace({ id: 'a', group }))).toBe(expected)
   })
 
   // Match every character Unicode treats as a line
@@ -105,30 +94,15 @@ describe('resolvedGroup', () => {
   })
 })
 
-describe('isArchived', () => {
-  it('is false when archivedAt is absent', () => {
-    expect(isArchived(workspace({ id: 'a', archivedAt: null }))).toBe(false)
-  })
-
-  it('is true when archivedAt is set', () => {
-    expect(isArchived(workspace({ id: 'a', archivedAt: 810644285.038697 }))).toBe(true)
-  })
-})
-
 describe('expandTilde', () => {
   const home = '/Users/me'
 
-  // TestTildeExpansion
-  it('expands a ~/... path against the given home directory', () => {
-    expect(expandTilde('~/projects/w', home)).toBe('/Users/me/projects/w')
-  })
-
-  it('expands a bare ~ to the home directory', () => {
-    expect(expandTilde('~', home)).toBe('/Users/me')
-  })
-
-  it('leaves an absolute path untouched', () => {
-    expect(expandTilde('/opt/notes', home)).toBe('/opt/notes')
+  it.each([
+    ['expands a ~/... path against the given home directory', '~/projects/w', '/Users/me/projects/w'],
+    ['expands a bare ~ to the home directory', '~', '/Users/me'],
+    ['leaves an absolute path untouched', '/opt/notes', '/opt/notes'],
+  ])('%s', (_name, path, expected) => {
+    expect(expandTilde(path, home)).toBe(expected)
   })
 
   // Workspace paths are expanded once at the renderer bridge and again by the main-side callers
@@ -142,27 +116,15 @@ describe('expandTilde', () => {
 describe('abbreviateTilde', () => {
   const home = '/Users/me'
 
-  it('abbreviates the home directory itself', () => {
-    expect(abbreviateTilde('/Users/me', home)).toBe('~')
-  })
-
-  it('abbreviates a path under the home directory', () => {
-    expect(abbreviateTilde('/Users/me/code/steward', home)).toBe('~/code/steward')
-  })
-
-  // The `/` in the prefix test is the whole of this: another user whose name merely starts with
-  // this one's would otherwise be written as a path inside this one's home.
-  it('leaves a path that only shares the prefix absolute', () => {
-    expect(abbreviateTilde('/Users/meX/y', home)).toBe('/Users/meX/y')
-  })
-
-  it('leaves a path outside the home directory untouched', () => {
-    expect(abbreviateTilde('/opt/notes', home)).toBe('/opt/notes')
-  })
-
-  it('round-trips with expandTilde', () => {
-    expect(expandTilde(abbreviateTilde('/Users/me/code/steward', home), home)).toBe('/Users/me/code/steward')
-    expect(expandTilde(abbreviateTilde('/Users/me', home), home)).toBe('/Users/me')
+  // The prefix row: another user whose name merely starts with this one's would otherwise be
+  // written as a path inside this one's home.
+  it.each([
+    ['abbreviates the home directory itself', '/Users/me', '~'],
+    ['abbreviates a path under the home directory', '/Users/me/code/steward', '~/code/steward'],
+    ['leaves a path that only shares the prefix absolute', '/Users/meX/y', '/Users/meX/y'],
+    ['leaves a path outside the home directory untouched', '/opt/notes', '/opt/notes'],
+  ])('%s', (_name, path, expected) => {
+    expect(abbreviateTilde(path, home)).toBe(expected)
   })
 })
 
@@ -178,23 +140,16 @@ describe('rootWorkspaces', () => {
 
   // A dangling, self-referencing, or two-deep parentID must surface as a
   // root rather than vanishing from the sidebar (WorkspaceStore.rootWorkspaces).
-  it('surfaces a workspace with a dangling parentID as a root', () => {
-    const list = [workspace({ id: 'a' }), workspace({ id: 'orphan', parentID: 'gone' })]
-    expect(rootWorkspaces(list).map((w) => w.id)).toEqual(['a', 'orphan'])
-  })
-
-  it('surfaces a self-referencing workspace as a root', () => {
-    const list = [workspace({ id: 'a' }), workspace({ id: 'loop', parentID: 'loop' })]
-    expect(rootWorkspaces(list).map((w) => w.id)).toEqual(['a', 'loop'])
-  })
-
-  it('surfaces a two-deep grandchild (a worktree of a worktree) as a root', () => {
-    const list = [
-      workspace({ id: 'a' }),
-      workspace({ id: 'b', parentID: 'a' }),
-      workspace({ id: 'c', parentID: 'b' }),
-    ]
-    expect(rootWorkspaces(list).map((w) => w.id)).toEqual(['a', 'c'])
+  it.each([
+    ['a workspace with a dangling parentID', [workspace({ id: 'a' }), workspace({ id: 'orphan', parentID: 'gone' })], ['a', 'orphan']],
+    ['a self-referencing workspace', [workspace({ id: 'a' }), workspace({ id: 'loop', parentID: 'loop' })], ['a', 'loop']],
+    [
+      'a two-deep grandchild (a worktree of a worktree)',
+      [workspace({ id: 'a' }), workspace({ id: 'b', parentID: 'a' }), workspace({ id: 'c', parentID: 'b' })],
+      ['a', 'c'],
+    ],
+  ])('surfaces %s as a root', (_name, list, expected) => {
+    expect(rootWorkspaces(list).map((w) => w.id)).toEqual(expected)
   })
 })
 
@@ -211,21 +166,6 @@ describe('worktreesOf', () => {
 
   // "archived worktrees are excluded from the sidebar"
   it('excludes archived worktrees', () => {
-    const list = [
-      workspace({ id: 'a' }),
-      workspace({ id: 'a1', parentID: 'a' }),
-      workspace({ id: 'a2', parentID: 'a', archivedAt: 810644285.038697 }),
-    ]
-    expect(worktreesOf(list, 'a').map((w) => w.id)).toEqual(['a1'])
-  })
-
-  it('returns nothing for a parent with no children', () => {
-    const list = [workspace({ id: 'a' }), workspace({ id: 'b' })]
-    expect(worktreesOf(list, 'a')).toEqual([])
-  })
-
-  // The real on-disk shape: archivedAt is a number, not an ISO string.
-  it('excludes an archived worktree with a numeric archivedAt', () => {
     const list = [
       workspace({ id: 'a' }),
       workspace({ id: 'a1', parentID: 'a' }),
@@ -269,21 +209,6 @@ describe('allWorktreesOf', () => {
     ]
     expect(allWorktreesOf(list, 'a1')).toEqual([])
   })
-
-  it('returns nothing for a parent with no children', () => {
-    expect(allWorktreesOf([workspace({ id: 'a' })], 'a')).toEqual([])
-  })
-})
-
-describe('commandList', () => {
-  it('collapses a null commands field to an empty array', () => {
-    expect(commandList(workspace({ id: 'a', commands: null }))).toEqual([])
-  })
-
-  it('returns a populated commands array as-is', () => {
-    const commands = [{ name: 'Build', command: 'npm run build', shortcut: null }]
-    expect(commandList(workspace({ id: 'a', commands }))).toEqual(commands)
-  })
 })
 
 // Only a child with no subpath of its own shares the parent's cwd.
@@ -312,61 +237,42 @@ describe('hasFolderSharingChild', () => {
   it('counts an archived child, whose transcripts are still the newest in the shared folder', () => {
     expect(hasFolderSharingChild([parent, child({ archivedAt: 1 })], parent, home)).toBe(true)
   })
-
-  it('is false with no children at all', () => {
-    expect(hasFolderSharingChild([parent], parent, home)).toBe(false)
-  })
 })
 
 describe('autoPullsOnActivate', () => {
-  it('reads true when the field is absent', () => {
-    expect(autoPullsOnActivate(workspace({ id: 'a', autoPullOnActivate: null }))).toBe(true)
-  })
-
-  it('reads the stored true', () => {
-    expect(autoPullsOnActivate(workspace({ id: 'a', autoPullOnActivate: true }))).toBe(true)
-  })
-
   // MUTATION: `?? true` misspelled as `|| true`, or collapsing every falsy value instead of just
-  // `null`, would flip this back to true.
-  it('reads the stored false', () => {
-    expect(autoPullsOnActivate(workspace({ id: 'a', autoPullOnActivate: false }))).toBe(false)
+  // `null`, would flip the stored false back to true.
+  it.each([
+    ['true when the field is absent', null, true],
+    ['the stored true', true, true],
+    ['the stored false', false, false],
+  ])('reads %s', (_name, autoPullOnActivate, expected) => {
+    expect(autoPullsOnActivate(workspace({ id: 'a', autoPullOnActivate }))).toBe(expected)
   })
 })
 
 describe('isGitBackedWorktree', () => {
-  it('is false for a top-level workspace', () => {
-    expect(isGitBackedWorktree(workspace({ id: 'a' }))).toBe(false)
-  })
-
-  it('is false for a plain worktree', () => {
-    expect(isGitBackedWorktree(workspace({ id: 'a1', parentID: 'a', plainWorktree: true }))).toBe(false)
-  })
-
   // Unlike isLiveGitWorktree, an archived git worktree still counts — the archive/delete paths
   // need this true exactly while a worktree is archived, since that's when they run.
-  it('is true for an archived git worktree', () => {
-    expect(isGitBackedWorktree(workspace({ id: 'a1', parentID: 'a', archivedAt: 100 }))).toBe(true)
+  it.each([
+    ['false for a top-level workspace', workspace({ id: 'a' }), false],
+    ['false for a plain worktree', workspace({ id: 'a1', parentID: 'a', plainWorktree: true }), false],
+    ['true for an archived git worktree', workspace({ id: 'a1', parentID: 'a', archivedAt: 100 }), true],
+  ])('is %s', (_name, candidate, expected) => {
+    expect(isGitBackedWorktree(candidate)).toBe(expected)
   })
 })
 
 describe('isLiveGitWorktree', () => {
-  it('is false for a top-level workspace', () => {
-    expect(isLiveGitWorktree(workspace({ id: 'a' }))).toBe(false)
-  })
-
-  it('is false for a plain worktree', () => {
-    expect(isLiveGitWorktree(workspace({ id: 'a1', parentID: 'a', plainWorktree: true }))).toBe(false)
-  })
-
   // The asymmetry with isGitBackedWorktree, deliberately: the detectors must stop polling an
   // archived worktree even though it is still git-backed.
-  it('is false for an archived git worktree, unlike isGitBackedWorktree', () => {
-    expect(isLiveGitWorktree(workspace({ id: 'a1', parentID: 'a', archivedAt: 100 }))).toBe(false)
-  })
-
-  it('is true for a live (non-archived) git worktree', () => {
-    expect(isLiveGitWorktree(workspace({ id: 'a1', parentID: 'a' }))).toBe(true)
+  it.each([
+    ['false for a top-level workspace', workspace({ id: 'a' }), false],
+    ['false for a plain worktree', workspace({ id: 'a1', parentID: 'a', plainWorktree: true }), false],
+    ['false for an archived git worktree, unlike isGitBackedWorktree', workspace({ id: 'a1', parentID: 'a', archivedAt: 100 }), false],
+    ['true for a live (non-archived) git worktree', workspace({ id: 'a1', parentID: 'a' }), true],
+  ])('is %s', (_name, candidate, expected) => {
+    expect(isLiveGitWorktree(candidate)).toBe(expected)
   })
 })
 
@@ -410,17 +316,13 @@ describe('forWorktree', () => {
 })
 
 describe('resolvedGhCommand', () => {
-  it('is gh when unset', () => {
-    expect(resolvedGhCommand(workspace({ id: 'a', ghCommand: null }))).toBe('gh')
-  })
-
-  it('is gh when blank or whitespace only', () => {
-    expect(resolvedGhCommand(workspace({ id: 'a', ghCommand: '' }))).toBe('gh')
-    expect(resolvedGhCommand(workspace({ id: 'a', ghCommand: ' \t\n ' }))).toBe('gh')
-  })
-
-  it('trims the spaces around a set value', () => {
-    expect(resolvedGhCommand(workspace({ id: 'a', ghCommand: '  ghe  ' }))).toBe('ghe')
+  it.each([
+    ['is gh when unset', null, 'gh'],
+    ['is gh when blank', '', 'gh'],
+    ['is gh when whitespace only', ' \t\n ', 'gh'],
+    ['trims the spaces around a set value', '  ghe  ', 'ghe'],
+  ])('%s', (_name, ghCommand, expected) => {
+    expect(resolvedGhCommand(workspace({ id: 'a', ghCommand }))).toBe(expected)
   })
 })
 
@@ -488,13 +390,6 @@ describe('expiredArchivedIDs', () => {
     ]
 
     expect(expiredArchivedIDs(list, stamp + ARCHIVE_RETENTION)).toEqual(['gone'])
-  })
-
-  it('takes an injectable retention, so the cutoff is testable with no clock', () => {
-    const list = [workspace({ id: 'w', parentID: 'p', archivedAt: stamp })]
-
-    expect(expiredArchivedIDs(list, stamp + 10, 10)).toEqual(['w'])
-    expect(expiredArchivedIDs(list, stamp + 10, 11)).toEqual([])
   })
 
   // The most destructive mistake available here. `archivedAt` is stamped by

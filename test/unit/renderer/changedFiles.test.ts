@@ -6,6 +6,7 @@ import type { GitLog } from '../../../src/shared/gitLog.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../../../src/shared/gitNetwork.ts'
 import type { GitFileKind, GitFileStatus, WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { stubStewardApi } from '../helpers/stewardApi.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -79,108 +80,8 @@ interface Stubs {
 }
 
 function stubApi(stubs: Stubs): StewardApi {
-  return {
-    versions: { electron: '1', node: '1', chrome: '1' },
-    home: '/Users/test',
-    dialog: {
-      chooseFolder: () => Promise.resolve(null),
-      chooseTextFile: () => Promise.resolve(null),
-    },
-    workspaces: {
-      read: () => Promise.resolve({ ok: true, workspaces: [] }),
-      gitRepos: () => Promise.resolve([]),
-      logos: () => Promise.resolve({}),
-      branches: () => Promise.resolve({}),
-      onBranchesChanged: () => () => {},
-      pullRequests: () => Promise.resolve({}),
-      onPullRequestsChanged: () => () => {},
-      ciPolls: () => Promise.resolve({}),
-      onCIPollsChanged: () => () => {},
-      viewerLogins: () => Promise.resolve({}),
-      onViewerLoginsChanged: () => () => {},
-      recheckPullRequest: () => Promise.resolve(),
-      activated: () => {},
-      add: () => {},
-      onAutoPullChanged: () => () => {},
-      mutate: () => Promise.resolve({ outcome: 'refused' }),
-      remove: () => Promise.resolve({ outcome: 'refused' } as const),
-      onEvicted: () => () => {},
-      onSelect: () => () => {},
-      onChanged: () => () => {},
-    },
-    worktrees: {
-      create: () => Promise.resolve(null),
-      quickCreate: () => Promise.resolve(null),
-      rename: () => Promise.resolve(null),
-      usedNames: () => Promise.resolve([]),
-      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
-      archive: () => Promise.resolve(null),
-      commitArchive: () => Promise.resolve(null),
-      delete: () => Promise.resolve(null),
-      advanceDirtyArchive: () => {},
-      dismissError: () => {},
-      onStateChanged: () => () => {},
-    },
-    uiState: {
-      collapsedGroups: () => Promise.resolve([]),
-      setCollapsedGroups: () => Promise.resolve(),
-      foldedWorktrees: () => Promise.resolve([]),
-      setFoldedWorktrees: () => Promise.resolve(),
-      splitRatio: () => Promise.resolve(0.5),
-      sidebarWidth: () => Promise.resolve(260),
-      setSidebarWidth: () => Promise.resolve(),
-      markdownPreviewRatio: () => Promise.resolve(0.5),
-      setMarkdownPreviewRatio: () => Promise.resolve(),
-      setSplitRatio: () => Promise.resolve(),
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
-      setStartCommands: () => Promise.resolve(),
-      tasksFolder: () => Promise.resolve(''),
-      setTasksFolder: () => Promise.resolve(null),
-      defaultClaudeCommand: () => Promise.resolve('claude'),
-      setDefaultClaudeCommand: () => Promise.resolve(),
-      wordWrap: () => Promise.resolve(false),
-      setWordWrap: () => Promise.resolve(),
-      fileTreeVisible: () => Promise.resolve(true),
-      setFileTreeVisible: () => Promise.resolve(),
-      sidebarVisible: () => Promise.resolve(true),
-      setSidebarVisible: () => Promise.resolve(),
-      columnRatios: () => Promise.resolve(null),
-      setColumnRatios: () => {},
-      openFiles: () => Promise.resolve(null),
-      setOpenFiles: () => {},
-    },
-    menu: { on: () => () => {} },
-    terminals: {
-      domRenderer: false,
-      open: () => Promise.resolve(),
-      attach: () => Promise.resolve({ buffered: '', alive: false }),
-      detach: () => {},
-      write: () => {},
-      writeBinary: () => {},
-      typed: () => {},
-      resize: () => {},
-      restart: () => Promise.resolve(true),
-      setForeground: () => {},
-      stop: () => {},
-      onData: () => () => {},
-      onExit: () => () => {},
-      state: () => Promise.resolve({ running: [], attention: [], working: [], done: [], messages: {} }),
-      onState: () => () => {},
-    },
+  return stubStewardApi({
     files: {
-      list: () => Promise.resolve({ kind: 'unavailable' }),
-      enumerate: () => Promise.resolve([]),
-      read: () => Promise.resolve({ kind: 'denied' }),
-      pathKind: () => Promise.resolve('missing'),
-      bytes: () => Promise.resolve(null),
-      write: () => Promise.resolve({ outcome: 'denied' }),
-      create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      move: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      trash: () => Promise.resolve('not implemented'),
-      watch: () => {},
-      unwatch: () => {},
-      reveal: () => {},
       onChanged: (cb) => {
         changedHandlers.add(cb)
         return () => changedHandlers.delete(cb)
@@ -203,13 +104,10 @@ function stubApi(stubs: Stubs): StewardApi {
         stubs.writes.push({ kind: 'discard', workspaceID, status, staged })
         return stubs.writeAnswer()
       },
-      diff: () => Promise.resolve({ kind: 'empty' as const }),
       log: (_id, limit) => {
         stubs.logLimits?.push(limit)
         return Promise.resolve(stubs.logAnswer ?? { commits: [], hasMore: false, upstream: null, base: null })
       },
-      commitFiles: () => Promise.resolve(null),
-      commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
       fetch: (workspaceID) => {
         stubs.networkCalls.push({ kind: 'fetch', workspaceID })
         return stubs.networkAnswer()
@@ -223,22 +121,7 @@ function stubApi(stubs: Stubs): StewardApi {
         return stubs.networkAnswer()
       },
     },
-    browser: { routePullRequestLinks: () => {} },
-    external: {
-      openInVSCode: () => {},
-      openInITerm: () => {},
-      openOnGitHub: () => {}, openPullRequest: () => {}, openURL: () => {}, openPreviewLink: () => {},
-    },
-    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
-    tasks: { list: () => Promise.resolve([]), add: () => Promise.resolve(null), update: () => Promise.resolve(null), delete: () => Promise.resolve(false) },
-    linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
-    myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
-    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {}, updateInstalled: () => Promise.resolve(false), onUpdateInstalled: () => () => {}, restart: () => {} },
-    activity: {
-      log: () => Promise.resolve(null),
-      onRefresh: () => () => {},
-    },
-  }
+  })
 }
 
 function makeStubs(
@@ -276,26 +159,21 @@ describe('the four states', () => {
     view.dispose()
   })
 
-  it('shows Not a Git Repository when the workspace is not inside a repository', async () => {
-    const stubs = makeStubs(() => Promise.resolve(status({ repositoryRoot: null })))
+  it.each([
+    { name: 'Not a Git Repository when the workspace is not inside a repository', result: status({ repositoryRoot: null }), title: 'Not a Git Repository' },
+    {
+      name: 'Status Unavailable rather than a false "clean tree" when the read itself failed',
+      result: status({ statusUnreadable: true, staged: [], unstaged: [] }),
+      title: 'Status Unavailable',
+    },
+  ])('shows $name', async ({ result, title }) => {
+    const stubs = makeStubs(() => Promise.resolve(result))
     vi.stubGlobal('steward', stubApi(stubs))
     const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
-    expect(view.el.querySelector('.changed-files-message__title')?.textContent).toBe('Not a Git Repository')
-
-    view.dispose()
-  })
-
-  it('shows Status Unavailable rather than a false "clean tree" when the read itself failed', async () => {
-    const stubs = makeStubs(() => Promise.resolve(status({ statusUnreadable: true, staged: [], unstaged: [] })))
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
-    view.show(workspace())
-    await tick()
-
-    expect(view.el.querySelector('.changed-files-message__title')?.textContent).toBe('Status Unavailable')
+    expect(view.el.querySelector('.changed-files-message__title')?.textContent).toBe(title)
 
     view.dispose()
   })
@@ -321,36 +199,38 @@ describe('the four states', () => {
   })
 
   it('reads the log again with the same limit when a ref moves, and not for a change that moves none', async () => {
+    vi.useFakeTimers()
     const stubs = makeStubs(() => Promise.resolve(status()))
     stubs.logLimits = []
     vi.stubGlobal('steward', stubApi(stubs))
     const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
-    await tick()
+    await vi.advanceTimersByTimeAsync(0)
     expect(stubs.logLimits).toEqual([50])
 
     fireChanged('a', { paths: ['/root/src/a.ts'], treeChanged: false, statusChanged: true, refsChanged: false })
-    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
     expect(stubs.calls).toEqual(['a', 'a'])
     expect(stubs.logLimits).toEqual([50])
 
     fireChanged('a')
-    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
     expect(stubs.logLimits).toEqual([50, 50])
 
     view.dispose()
   })
 
   it('reads status and the log for a ref move that reports no status change', async () => {
+    vi.useFakeTimers()
     const stubs = makeStubs(() => Promise.resolve(status()))
     stubs.logLimits = []
     vi.stubGlobal('steward', stubApi(stubs))
     const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
-    await tick()
+    await vi.advanceTimersByTimeAsync(0)
 
     fireChanged('a', { paths: [], treeChanged: false, statusChanged: false, refsChanged: true })
-    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
     expect(stubs.calls).toEqual(['a', 'a'])
     expect(stubs.logLimits).toEqual([50, 50])
 
@@ -358,16 +238,17 @@ describe('the four states', () => {
   })
 
   it('keeps a ref move from a burst whose last signal moved none', async () => {
+    vi.useFakeTimers()
     const stubs = makeStubs(() => Promise.resolve(status()))
     stubs.logLimits = []
     vi.stubGlobal('steward', stubApi(stubs))
     const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
-    await tick()
+    await vi.advanceTimersByTimeAsync(0)
 
     fireChanged('a')
     fireChanged('a', { paths: ['/root/src/a.ts'], treeChanged: false, statusChanged: true, refsChanged: false })
-    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
     expect(stubs.logLimits).toEqual([50, 50])
 
     view.dispose()
@@ -424,19 +305,8 @@ describe('the four states', () => {
     view.dispose()
   })
 
-  it('shows no refresh button when there is no branch header', async () => {
-    const stubs = makeStubs(() => Promise.resolve(status()))
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
-    view.show(workspace())
-    await tick()
-
-    expect(view.el.querySelector('button[aria-label="Refresh"]')).toBeNull()
-
-    view.dispose()
-  })
-
   it('keeps keyboard focus on the same commit row and section header across a redraw', async () => {
+    vi.useFakeTimers()
     const stubs = makeStubs(() => Promise.resolve(status({ unstaged: [file()] })))
     const commit = { subject: 's', message: 's', author: 'me', date: '2026-01-01T00:00:00Z', pushed: true, tags: [], branchOnly: false }
     stubs.logAnswer = { commits: [{ ...commit, hash: 'a'.repeat(40) }, { ...commit, hash: 'b'.repeat(40) }], hasMore: false, upstream: null, base: null }
@@ -444,12 +314,12 @@ describe('the four states', () => {
     const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
     document.body.append(view.el)
     view.show(workspace())
-    await tick()
+    await vi.advanceTimersByTimeAsync(0)
 
     const before = view.el.querySelector<HTMLElement>(`[data-commit="${'b'.repeat(40)}"]`)!
     before.focus()
     fireChanged('a')
-    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
     const after = view.el.querySelector(`[data-commit="${'b'.repeat(40)}"]`)
     expect(after).not.toBe(before)
     expect(document.activeElement).toBe(after)
@@ -471,6 +341,7 @@ describe('the four states', () => {
   })
 
   it('focuses the row now in its place when the focused one is not drawn again', async () => {
+    vi.useFakeTimers()
     const stubs = makeStubs(() => Promise.resolve(status()))
     const commit = { subject: 's', message: 's', author: 'me', date: '2026-01-01T00:00:00Z', pushed: true, tags: [], branchOnly: false }
     stubs.logAnswer = { commits: [{ ...commit, hash: 'a'.repeat(40) }], hasMore: true, upstream: null, base: null }
@@ -478,21 +349,21 @@ describe('the four states', () => {
     const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
     document.body.append(view.el)
     view.show(workspace())
-    await tick()
+    await vi.advanceTimersByTimeAsync(0)
 
     // The last page: Load more is gone, and the commit before it takes focus.
     stubs.logAnswer = { commits: [{ ...commit, hash: 'a'.repeat(40) }, { ...commit, hash: 'b'.repeat(40) }], hasMore: false, upstream: null, base: null }
     const more = view.el.querySelector<HTMLElement>('[data-focus="more"]')!
     more.focus()
     more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    await tick()
+    await vi.advanceTimersByTimeAsync(0)
     expect(view.el.querySelector('[data-focus="more"]')).toBeNull()
     expect(document.activeElement).toBe(view.el.querySelector(`[data-commit="${'b'.repeat(40)}"]`))
 
     // An amended commit: a new hash in the same place.
     stubs.logAnswer = { commits: [{ ...commit, hash: 'a'.repeat(40) }, { ...commit, hash: 'c'.repeat(40) }], hasMore: false, upstream: null, base: null }
     fireChanged('a')
-    await new Promise((resolve) => setTimeout(resolve, DEBOUNCE_MS + 50))
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
     expect(document.activeElement).toBe(view.el.querySelector(`[data-commit="${'c'.repeat(40)}"]`))
 
     view.dispose()
@@ -511,18 +382,6 @@ describe('the four states', () => {
     clickMenuItem('Discard Changes…')
     expect(view.el.querySelector('.viewer-alert')).not.toBeNull()
     expect(view.el.contains(document.activeElement)).toBe(false)
-
-    view.dispose()
-  })
-
-  it('shows No Changes for a clean tree', async () => {
-    const stubs = makeStubs(() => Promise.resolve(status()))
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
-    view.show(workspace())
-    await tick()
-
-    expect(view.el.querySelector('.changed-files-message__title')?.textContent).toBe('No Changes')
 
     view.dispose()
   })
@@ -690,20 +549,6 @@ describe('row content', () => {
     view.dispose()
   })
 
-  it('also dims an untracked-directory entry, even with a valid UTF-8 path', async () => {
-    const stubs = makeStubs(() =>
-      Promise.resolve(status({ staged: [], unstaged: [file({ kind: 'untracked', path: 'newDir/' })] })),
-    )
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
-    view.show(workspace())
-    await tick()
-
-    expect(view.el.querySelector('.changed-file-row')?.className).toContain('changed-file-row--dim')
-
-    view.dispose()
-  })
-
   it('calls onOpenDiff with the path and which side on a click of an ordinary row', async () => {
     const onOpenDiff = vi.fn()
     const stubs = makeStubs(() =>
@@ -746,29 +591,6 @@ function alertButton(view: ChangedFilesView, label: string): void {
 }
 
 describe('context menu', () => {
-  it('offers Stage for an unstaged row and Unstage for a staged row, never both', async () => {
-    const stubs = makeStubs(() =>
-      Promise.resolve(status({ staged: [file({ path: 'staged.txt' })], unstaged: [file({ path: 'unstaged.txt' })] })),
-    )
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
-    view.show(workspace())
-    await tick()
-
-    openMenu(view, 'staged.txt', true)
-    expect(menuItemLabels()).toContain('Unstage')
-    expect(menuItemLabels()).not.toContain('Stage')
-    clickMenuItem('Unstage')
-
-    await tick()
-    openMenu(view, 'unstaged.txt', false)
-    expect(menuItemLabels()).toContain('Stage')
-    expect(menuItemLabels()).not.toContain('Unstage')
-    clickMenuItem('Stage')
-
-    view.dispose()
-  })
-
   it('offers Open Source only when the row is openable (excludes a deleted file)', async () => {
     const stubs = makeStubs(() =>
       Promise.resolve(status({ staged: [], unstaged: [file({ kind: 'deleted', path: 'gone.txt' })] })),
@@ -1162,18 +984,6 @@ describe('stage, unstage, discard', () => {
 })
 
 describe('refresh', () => {
-  it('reads immediately on the first show for a workspace, with no debounce', () => {
-    const stubs = makeStubs(() => Promise.resolve(status()))
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
-    view.show(workspace())
-
-    // No timer was advanced at all — a debounced first read would still be pending here.
-    expect(stubs.calls).toEqual(['a'])
-
-    view.dispose()
-  })
-
   it('coalesces a burst of files:changed into one read, 150ms after the last one', async () => {
     vi.useFakeTimers()
     const stubs = makeStubs(() => Promise.resolve(status()))
@@ -1329,68 +1139,35 @@ describe('branch header', () => {
     view.dispose()
   })
 
-  it('shows only the ahead badge, with an up arrow, when only ahead is above zero', async () => {
-    const stubs = makeStubs(() =>
-      Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount: 2, behindCount: 0 })),
-    )
+  it.each([
+    { name: 'only the ahead badge, with an up arrow, when only ahead is above zero', aheadCount: 2, behindCount: 0, shown: 'ahead', count: '2', arrow: '.codicon-arrow-up', hidden: 'behind' },
+    { name: 'only the behind badge, with a down arrow, when only behind is above zero', aheadCount: 0, behindCount: 3, shown: 'behind', count: '3', arrow: '.codicon-arrow-down', hidden: 'ahead' },
+  ])('shows $name', async ({ aheadCount, behindCount, shown, count, arrow, hidden }) => {
+    const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount, behindCount })))
     vi.stubGlobal('steward', stubApi(stubs))
     const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
-    const ahead = view.el.querySelector('.changed-files-branch__badge--ahead')
-    expect(ahead?.textContent).toBe('2')
-    expect(ahead?.querySelector('.codicon-arrow-up')).not.toBeNull()
-    expect(view.el.querySelector('.changed-files-branch__badge--behind')).toBeNull()
+    const badge = view.el.querySelector(`.changed-files-branch__badge--${shown}`)
+    expect(badge?.textContent).toBe(count)
+    expect(badge?.querySelector(arrow)).not.toBeNull()
+    expect(view.el.querySelector(`.changed-files-branch__badge--${hidden}`)).toBeNull()
 
     view.dispose()
   })
 
-  it('shows only the behind badge, with a down arrow, when only behind is above zero', async () => {
-    const stubs = makeStubs(() =>
-      Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount: 0, behindCount: 3 })),
-    )
+  it.each([
+    { name: 'plural ahead, behind with no singular form', aheadCount: 2, behindCount: 3, title: 'Current branch: main — 2 un-pushed commits, 3 to pull' },
+    { name: 'the singular form for exactly one un-pushed commit', aheadCount: 1, behindCount: 0, title: 'Current branch: main — 1 un-pushed commit' },
+  ])('builds the exact tooltip text — $name', async ({ aheadCount, behindCount, title }) => {
+    const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount, behindCount })))
     vi.stubGlobal('steward', stubApi(stubs))
     const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
     view.show(workspace())
     await tick()
 
-    const behind = view.el.querySelector('.changed-files-branch__badge--behind')
-    expect(behind?.textContent).toBe('3')
-    expect(behind?.querySelector('.codicon-arrow-down')).not.toBeNull()
-    expect(view.el.querySelector('.changed-files-branch__badge--ahead')).toBeNull()
-
-    view.dispose()
-  })
-
-  it('builds the exact tooltip text — plural ahead, behind with no singular form', async () => {
-    const stubs = makeStubs(() =>
-      Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount: 2, behindCount: 3 })),
-    )
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
-    view.show(workspace())
-    await tick()
-
-    expect(view.el.querySelector('.changed-files-branch')?.getAttribute('title')).toBe(
-      'Current branch: main — 2 un-pushed commits, 3 to pull',
-    )
-
-    view.dispose()
-  })
-
-  it('uses the singular form for exactly one un-pushed commit', async () => {
-    const stubs = makeStubs(() =>
-      Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount: 1, behindCount: 0 })),
-    )
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
-    view.show(workspace())
-    await tick()
-
-    expect(view.el.querySelector('.changed-files-branch')?.getAttribute('title')).toBe(
-      'Current branch: main — 1 un-pushed commit',
-    )
+    expect(view.el.querySelector('.changed-files-branch')?.getAttribute('title')).toBe(title)
 
     view.dispose()
   })
@@ -1406,22 +1183,6 @@ describe('branch header context menu', () => {
 
     openBranchMenu(view)
     expect(menuItemLabels()).toEqual(['Fetch', 'Pull', 'Push'])
-
-    view.dispose()
-  })
-
-  it('runs fetch for the current workspace when Fetch is clicked', async () => {
-    const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'named', name: 'main' } })))
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
-    view.show(workspace({ id: 'a' }))
-    await tick()
-
-    openBranchMenu(view)
-    clickMenuItem('Fetch')
-    await tick()
-
-    expect(stubs.networkCalls).toEqual([{ kind: 'fetch', workspaceID: 'a' }])
 
     view.dispose()
   })

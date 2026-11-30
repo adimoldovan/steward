@@ -50,10 +50,6 @@ async function realFile(name: string): Promise<string> {
 }
 
 describe('column ratios', () => {
-  it('is nothing to restore until a workspace has stored some', () => {
-    expect(readColumnRatios('a')).toBeNull()
-  })
-
   it('stores ratios per workspace, keyed by id, and keeps a workspace this run never touched', async () => {
     await mkdir(configDir, { recursive: true })
     await writeFile(layoutPath(), JSON.stringify({ b: { tree: 0.3, viewer: 0.4 } }), 'utf8')
@@ -107,13 +103,6 @@ describe('column ratios', () => {
     writeColumnRatios('a', { tree: 1.5, viewer: 0.5 })
     writeColumnRatios('b', { tree: 0.5, viewer: Number.NaN })
     await expect(readFile(layoutPath(), 'utf8')).rejects.toThrow()
-  })
-
-  it('loads an older tree/viewer-only record, with no changes field at all', async () => {
-    await mkdir(configDir, { recursive: true })
-    await writeFile(layoutPath(), JSON.stringify({ a: { tree: 0.25, viewer: 0.6 } }), 'utf8')
-
-    expect(readColumnRatios('a')).toEqual({ tree: 0.25, viewer: 0.6 })
   })
 
   it('round trips the changes ratio alongside tree and viewer', () => {

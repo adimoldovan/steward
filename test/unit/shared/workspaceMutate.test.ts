@@ -82,52 +82,22 @@ describe('validateMutation — setParked', () => {
 })
 
 describe('validateMutation — setCommands', () => {
-  it('accepts a valid payload, shortcut included', () => {
-    const payload = {
-      op: 'setCommands',
-      id: 'a',
-      commands: [{ name: 'Build', command: 'npm run build', shortcut: 'cmd+shift+b' }],
-    }
+  it.each([
+    ['a valid payload, shortcut included', [{ name: 'Build', command: 'npm run build', shortcut: 'cmd+shift+b' }]],
+    ['a null shortcut', [{ name: 'Build', command: 'npm run build', shortcut: null }]],
+    ['an empty array', []],
+  ])('accepts %s', (_name, commands) => {
+    const payload = { op: 'setCommands', id: 'a', commands }
     expect(validateMutation(payload)).toEqual(payload)
   })
 
-  it('accepts a null shortcut', () => {
-    const payload = { op: 'setCommands', id: 'a', commands: [{ name: 'Build', command: 'npm run build', shortcut: null }] }
-    expect(validateMutation(payload)).toEqual(payload)
-  })
-
-  it('accepts an empty array', () => {
-    expect(validateMutation({ op: 'setCommands', id: 'a', commands: [] })).toEqual({
-      op: 'setCommands',
-      id: 'a',
-      commands: [],
-    })
-  })
-
-  it('rejects a commands entry missing a required string field', () => {
-    expect(
-      validateMutation({ op: 'setCommands', id: 'a', commands: [{ name: 'Build', shortcut: null }] }),
-    ).toBeNull()
-  })
-
-  it('rejects a commands entry with a non-string, non-null shortcut', () => {
-    expect(
-      validateMutation({
-        op: 'setCommands',
-        id: 'a',
-        commands: [{ name: 'Build', command: 'npm run build', shortcut: 7 }],
-      }),
-    ).toBeNull()
-  })
-
-  it('rejects a commands entry missing the shortcut key entirely', () => {
-    expect(
-      validateMutation({ op: 'setCommands', id: 'a', commands: [{ name: 'Build', command: 'npm run build' }] }),
-    ).toBeNull()
-  })
-
-  it('rejects commands that is not an array', () => {
-    expect(validateMutation({ op: 'setCommands', id: 'a', commands: 'nope' })).toBeNull()
+  it.each([
+    ['a commands entry missing a required string field', [{ name: 'Build', shortcut: null }]],
+    ['a commands entry with a non-string, non-null shortcut', [{ name: 'Build', command: 'npm run build', shortcut: 7 }]],
+    ['a commands entry missing the shortcut key entirely', [{ name: 'Build', command: 'npm run build' }]],
+    ['commands that is not an array', 'nope'],
+  ])('rejects %s', (_name, commands) => {
+    expect(validateMutation({ op: 'setCommands', id: 'a', commands })).toBeNull()
   })
 })
 
@@ -224,7 +194,7 @@ describe('validateMutation — unrecognized op', () => {
   })
 })
 
-describe('applyMutation dispatch for the three new ops', () => {
+describe('applyMutation dispatch', () => {
   const at = 0
 
   it('dispatches setWorkStatus', () => {
@@ -243,16 +213,6 @@ describe('applyMutation dispatch for the three new ops', () => {
     expect(applyMutation(list, mutation, at)?.[0]?.commands).toEqual([
       { name: 'Build', command: 'npm run build', shortcut: null },
     ])
-  })
-
-  it('dispatches setWorkspaceSettings and refuses an unknown id like the other ops', () => {
-    const list = [workspace({ id: 'a' })]
-    const mutation: Mutation = {
-      op: 'setWorkspaceSettings',
-      id: 'ghost',
-      settings: { claudeCommand: null, remoteCommand: null, archiveCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
-    }
-    expect(applyMutation(list, mutation, at)).toBeNull()
   })
 })
 

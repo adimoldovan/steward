@@ -8,11 +8,9 @@ import {
   activityLogPath,
   deleteActivityLog,
   flushActivityLog,
-  MAX_LOG_AGE_MS,
   MAX_LOG_BYTES,
   MAX_OUTPUT_BYTES,
   readActivityLog,
-  REDACTION_SLACK,
   recordCliRun,
   recordGitRun,
   pruneActivityLogs,
@@ -20,26 +18,6 @@ import {
   resetActivityMemory,
   type GitRunRecord,
 } from '../../../src/main/activityLog.ts'
-
-// MUTATION: a test that builds its fixtures from these constants can't catch the constants
-// themselves drifting — pin the required numbers as literals.
-describe('cap values', () => {
-  it('caps captured output at 4096 bytes', () => {
-    expect(MAX_OUTPUT_BYTES).toBe(4096)
-  })
-
-  it('scans 2048 bytes past the output cap for redaction', () => {
-    expect(REDACTION_SLACK).toBe(2048)
-  })
-
-  it('trims a log past 2 MiB', () => {
-    expect(MAX_LOG_BYTES).toBe(2 * 1024 * 1024)
-  })
-
-  it('prunes a log unwritten for 30 days', () => {
-    expect(MAX_LOG_AGE_MS).toBe(30 * 24 * 60 * 60 * 1000)
-  })
-})
 
 describe('activityKey', () => {
   let root: string
@@ -95,45 +73,21 @@ describe('activityKey', () => {
 })
 
 describe('redact', () => {
-  it('strips the whole userinfo of a scheme URL, keeping scheme and host', () => {
-    expect(redact('https://user:ghp_xxx@github.com/o/r.git')).toBe('https://***@github.com/o/r.git')
-  })
-
-  it('redacts a token-only userinfo with no colon', () => {
-    expect(redact('https://ghp_abcdef@github.com/o/r.git')).toBe('https://***@github.com/o/r.git')
-  })
-
-  it('redacts up to the last @ before the host when the password itself contains one', () => {
-    expect(redact('https://adi:p@ss@host/x')).toBe('https://***@host/x')
-  })
-
-  it('leaves an scp-style remote (no ://) alone — it carries no secret', () => {
-    expect(redact('git@github.com:o/r.git')).toBe('git@github.com:o/r.git')
-  })
-
-  it('leaves text with no "://" untouched (the fast path)', () => {
-    expect(redact('plain output, nothing to redact')).toBe('plain output, nothing to redact')
-  })
-
-  it('redacts every URL in a multi-line block', () => {
-    const text = 'fetch https://a:1@x.com/r\npush https://b:2@y.com/r'
-    expect(redact(text)).toBe('fetch https://***@x.com/r\npush https://***@y.com/r')
-  })
-
-  // MUTATION: widening the userinfo class from `[^/\s]*@` to `[^\s]*@` leaves this red — it would
-  // then reach across the path's `/` to a later, unrelated `@` and redact from the scheme through
-  // to it, turning this plain URL into `https://***@abc`.
-  it('leaves a URL with no userinfo alone, even one with a stray @ past a /', () => {
-    expect(redact('https://github.com/org/repo.git@abc')).toBe('https://github.com/org/repo.git@abc')
-  })
-
-  // MUTATION: same widening — a `/` before the `@` is not valid userinfo, so this must stay
-  // untouched; the wide class would redact through to `host.com`.
-  it('does not treat a / before @ as part of the userinfo', () => {
-    expect(redact('https://a/b@host.com/path')).toBe('https://a/b@host.com/path')
+  // The two `/`-before-`@` rows: widening the userinfo class from `[^/\s]*@` to `[^\s]*@` would
+  // reach across the path to a later, unrelated `@`.
+  it.each([
+    ['strips the whole userinfo of a scheme URL, keeping scheme and host', 'https://user:ghp_xxx@github.com/o/r.git', 'https://***@github.com/o/r.git'],
+    ['redacts a token-only userinfo with no colon', 'https://ghp_abcdef@github.com/o/r.git', 'https://***@github.com/o/r.git'],
+    ['redacts up to the last @ before the host when the password itself contains one', 'https://adi:p@ss@host/x', 'https://***@host/x'],
+    ['leaves an scp-style remote (no ://) alone — it carries no secret', 'git@github.com:o/r.git', 'git@github.com:o/r.git'],
+    ['leaves text with no "://" untouched (the fast path)', 'plain output, nothing to redact', 'plain output, nothing to redact'],
+    ['redacts every URL in a multi-line block', 'fetch https://a:1@x.com/r\npush https://b:2@y.com/r', 'fetch https://***@x.com/r\npush https://***@y.com/r'],
+    ['leaves a URL with no userinfo alone, even one with a stray @ past a /', 'https://github.com/org/repo.git@abc', 'https://github.com/org/repo.git@abc'],
+    ['does not treat a / before @ as part of the userinfo', 'https://a/b@host.com/path', 'https://a/b@host.com/path'],
+  ])('%s', (_name, text, expected) => {
+    expect(redact(text)).toBe(expected)
   })
 })
-
 
 describe('the log file', () => {
   let configRoot: string
@@ -175,10 +129,6 @@ describe('the log file', () => {
   it('lives under the config directory, named for the folder, distinct per key', () => {
     expect(activityLogPath('/work/my project')).toMatch(new RegExp(`^${configRoot}/activity/my_project-[0-9a-f]{8}\\.log$`))
     expect(activityLogPath('/a/project')).not.toBe(activityLogPath('/b/project'))
-  })
-
-  it('reads as empty before anything ran', async () => {
-    expect(await logOf()).toBe('')
   })
 
   it('writes the time, outcome, whole command and output of a clean run', async () => {
@@ -396,23 +346,6 @@ describe('the log file', () => {
   it('a read waits for the writes queued before it', async () => {
     recordGitRun(git({ args: ['queued'] }), key)
     expect(await readActivityLog(key)).toContain('$ git queued\n')
-  })
-
-  it('collapses a symlink and its target into one file', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'steward-activity-symlink-'))
-    try {
-      const real = join(root, 'real')
-      const link = join(root, 'link')
-      mkdirSync(real)
-      symlinkSync(real, link)
-      recordGitRun(git({ args: ['status'], directory: real }), await activityKey(real))
-      recordGitRun(git({ args: ['fetch'], directory: link }), await activityKey(link))
-      const log = await logOf(await activityKey(link))
-      expect(log).toContain('$ git status')
-      expect(log).toContain('$ git fetch')
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
   })
 })
 

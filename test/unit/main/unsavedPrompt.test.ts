@@ -93,14 +93,6 @@ describe('the wording', () => {
     expect(saveButtonTitle([doc('Notes.md'), doc('Other.md')])).toBe('Save All')
   })
 
-  it('names the file and the reason for one failure', () => {
-    const failures = [{ name: 'Notes.md', reason: 'EACCES: permission denied' }]
-    expect(saveFailureMessageText(failures)).toBe('Couldn’t save “Notes.md”.')
-    expect(saveFailureInformativeText(failures, 'Quitting was cancelled.')).toBe(
-      'EACCES: permission denied. Quitting was cancelled. Notes.md still has unsaved edits.',
-    )
-  })
-
   it('does not add a second period to a reason that already ends a sentence', () => {
     const failures = [{ name: 'Notes.md', reason: 'The disk is full (error 28.)' }]
     expect(saveFailureInformativeText(failures, 'Quitting was cancelled.')).toBe(

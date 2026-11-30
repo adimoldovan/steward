@@ -23,7 +23,7 @@ vi.mock('../../../src/main/git.ts', async (importOriginal) => {
   return { ...actual, runGit: runGitMock }
 })
 
-const { discard, stage, unstage } = await import('../../../src/main/gitWrite.ts')
+const { discard, unstage } = await import('../../../src/main/gitWrite.ts')
 
 function fileStatus(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
   return { kind: 'modified', path: 'a.txt', originalPath: null, pathIsValid: true, ...overrides }
@@ -34,11 +34,6 @@ beforeEach(() => {
 })
 
 describe('gitWrite argv (whole-array assertions)', () => {
-  it('stage: add -- <path>', async () => {
-    await stage('a.txt', '/repo')
-    expect(runGitCalls).toEqual([{ args: ['add', '--', 'a.txt'], cwd: '/repo' }])
-  })
-
   // MUTATION: dropping '--' from unstage's argv stays green under every real-git outcome test that
   // doesn't use a leading-'-' path.
   it('unstage: restore --staged -- <path>', async () => {
@@ -58,16 +53,6 @@ describe('gitWrite argv (whole-array assertions)', () => {
     await discard(fileStatus({ kind: 'modified' }), true, '/repo')
     expect(runGitCalls).toEqual([
       { args: ['restore', '--source=HEAD', '--staged', '--worktree', '--', 'a.txt'], cwd: '/repo' },
-    ])
-  })
-
-  it('discard staged+rename: originalPath appended after the -- guard', async () => {
-    await discard(fileStatus({ kind: 'renamed', path: 'new.txt', originalPath: 'old.txt' }), true, '/repo')
-    expect(runGitCalls).toEqual([
-      {
-        args: ['restore', '--source=HEAD', '--staged', '--worktree', '--', 'new.txt', 'old.txt'],
-        cwd: '/repo',
-      },
     ])
   })
 

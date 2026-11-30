@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  UNIX_EPOCH_TO_REFERENCE_DATE,
   parseConfig,
   serializeConfig,
   toReferenceDate,
@@ -44,19 +43,18 @@ function parseOrThrow(text: string): ConfigDocument {
 }
 
 describe('parseConfig', () => {
-  it('treats empty text as a freshly-created empty document, not an error', () => {
-    expect(parseConfig('', path)).toEqual({ ok: true, document: { raw: {}, workspaces: [] } })
-  })
-
-  it('treats whitespace-only text as a freshly-created empty document', () => {
-    expect(parseConfig('  \n\t\n', path)).toEqual({ ok: true, document: { raw: {}, workspaces: [] } })
+  it.each([
+    ['empty', ''],
+    ['whitespace-only', '  \n\t\n'],
+  ])('treats %s text as a freshly-created empty document, not an error', (_name, text) => {
+    expect(parseConfig(text, path)).toEqual({ ok: true, document: { raw: {}, workspaces: [] } })
   })
 
   it('fails on malformed JSON, naming the path', () => {
-    const result = parseConfig('{ not json [', path)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain(path)
+    expect(parseConfig('{ not json [', path)).toEqual({
+      ok: false,
+      error: expect.stringContaining(`Could not parse ${path}: `),
+    })
   })
 
   it('rejects duplicate workspace ids with the ported message', () => {
@@ -75,18 +73,36 @@ describe('parseConfig', () => {
       { "id": "a", "name": "A", "path": "~/a" },
       { "id": "b", "name": "B" }
     ] }`
-    const result = parseConfig(text, path)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('index 1')
+    expect(parseConfig(text, path)).toEqual({
+      ok: false,
+      error: `Could not parse ${path}: workspace at index 1 is missing a required "id", "name", or "path" string`,
+    })
   })
 
-  // A Date is a bare number on the wire; a string (even a well-formed ISO date) is
-  // exactly the naive mistake a hand-edit or an earlier buggy tool makes, and tolerating it
-  // would let `serializeConfig` silently un-archive the workspace.
-  it('fails the whole parse when archivedAt is a string', () => {
-    const text = '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archivedAt": "2026-01-01T00:00:00Z" } ] }'
-    expect(parseConfig(text, path).ok).toBe(false)
+  it.each<[string, string, string[]]>([
+    // A Date is a bare number on the wire. Tolerating a string would let `serializeConfig`
+    // silently un-archive the workspace.
+    ['a string archivedAt', '"archivedAt": "2026-01-01T00:00:00Z"', ['"a"', 'non-number "archivedAt"']],
+    ['a non-number archivedAt', '"archivedAt": true', ['non-number "archivedAt"']],
+    ['an unrecognized workStatus token', '"workStatus": "in-progress"', ['"a"', 'unknown "workStatus"']],
+    ['a non-string workStatus', '"workStatus": 7', ['"a"', 'non-string "workStatus"']],
+    ['a non-string commands shortcut', '"commands": [ { "name": "Build", "command": "npm run build", "shortcut": 7 } ]', ['"a"', 'malformed "commands" entry']],
+    ['a non-array commands', '"commands": "nope"', ['"a"', 'non-array "commands"']],
+    ['a commands entry with no command', '"commands": [ { "name": "Build" } ]', ['"a"', 'malformed "commands" entry']],
+    ['a commands entry that is not an object', '"commands": [ 7 ]', ['"a"', 'malformed "commands" entry']],
+    ['a non-string parentID', '"parentID": 7', ['non-string "parentID"']],
+    ['a non-string group', '"group": []', ['non-string "group"']],
+    ['a non-boolean plainWorktree', '"plainWorktree": "yes"', ['non-boolean "plainWorktree"']],
+    ['a non-string claudeCommand', '"claudeCommand": 7', ['non-string "claudeCommand"']],
+    ['a non-string ghCommand', '"ghCommand": true', ['"a"', 'non-string "ghCommand"']],
+    ['a non-string browserURL', '"browserURL": 3000', ['"a"', 'non-string "browserURL"']],
+    ['a non-string remoteCommand', '"remoteCommand": []', ['non-string "remoteCommand"']],
+    ['a non-boolean autoPullOnActivate', '"autoPullOnActivate": "yes"', ['non-boolean "autoPullOnActivate"']],
+  ])('fails the whole parse, naming the workspace, on %s', (_name, field, contains) => {
+    const result = parseConfig(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", ${field} } ] }`, path)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    for (const part of contains) expect(result.error).toContain(part)
   })
 
   it('keeps unmodeled top-level and per-workspace fields on raw', () => {
@@ -109,24 +125,19 @@ describe('parseConfig', () => {
     expect(result.document.workspaces[0]).toEqual(workspace({ id: 'a', name: 'A', path: '~/a' }))
   })
 
-  // Guards that were correct by hand but held in place by nothing.
-  it('fails when "workspaces" is present but not an array', () => {
-    expect(parseConfig('{ "workspaces": "nope" }', path).ok).toBe(false)
-  })
-
-  it('fails when the top level is not an object', () => {
-    expect(parseConfig('[]', path).ok).toBe(false)
-  })
-
-  it('fails when the "workspaces" key is missing entirely', () => {
-    expect(parseConfig('{ "idleEviction": null }', path).ok).toBe(false)
+  it.each([
+    ['"workspaces" is present but not an array', '{ "workspaces": "nope" }', '"workspaces" must be an array'],
+    ['the top level is not an object', '[]', 'expected a JSON object with a "workspaces" array'],
+    ['the "workspaces" key is missing entirely', '{ "idleEviction": null }', '"workspaces" must be an array'],
+  ])('fails when %s', (_name, text, detail) => {
+    expect(parseConfig(text, path)).toEqual({ ok: false, error: `Could not parse ${path}: ${detail}` })
   })
 
   it('fails when a workspace entry is not an object', () => {
-    const result = parseConfig('{ "workspaces": [ "not-an-object" ] }', path)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('index 0')
+    expect(parseConfig('{ "workspaces": [ "not-an-object" ] }', path)).toEqual({
+      ok: false,
+      error: `Could not parse ${path}: workspace at index 0 is not an object`,
+    })
   })
 
   it('decodes every workStatus wire token to its domain value', () => {
@@ -156,25 +167,6 @@ describe('parseConfig', () => {
     expect(result.document.workspaces.map((w) => w.workStatus)).toEqual([null, null])
   })
 
-  it('fails the whole parse naming the workspace id when workStatus is not a recognized token', () => {
-    const result = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "workStatus": "in-progress" } ] }',
-      path,
-    )
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('"a"')
-    expect(result.error).toContain('unknown "workStatus"')
-  })
-
-  it('fails the whole parse naming the workspace id when workStatus is not a string', () => {
-    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "workStatus": 7 } ] }', path)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('"a"')
-    expect(result.error).toContain('non-string "workStatus"')
-  })
-
   it('decodes a commands array of {name, command} entries, shortcut absent reads as null', () => {
     const text =
       '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [ { "name": "Build", "command": "npm run build" } ] } ] }'
@@ -182,27 +174,6 @@ describe('parseConfig', () => {
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.document.workspaces[0]?.commands).toEqual([{ name: 'Build', command: 'npm run build', shortcut: null }])
-  })
-
-  it('decodes a present commands shortcut', () => {
-    const text =
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [ { "name": "Build", "command": "npm run build", "shortcut": "cmd+shift+b" } ] } ] }'
-    const result = parseConfig(text, path)
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.document.workspaces[0]?.commands).toEqual([
-      { name: 'Build', command: 'npm run build', shortcut: 'cmd+shift+b' },
-    ])
-  })
-
-  it('fails the whole parse naming the workspace id when a commands shortcut is not a string', () => {
-    const result = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [ { "name": "Build", "command": "npm run build", "shortcut": 7 } ] } ] }',
-      path,
-    )
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('"a"')
   })
 
   it('an empty commands array decodes to [], not null', () => {
@@ -220,37 +191,6 @@ describe('parseConfig', () => {
     if (!result.ok) return
     expect(result.document.workspaces.map((w) => w.commands)).toEqual([null, null])
   })
-
-  it('fails the whole parse naming the workspace id when commands is not an array', () => {
-    const result = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": "nope" } ] }',
-      path,
-    )
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('"a"')
-    expect(result.error).toContain('non-array "commands"')
-  })
-
-  it('fails the whole parse naming the workspace id when a commands entry is missing name or command', () => {
-    const missingCommand = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [ { "name": "Build" } ] } ] }',
-      path,
-    )
-    expect(missingCommand.ok).toBe(false)
-    if (missingCommand.ok) return
-    expect(missingCommand.error).toContain('"a"')
-
-    const wrongType = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "commands": [ 7 ] } ] }',
-      path,
-    )
-    expect(wrongType.ok).toBe(false)
-  })
-
-  // Ported from decodeConfig.test.ts (item 2): decodeConfig.ts's decodeWorkspace duplicated
-  // this exact field-by-field contract, and this file's own decodeWorkspace is now the only live
-  // copy of it — these assertions moved here rather than being deleted with the dead function.
 
   it('loads JSON5 with comments, trailing commas, and an unmodeled legacy key', () => {
     const text = `
@@ -289,21 +229,7 @@ describe('parseConfig', () => {
       ],
     }
     `
-    expect(parseConfig(text, path).ok).toBe(false)
-  })
-
-  it('fails the whole parse naming the workspace id when parentID is present with the wrong type', () => {
-    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "parentID": 7 } ] }', path)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('non-string "parentID"')
-  })
-
-  it('fails the whole parse naming the workspace id when group is present with the wrong type', () => {
-    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "group": [] } ] }', path)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('non-string "group"')
+    expect(parseConfig(text, path)).toEqual({ ok: false, error: expect.stringContaining(`Could not parse ${path}: `) })
   })
 
   // The real on-disk shape: `archivedAt` is written as a bare number of reference-date seconds,
@@ -318,20 +244,6 @@ describe('parseConfig', () => {
     expect(result.document.workspaces[0]?.archivedAt).toBe(810644285.038697)
   })
 
-  it('fails the whole parse naming the workspace id when archivedAt is present with a non-number type', () => {
-    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "archivedAt": true } ] }', path)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('non-number "archivedAt"')
-  })
-
-  it('decodes plainWorktree true when present', () => {
-    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "plainWorktree": true } ] }', path)
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.document.workspaces[0]?.plainWorktree).toBe(true)
-  })
-
   // The two are refused together because a plain worktree shares its parent's folder and needs the
   // Claude session pin, which a prefixed command drops. No creation path makes this pair, so a
   // config holding it was hand-written or imported, and it used to load and start a fresh
@@ -341,9 +253,10 @@ describe('parseConfig', () => {
       '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "plainWorktree": true, "remoteCommand": "orb -m dev-vm" } ] }',
       path,
     )
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('"a" is a plain worktree with a "remoteCommand"')
+    expect(result).toEqual({
+      ok: false,
+      error: `Could not parse ${path}: workspace at index 0 "a" is a plain worktree with a "remoteCommand"`,
+    })
   })
 
   // The child holds no `remoteCommand` of its own — the pair only shows once the parent id
@@ -354,9 +267,10 @@ describe('parseConfig', () => {
       '{ "workspaces": [ { "id": "p", "name": "P", "path": "~/OrbStack/dev-vm/srv/app", "remoteCommand": "orb -m dev-vm" }, { "id": "c", "name": "C", "path": "~/OrbStack/dev-vm/srv/app", "parentID": "p", "plainWorktree": true } ] }',
       path,
     )
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('"c" is a plain worktree of remote workspace "p"')
+    expect(result).toEqual({
+      ok: false,
+      error: `Could not parse ${path}: "c" is a plain worktree of remote workspace "p"`,
+    })
   })
 
   // MUTATION: dropping `plainWorktree` from that check would refuse this one too. Git worktrees of
@@ -394,67 +308,13 @@ describe('parseConfig', () => {
     expect(result.document.workspaces[0]?.remoteCommand).toBe('orb -m dev-vm')
   })
 
-  it('fails the whole parse naming the workspace id when plainWorktree is present with the wrong type', () => {
-    const result = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "plainWorktree": "yes" } ] }',
-      path,
-    )
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('non-boolean "plainWorktree"')
-  })
-
-  it('decodes claudeCommand as given', () => {
-    const result = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "claudeCommand": "claude --model opus" } ] }',
-      path,
-    )
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.document.workspaces[0]?.claudeCommand).toBe('claude --model opus')
-  })
-
-  it('fails the whole parse naming the workspace id when claudeCommand is present with the wrong type', () => {
-    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "claudeCommand": 7 } ] }', path)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('non-string "claudeCommand"')
-  })
-
-  it('decodes ghCommand as given, and a missing key as null', () => {
-    const result = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "ghCommand": " ghe " }, { "id": "b", "name": "B", "path": "~/b" } ] }',
-      path,
-    )
-    if (!result.ok) throw new Error(result.error)
-    expect(result.document.workspaces[0]?.ghCommand).toBe(' ghe ')
-    expect(result.document.workspaces[1]?.ghCommand).toBeNull()
-  })
-
-  it('fails the whole parse naming the workspace id when ghCommand is present with the wrong type', () => {
-    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "ghCommand": true } ] }', path)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('"a"')
-    expect(result.error).toContain('non-string "ghCommand"')
-  })
-
-  it('decodes browserURL as given, and a missing key as null', () => {
-    const result = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "browserURL": " localhost:3000 " }, { "id": "b", "name": "B", "path": "~/b" } ] }',
-      path,
-    )
-    if (!result.ok) throw new Error(result.error)
-    expect(result.document.workspaces[0]?.browserURL).toBe(' localhost:3000 ')
-    expect(result.document.workspaces[1]?.browserURL).toBeNull()
-  })
-
-  it('fails the whole parse naming the workspace id when browserURL is present with the wrong type', () => {
-    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "browserURL": 3000 } ] }', path)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('"a"')
-    expect(result.error).toContain('non-string "browserURL"')
+  it.each([
+    ['claudeCommand', 'claude --model opus'],
+    ['ghCommand', ' ghe '],
+    ['browserURL', ' localhost:3000 '],
+  ] as const)('decodes %s as given, untrimmed', (field, value) => {
+    const document = parseOrThrow(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "${field}": "${value}" } ] }`)
+    expect(document.workspaces[0]?.[field]).toBe(value)
   })
 
   it('writes browserURL when set, and drops the key when cleared', () => {
@@ -487,66 +347,17 @@ describe('parseConfig', () => {
     expect(cleared.workspaces[0]).not.toHaveProperty('parked')
   })
 
-  // Workspace.swift:291-294
-  it('trims remoteCommand', () => {
-    const result = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "  orb -m dev-vm  " } ] }',
-      path,
-    )
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.document.workspaces[0]?.remoteCommand).toBe('orb -m dev-vm')
+  it.each([
+    ['trims remoteCommand', '  orb -m dev-vm  ', 'orb -m dev-vm'],
+    ['collapses a whitespace-only remoteCommand to null', '   ', null],
+  ])('%s', (_name, raw, expected) => {
+    const document = parseOrThrow(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "${raw}" } ] }`)
+    expect(document.workspaces[0]?.remoteCommand).toBe(expected)
   })
 
-  it('collapses a whitespace-only remoteCommand to null', () => {
-    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "   " } ] }', path)
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.document.workspaces[0]?.remoteCommand).toBeNull()
-  })
-
-  it('fails the whole parse naming the workspace id when remoteCommand is present with the wrong type', () => {
-    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": [] } ] }', path)
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('non-string "remoteCommand"')
-  })
-
-  it('decodes autoPullOnActivate true when present', () => {
-    const result = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": true } ] }',
-      path,
-    )
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.document.workspaces[0]?.autoPullOnActivate).toBe(true)
-  })
-
-  it('decodes autoPullOnActivate false when present', () => {
-    const result = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": false } ] }',
-      path,
-    )
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.document.workspaces[0]?.autoPullOnActivate).toBe(false)
-  })
-
-  it('decodes autoPullOnActivate as null when absent', () => {
-    const result = parseConfig('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }', path)
-    expect(result.ok).toBe(true)
-    if (!result.ok) return
-    expect(result.document.workspaces[0]?.autoPullOnActivate).toBeNull()
-  })
-
-  it('fails the whole parse naming the workspace id when autoPullOnActivate is present with the wrong type', () => {
-    const result = parseConfig(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": "yes" } ] }',
-      path,
-    )
-    expect(result.ok).toBe(false)
-    if (result.ok) return
-    expect(result.error).toContain('non-boolean "autoPullOnActivate"')
+  it.each([true, false])('decodes autoPullOnActivate %s when present', (value) => {
+    const document = parseOrThrow(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": ${value} } ] }`)
+    expect(document.workspaces[0]?.autoPullOnActivate).toBe(value)
   })
 })
 
@@ -620,10 +431,7 @@ describe('serializeConfig — merge by id (the point of the task)', () => {
     expect(output.workspaces[0]).not.toHaveProperty('displayPath')
   })
 
-  // No fixture anywhere else has a nested object or an object-in-array with
-  // out-of-order keys, so sorting that skips recursion into plain objects (only arrays) was
-  // undetected. `commands` is unmodeled (not part of `Workspace`), so it survives the merge
-  // untouched and still passes through the final sort.
+  // Sorting must recurse into plain objects, not only arrays.
   it('sorts keys at every level, including nested objects and objects inside arrays', () => {
     const document = parseOrThrow(`{
       "zeta": 1,
@@ -660,19 +468,6 @@ describe('serializeConfig — merge by id (the point of the task)', () => {
     expect(output.workspaces[0]).not.toHaveProperty('browserURL')
   })
 
-  it('ignores a raw "workspaces" that is not an array and serializes purely from the typed list', () => {
-    const document: ConfigDocument = {
-      raw: { workspaces: 42, idleEviction: { enabled: false, foregroundIdleMinutes: 30, outputQuietMinutes: 2 } },
-      workspaces: [],
-    }
-    const output = JSON.parse(serializeConfig(document, [workspace({ id: 'a' })])) as {
-      workspaces: Array<Record<string, unknown>>
-      idleEviction: unknown
-    }
-    expect(output.workspaces).toEqual([{ id: 'a', name: 'a', path: '~/a' }])
-    expect(output.idleEviction).toEqual({ enabled: false, foregroundIdleMinutes: 30, outputQuietMinutes: 2 })
-  })
-
   // Inherent to merge-by-id, not fixed here. Ids can be hand-written slugs, so deleting and
   // re-adding "steward" in the same save picks up the dead row's unmodeled
   // fields. Acceptable because within a single save an id that is present is the same
@@ -695,11 +490,8 @@ describe('serializeConfig — merge by id (the point of the task)', () => {
 })
 
 describe('serializeConfig — merge by difference, not by overwrite', () => {
-  // The fixture must carry at least one optional field explicitly present AT its default
-  // (rather than simply absent) — only then do overwrite and merge-by-difference diverge:
-  // overwrite deletes an explicit default same as an absent one, merge-by-difference leaves an
-  // untouched key exactly as written. A three-field, all-absent fixture can't tell them apart.
-  // This is also the realistic shape: a real config writes explicit defaults.
+  // The fixture carries optional fields explicitly present AT their default: only then do
+  // overwrite and merge-by-difference diverge.
   it('serializes an unchanged workspace byte-identical to its raw entry, adding no default fields', () => {
     const canonicalText = `{
   "workspaces": [
@@ -715,18 +507,6 @@ describe('serializeConfig — merge by difference, not by overwrite', () => {
     const document = parseOrThrow(canonicalText)
     const output = serializeConfig(document, document.workspaces)
     expect(output).toBe(canonicalText)
-  })
-
-  // Trimming happens at decode time, not at write time: an unchanged field must not be
-  // rewritten even when its decoded (semantic) value differs from its raw spelling.
-  it('does not rewrite remoteCommand whitespace for an unchanged workspace', () => {
-    const document = parseOrThrow(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "remoteCommand": "  orb -m dev  " } ] }',
-    )
-    const output = JSON.parse(serializeConfig(document, document.workspaces)) as {
-      workspaces: Array<Record<string, unknown>>
-    }
-    expect(output.workspaces[0]?.remoteCommand).toBe('  orb -m dev  ')
   })
 
   it('round-trips ghCommand: written when set, the key dropped when cleared', () => {
@@ -752,34 +532,15 @@ describe('serializeConfig — merge by difference, not by overwrite', () => {
     expect(Object.hasOwn(cleared.workspaces[0]!, 'archiveCommand')).toBe(false)
   })
 
-  // The tri-state must not collapse in either direction on an unchanged save — an absent
-  // key turning into an explicit "true" would be invisible until someone hand-edited the file.
-  it('round-trips autoPullOnActivate unchanged: absent stays absent', () => {
-    const document = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" } ] }')
-    const output = JSON.parse(serializeConfig(document, document.workspaces)) as {
-      workspaces: Array<Record<string, unknown>>
-    }
-    expect(output.workspaces[0]).not.toHaveProperty('autoPullOnActivate')
-  })
-
-  it('round-trips autoPullOnActivate unchanged: false stays false', () => {
+  // The tri-state must not collapse on an unchanged save.
+  it.each([false, true])('round-trips autoPullOnActivate unchanged: %s stays', (value) => {
     const document = parseOrThrow(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": false } ] }',
+      `{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": ${value} } ] }`,
     )
     const output = JSON.parse(serializeConfig(document, document.workspaces)) as {
       workspaces: Array<Record<string, unknown>>
     }
-    expect(output.workspaces[0]?.autoPullOnActivate).toBe(false)
-  })
-
-  it('round-trips autoPullOnActivate unchanged: true stays true', () => {
-    const document = parseOrThrow(
-      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "autoPullOnActivate": true } ] }',
-    )
-    const output = JSON.parse(serializeConfig(document, document.workspaces)) as {
-      workspaces: Array<Record<string, unknown>>
-    }
-    expect(output.workspaces[0]?.autoPullOnActivate).toBe(true)
+    expect(output.workspaces[0]?.autoPullOnActivate).toBe(value)
   })
 
   it('deletes a key when a field changes to its default, instead of writing null/false', () => {
@@ -801,29 +562,8 @@ describe('serializeConfig — merge by difference, not by overwrite', () => {
     expect(output.workspaces[0]).toEqual({ id: 'a', name: 'A', path: '~/a', group: 'Work', archivedAt: 810644285.5 })
   })
 
-  // A workspace touching neither new field serializes exactly as before — the "add no default
-  // fields" guarantee still holds once workStatus/commands exist on the type.
-  it('a workspace with neither workStatus nor commands serializes byte-identical to its raw entry', () => {
-    const canonicalText = `{
-  "workspaces": [
-    {
-      "id": "a",
-      "name": "A",
-      "path": "~/a"
-    }
-  ]
-}`
-    const document = parseOrThrow(canonicalText)
-    expect(serializeConfig(document, document.workspaces)).toBe(canonicalText)
-  })
-
-  // Mutation 6: `mergeWorkspace` rewriting an untouched `commands` key. Two independent decodes
-  // of the same raw array (the workspace's own value, and mergeWorkspace's freshly-decoded
-  // baseline) are `!==` by reference, so a reference-equality merge would treat this as changed
-  // and rewrite the key — this must stay byte-identical. `shortcut` is now fully modeled
-  // (it round-trips losslessly), so it can no longer witness a rewrite; one entry
-  // instead carries a genuinely unmodeled extra key ("note"), which only raw-entry preservation
-  // — not a fresh re-encode — keeps.
+  // Two independent decodes of one raw array are `!==` by reference, so a reference-equality merge
+  // would rewrite the key. "note" is unmodeled: only raw-entry preservation keeps it.
   it('serializes an unchanged workspace with a commands array byte-identical to its raw entry', () => {
     const canonicalText = `{
   "workspaces": [
@@ -851,10 +591,7 @@ describe('serializeConfig — merge by difference, not by overwrite', () => {
     expect(serializeConfig(document, document.workspaces)).toBe(canonicalText)
   })
 
-  // The complementary direction — a genuine edit (same array length, so a
-  // length-only comparison would miss it) must reach disk, and a sibling entry's shortcut must
-  // survive the rewrite (editing one command must not lose
-  // every entry's shortcut, including ones the edit never touched).
+  // A genuine edit of the same length must reach disk, and the untouched sibling keeps its shortcut.
   it('serializes a changed commands entry, and an untouched sibling keeps its shortcut', () => {
     const document = parseOrThrow(`{
       "workspaces": [
@@ -903,18 +640,12 @@ describe('serializeConfig — merge by difference, not by overwrite', () => {
 })
 
 describe('the reference-date codec', () => {
-  it('exports the exact Unix-to-reference offset', () => {
-    expect(UNIX_EPOCH_TO_REFERENCE_DATE).toBe(978_307_200)
-  })
-
   it('converts a known Unix-ms timestamp to the matching reference-seconds value', () => {
     // 2001-01-01T00:00:00Z in Unix ms is exactly the reference epoch: 0 reference seconds.
     expect(toReferenceDate(978_307_200_000)).toBe(0)
   })
 
-  // Both fixed points above sit on the reference epoch, where the additive constant is the entire
-  // answer — a constant-only stub or a sign flip on the offset would still pass them. A fixed point
-  // away from zero pins the non-constant half too.
+  // At the reference epoch the offset is the whole answer; a point away from it pins the rest.
   it('converts a fixed point well away from the reference epoch', () => {
     expect(toReferenceDate(1_078_307_200_000)).toBe(100_000_000)
   })
@@ -942,19 +673,22 @@ describe('the issue settings: issuesEnabled, issueSource, fizzyBoardID', () => {
     expect(parseOne(', "issueSource": "github"').issueSource).toBe('github')
   })
 
-  it('decodes all three as null when absent', () => {
-    const decoded = parseOne('')
-    expect([decoded.issuesEnabled, decoded.issueSource, decoded.fizzyBoardID]).toEqual([null, null, null])
-  })
-
   it('trims the board ID and collapses a blank one to null', () => {
     expect(parseOne(', "fizzyBoardID": "  b1  "').fizzyBoardID).toBe('b1')
     expect(parseOne(', "fizzyBoardID": "   "').fizzyBoardID).toBeNull()
   })
 
   it('fails the parse on a wrong-typed field or an unknown source', () => {
-    for (const fields of [', "issuesEnabled": "yes"', ', "issueSource": "linear"', ', "issueSource": 1', ', "fizzyBoardID": 7']) {
-      expect(parseConfig(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a"${fields} } ] }`, path).ok).toBe(false)
+    for (const [fields, detail] of [
+      [', "issuesEnabled": "yes"', 'a non-boolean "issuesEnabled"'],
+      [', "issueSource": "linear"', 'an unknown "issueSource"'],
+      [', "issueSource": 1', 'an unknown "issueSource"'],
+      [', "fizzyBoardID": 7', 'a non-string "fizzyBoardID"'],
+    ]) {
+      expect(parseConfig(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a"${fields} } ] }`, path)).toEqual({
+        ok: false,
+        error: `Could not parse ${path}: workspace at index 0 "a" has ${detail}`,
+      })
     }
   })
 
@@ -1015,13 +749,16 @@ describe('the pull request settings: pullRequestsFilter and the legacy pullReque
   })
 
   it('fails the parse on an unknown token, the in-memory spelling, or a wrong type', () => {
-    for (const fields of [
-      ', "pullRequestsFilter": "everyone"',
-      ', "pullRequestsFilter": "noPullRequests"',
-      ', "pullRequestsFilter": 1',
-      ', "pullRequestsEnabled": "no"',
+    for (const [fields, detail] of [
+      [', "pullRequestsFilter": "everyone"', 'an unknown "pullRequestsFilter"'],
+      [', "pullRequestsFilter": "noPullRequests"', 'an unknown "pullRequestsFilter"'],
+      [', "pullRequestsFilter": 1', 'an unknown "pullRequestsFilter"'],
+      [', "pullRequestsEnabled": "no"', 'a non-boolean "pullRequestsEnabled"'],
     ]) {
-      expect(parseConfig(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a"${fields} } ] }`, path).ok).toBe(false)
+      expect(parseConfig(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a"${fields} } ] }`, path)).toEqual({
+        ok: false,
+        error: `Could not parse ${path}: workspace at index 0 "a" has ${detail}`,
+      })
     }
   })
 

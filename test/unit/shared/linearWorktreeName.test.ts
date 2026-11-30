@@ -16,14 +16,6 @@ describe('deriveLinearWorktreeName', () => {
     expect(deriveLinearWorktreeName(branchName, identifier)).toBe(expected)
   })
 
-  it('takes the whole string as the last segment when there is no slash at all', () => {
-    expect(deriveLinearWorktreeName('eng-123-fix', 'ENG-123')).toBe('eng-123-fix')
-  })
-
-  it('falls back when the suggested segment is not a valid worktree name for a reason other than a slash', () => {
-    expect(deriveLinearWorktreeName('user/with space', 'ENG-9')).toBe('eng-9')
-  })
-
   it('drops empty segments from a doubled or trailing slash before taking the last one', () => {
     expect(deriveLinearWorktreeName('a//eng-7-thing/', 'ENG-7')).toBe('eng-7-thing')
   })

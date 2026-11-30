@@ -3,11 +3,6 @@ import { WorkspacePanesView } from '../../../src/renderer/workspacePanes.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
-/**
- * Constructs a real `WorkspacePanesView` — no existing test in this suite does, but it needs no
- * more than a `StewardApi` stub: xterm's `Terminal.open`/`ResizeObserver` both work under
- * happy-dom with nothing special stubbed.
- */
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: 'ws-1',

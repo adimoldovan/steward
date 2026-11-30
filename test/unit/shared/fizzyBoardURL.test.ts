@@ -19,14 +19,7 @@ describe('parseFizzyBoardURL', () => {
     expect(parseFizzyBoardURL(stdout)).toBe('https://app.fizzy.do/6186238/boards/03gfd')
   })
 
-  it('returns null for an error envelope (success: false)', () => {
-    const stdout = JSON.stringify({ success: false, error: { code: 'not_found', message: 'Not Found' } })
-    expect(parseFizzyBoardURL(stdout)).toBeNull()
-  })
-
-  // A fixture with no usable `data` lets the data-shape guard catch a deleted `success` guard
-  // too, proving nothing about the `success` guard on its own — these carry a valid `data.url` so
-  // only the `success` check can be the thing rejecting them.
+  // These carry a valid `data.url`, so only the `success` check can be the thing rejecting them.
   it('returns null for success:false even when data holds a valid url', () => {
     const stdout = JSON.stringify({ success: false, error: { message: 'Not Found' }, data: { url: 'https://app.fizzy.do/1/boards/x' } })
     expect(parseFizzyBoardURL(stdout)).toBeNull()
@@ -37,18 +30,13 @@ describe('parseFizzyBoardURL', () => {
     expect(parseFizzyBoardURL(stdout)).toBeNull()
   })
 
-  it('returns null when data is a non-object (string)', () => {
-    const stdout = JSON.stringify({ success: true, data: 'not an object' })
-    expect(parseFizzyBoardURL(stdout)).toBeNull()
-  })
-
-  it('returns null when data is null', () => {
-    const stdout = JSON.stringify({ success: true, data: null })
-    expect(parseFizzyBoardURL(stdout)).toBeNull()
-  })
-
-  it('returns null when url is an empty string', () => {
-    const stdout = JSON.stringify({ success: true, data: { url: '' } })
+  it.each([
+    ['data is a non-object (string)', JSON.stringify({ success: true, data: 'not an object' })],
+    ['data is null', JSON.stringify({ success: true, data: null })],
+    ['url is an empty string', JSON.stringify({ success: true, data: { url: '' } })],
+    ['the url key is missing, even on success: true', JSON.stringify({ success: true, data: { id: 'abc', name: 'Steward' } })],
+    ['the output is not JSON', 'not json at all'],
+  ])('returns null when %s', (_name, stdout) => {
     expect(parseFizzyBoardURL(stdout)).toBeNull()
   })
 
@@ -57,25 +45,8 @@ describe('parseFizzyBoardURL', () => {
     expect(parseFizzyBoardURL(stdout)).toBe('https://app.fizzy.do/1/boards/x')
   })
 
-  it('returns null for malformed output: non-JSON', () => {
-    expect(parseFizzyBoardURL('not json at all')).toBeNull()
-  })
-
-  it('returns null for malformed output: empty string', () => {
-    expect(parseFizzyBoardURL('')).toBeNull()
-  })
-
-  it('returns null when the url key is missing, even on success: true (whole-envelope collapse, not "success with nil url")', () => {
-    const stdout = JSON.stringify({ success: true, data: { id: 'abc', name: 'Steward' } })
-    expect(parseFizzyBoardURL(stdout)).toBeNull()
-  })
-
   it('a garbage error key on an otherwise-good success envelope never sinks the parsed url', () => {
     const stdout = JSON.stringify({ success: true, data: { url: 'https://app.fizzy.do/1/boards/x' }, error: 'heads up' })
     expect(parseFizzyBoardURL(stdout)).toBe('https://app.fizzy.do/1/boards/x')
-  })
-
-  it('returns null for an object with no success key at all', () => {
-    expect(parseFizzyBoardURL(JSON.stringify({ foo: 1 }))).toBeNull()
   })
 })

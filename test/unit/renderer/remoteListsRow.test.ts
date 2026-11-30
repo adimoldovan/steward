@@ -90,23 +90,16 @@ describe('RemoteListsRowView', () => {
     row.dispose()
   })
 
-  it('fills the row with Issues alone when pull requests are None', () => {
+  it.each([
+    ['Issues alone when pull requests are None', { pullRequestsFilter: 'noPullRequests' }, 'Issues', 'pullRequests'],
+    ['Pull Requests alone when issues are off', { issuesEnabled: false }, 'Pull Requests', 'issues'],
+  ] as const)('fills the row with %s', (_name, overrides, title, unread) => {
     const row = mounted()
-    expect(row.show(workspace({ pullRequestsFilter: 'noPullRequests' }), true)).toBe(true)
+    expect(row.show(workspace(overrides), true)).toBe(true)
     expect(row.el.querySelector('.splitter')).toBeNull()
     expect(row.el.children).toHaveLength(1)
-    expect(titles(row)).toEqual(['Issues'])
-    expect(calls.pullRequests).toEqual([])
-    row.dispose()
-  })
-
-  it('fills the row with Pull Requests alone when issues are off', () => {
-    const row = mounted()
-    expect(row.show(workspace({ issuesEnabled: false }), true)).toBe(true)
-    expect(row.el.querySelector('.splitter')).toBeNull()
-    expect(row.el.children).toHaveLength(1)
-    expect(titles(row)).toEqual(['Pull Requests'])
-    expect(calls.issues).toEqual([])
+    expect(titles(row)).toEqual([title])
+    expect(calls[unread]).toEqual([])
     row.dispose()
   })
 

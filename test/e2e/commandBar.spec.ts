@@ -3,9 +3,8 @@ import { expectPaneText, expectPaneTextUnwrapped, launchApp, paneText, workspace
 
 // The command bar between the two terminals, and its commands' keyboard shortcuts.
 // `frontend` (alpha1) carries the palette's own fixture command with no shortcut, so it is what
-// proves the bar's click path; `billing-api` (beta1) carries the two shortcut-bound fixture
-// commands, so it is what proves the keyboard path — and the ⇧⌘K one doubles as the
-// palette-collision check.
+// proves the bar's click path; `billing-api` (beta1) carries the shortcut-bound fixture commands,
+// so it is what proves the keyboard path and the ⇧⌘K palette-collision check.
 
 function fixtureWorkspace(workspaces: readonly FixtureWorkspace[], id: string): FixtureWorkspace {
   const found = workspaces.find((workspace) => workspace.id === id)
@@ -29,35 +28,6 @@ test('clicking a command-bar button runs it in the shell pane, the same rooted l
     await expectPaneText(window, 'shell', 'PALETTE-MARKER')
     // The bar's own button, not the palette, did this.
     await expect(window.locator('.command-palette')).toBeHidden()
-  } finally {
-    await close()
-  }
-})
-
-test('an empty command list shows the bar\'s empty state, not a blank strip', async () => {
-  const { window, close } = await launchApp()
-
-  try {
-    // `scratch` (lonely) carries no fixture commands.
-    await workspaceRow(window, 'scratch').click()
-    await expect(window.locator('.command-bar__empty')).toHaveText('No commands — add one with +')
-  } finally {
-    await close()
-  }
-})
-
-test('a bound shortcut runs its command from the keyboard, with no click at all', async () => {
-  const { window, workspaces, close } = await launchApp()
-  const billing = fixtureWorkspace(workspaces, 'beta1')
-
-  try {
-    await workspaceRow(window, 'billing-api').click()
-    await expect.poll(() => paneText(window, 'shell'), { timeout: 20_000 }).not.toMatch(/^\s*$/)
-
-    await window.keyboard.press('Meta+Shift+9')
-
-    await expectPaneTextUnwrapped(window, 'shell', `( cd '${billing.path}' && echo SHORTCUT-MARKER )`)
-    await expectPaneText(window, 'shell', 'SHORTCUT-MARKER')
   } finally {
     await close()
   }

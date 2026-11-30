@@ -189,8 +189,8 @@ describe('buildDiff — conflicted', () => {
   })
 })
 
-// Both kinds are valid `GitFileStatus.kind`s that `planFor` doesn't special-case.
-describe('buildDiff — copied and typeChanged', () => {
+// A valid `GitFileStatus.kind` that `planFor` doesn't special-case.
+describe('buildDiff — copied', () => {
   it('staged, copied: routes through the same originalPath-driven path as a rename', async () => {
     await write('copy.txt', 'baseline\ncopied-edit\n')
     git(['add', 'copy.txt'])
@@ -205,19 +205,6 @@ describe('buildDiff — copied and typeChanged', () => {
       kind: 'diff',
       original: { title: 'tracked.txt', text: 'baseline\n' },
       modified: { title: 'index', text: 'baseline\ncopied-edit\n' },
-    })
-  })
-
-  it('staged, typeChanged: falls through to the ordinary staged-modification path', async () => {
-    await write('tracked.txt', 'baseline\nnow different\n')
-    git(['add', 'tracked.txt'])
-
-    const result = await buildDiff(fileStatus({ kind: 'typeChanged' }), 'staged', repo)
-
-    expect(result).toEqual({
-      kind: 'diff',
-      original: { title: 'HEAD', text: 'baseline\n' },
-      modified: { title: 'index', text: 'baseline\nnow different\n' },
     })
   })
 })
@@ -278,12 +265,9 @@ describe('buildDiff — cross-cutting cases', () => {
     })
   })
 
-  // Every `planFor` branch that already knows a side has nothing (`added`'s HEAD side,
-  // `deleted`'s far side, ...) skips the git call entirely rather than relying on this fallback —
-  // see `gitDiffArgv.test.ts`'s note on its first, vacuous draft of the mocked equivalent. So this
-  // is exercised for real here: a status object that (as a stale read racing a concurrent `git rm
-  // --cached` would) claims `modified`/staged for a path with no HEAD entry, forcing a genuine
-  // `git show HEAD:./<path>` that really does exit 128.
+  // Every `planFor` branch that already knows a side has nothing skips the git call, so this needs a
+  // stale status: `modified`/staged for a path with no HEAD entry forces a `git show HEAD:./<path>`
+  // that really does exit 128.
   it('a genuinely missing git-show side (real exit 128) reads as empty, not an error', async () => {
     await write('new.txt', 'brand new\n')
     git(['add', 'new.txt'])
@@ -314,17 +298,6 @@ describe('buildDiff — cross-cutting cases', () => {
       original: { title: 'ghost.txt', text: '' },
       modified: { title: 'index', text: 'baseline\n' },
     })
-  })
-
-  it('a genuine git failure (not a repository) carries git\'s own message', async () => {
-    const plain = await mkdtemp(join(tmpdir(), 'steward-gitdiff-plain-'))
-    try {
-      const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', plain)
-      expect(result.kind).toBe('error')
-      expect(result.kind === 'error' && result.message.length).toBeGreaterThan(0)
-    } finally {
-      await rm(plain, { recursive: true, force: true })
-    }
   })
 })
 

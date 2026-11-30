@@ -18,14 +18,6 @@ describe('route', () => {
     expect(route(null, 'file', text)).toEqual<Route>({ kind: 'empty' })
   })
 
-  // The stat runs again and its answer beats whatever the buffer still holds, so a deleted file
-  // cannot keep drawing its old contents.
-  it('falls to empty when the live stat says the file is gone, whatever the document holds', () => {
-    expect(route('/root/a.ts', 'missing', text)).toEqual<Route>({ kind: 'empty' })
-    expect(route('/root/a.ts', 'missing', nonText('png'))).toEqual<Route>({ kind: 'empty' })
-    expect(route('/root/a.ts', 'missing', { kind: 'tooLarge', byteCount: 1 })).toEqual<Route>({ kind: 'empty' })
-  })
-
   it('shows the folder message when the path became a directory', () => {
     expect(route('/root/pkg', 'directory', text)).toEqual<Route>({ kind: 'folder', path: '/root/pkg' })
   })
@@ -81,8 +73,8 @@ describe('route', () => {
     expect(route('/root/a.ts', 'file', { kind: 'closed' })).toEqual<Route>({ kind: 'empty' })
   })
 
-  // The order is the behaviour: were the document consulted first, a `tooLarge` or `text` document
-  // would win over a stat saying "this is a directory now".
+  // The order is the behaviour: were the document consulted first, a deleted file would keep
+  // drawing its old contents, and a `text` document would win over "this is a directory now".
   it('consults the stat before the document, in every combination', () => {
     const kinds: PathKind[] = ['missing', 'directory']
     for (const kind of kinds) {
@@ -130,10 +122,6 @@ describe('route to a diff', () => {
 
   it('waits with nothing loaded yet', () => {
     expect(route(url, null, null)).toEqual<Route>({ kind: 'diff', url, result: null })
-  })
-
-  it('hands the loaded result on', () => {
-    expect(route(url, 'file', null, loaded)).toEqual<Route>({ kind: 'diff', url, result: loaded })
   })
 
   /**

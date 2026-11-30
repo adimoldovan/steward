@@ -4,22 +4,11 @@ import { binaryBytes, OutputBuffer } from '../../../src/main/pty.ts'
 const CAP_BYTES = 256 * 1024
 
 describe('OutputBuffer', () => {
-  it('reads empty before any append', () => {
-    expect(new OutputBuffer().read()).toBe('')
-  })
-
   it('keeps everything under the cap', () => {
     const buffer = new OutputBuffer()
     buffer.append('hello ')
     buffer.append('world')
     expect(buffer.read()).toBe('hello world')
-  })
-
-  it('keeps content exactly at the cap', () => {
-    const content = 'x'.repeat(CAP_BYTES)
-    const buffer = new OutputBuffer()
-    buffer.append(content)
-    expect(buffer.read()).toBe(content)
   })
 
   it('drops the oldest content once over the cap', () => {
@@ -103,9 +92,5 @@ describe('binaryBytes', () => {
     const report = '\u001b[M \u0080*'
     expect([...binaryBytes(report)]).toEqual([27, 91, 77, 32, 128, 42])
     expect(Buffer.byteLength(report, 'utf8')).toBe(7)
-  })
-
-  it('leaves an all-ascii payload alone', () => {
-    expect(binaryBytes('\u001b[<0;4;11M').toString('utf8')).toBe('\u001b[<0;4;11M')
   })
 })

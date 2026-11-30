@@ -376,18 +376,6 @@ describe(
       expect(await existingBranchNames(repo)).not.toContain('old-name')
     })
 
-    it('renameBranch refuses an empty (once trimmed) name', async () => {
-      makeRepoWithCommit(repo)
-      const outcome = await renameBranch('main', '   ', repo)
-      expect(outcome).toEqual({ ok: false, message: "The branch name can't be empty." })
-    })
-
-    it('renameBranch is a no-op success when the new name is unchanged', async () => {
-      makeRepoWithCommit(repo)
-      const outcome = await renameBranch('main', 'main', repo)
-      expect(outcome).toEqual({ ok: true })
-    })
-
     it('renameBranch refuses a name that already names a local branch', async () => {
       makeRepoWithCommit(repo)
       git(['branch', 'other'])

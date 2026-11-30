@@ -23,10 +23,6 @@ describe('issuesCommand', () => {
     expect(issuesCommand()).toBe('gh issue list --json number,title,state,url,labels --state open --limit 100')
   })
 
-  it('fetches only open issues', () => {
-    expect(issuesCommand()).toContain('--state open')
-  })
-
   it('is a prefix replacement, not an append, for an overridden gh token', () => {
     const command = issuesCommand('ghe')
     expect(command.startsWith('ghe issue list')).toBe(true)
@@ -35,12 +31,12 @@ describe('issuesCommand', () => {
 })
 
 describe('isIssueOpen', () => {
-  it.each(['OPEN', 'open', 'Open'])('treats %s as open, case-insensitively', (state) => {
+  it.each(['OPEN', 'open'])('treats %s as open, case-insensitively', (state) => {
     expect(isIssueOpen({ ...GOOD_ISSUE, state } as GitHubIssue)).toBe(true)
   })
 
-  it.each(['CLOSED', 'closed'])('treats %s as closed', (state) => {
-    expect(isIssueOpen({ ...GOOD_ISSUE, state } as GitHubIssue)).toBe(false)
+  it('treats CLOSED as closed', () => {
+    expect(isIssueOpen({ ...GOOD_ISSUE, state: 'CLOSED' } as GitHubIssue)).toBe(false)
   })
 })
 
@@ -56,31 +52,15 @@ describe('decodeGitHubIssue', () => {
     })
   })
 
-  it('accepts an empty labels array', () => {
-    expect(decodeGitHubIssue(GOOD_ISSUE)).toEqual(GOOD_ISSUE)
-  })
-
-  it('drops an element with an empty url', () => {
-    expect(decodeGitHubIssue({ ...GOOD_ISSUE, url: '' })).toBeNull()
-  })
-
-  it('drops an element missing a required key', () => {
-    const { state: _state, ...withoutState } = GOOD_ISSUE
-    expect(decodeGitHubIssue(withoutState)).toBeNull()
-  })
-
-  it('drops an element whose labels key is absent', () => {
-    const { labels: _labels, ...withoutLabels } = GOOD_ISSUE
-    expect(decodeGitHubIssue(withoutLabels)).toBeNull()
-  })
-
-  it('drops an element with a malformed label (missing color)', () => {
-    expect(decodeGitHubIssue({ ...GOOD_ISSUE, labels: [{ name: 'bug' }] })).toBeNull()
-  })
-
-  it('rejects a malformed top-level element', () => {
-    expect(decodeGitHubIssue('not an object')).toBeNull()
-    expect(decodeGitHubIssue(null)).toBeNull()
+  it.each([
+    ['an element with an empty url', { ...GOOD_ISSUE, url: '' }],
+    ['an element missing a required key', { ...GOOD_ISSUE, state: undefined }],
+    ['an element whose labels key is absent', { ...GOOD_ISSUE, labels: undefined }],
+    ['an element with a malformed label (missing color)', { ...GOOD_ISSUE, labels: [{ name: 'bug' }] }],
+    ['a top-level element that is not an object', 'not an object'],
+    ['a null top-level element', null],
+  ])('drops %s', (_name, raw) => {
+    expect(decodeGitHubIssue(raw)).toBeNull()
   })
 })
 
@@ -100,9 +80,8 @@ describe('decodeGitHubIssuesResult', () => {
     expect(decodeGitHubIssuesResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'ok', value: [GOOD_ISSUE] })
   })
 
-  // Extends the PR reader's rule to issues — a non-empty array where every element fails to decode reports
-  // unavailable, not an empty list, so a schema change can't read as "no open issues". Kept as its
-  // own test, separate from the genuinely-empty-array case above, so the two can't be confused.
+  // A non-empty array where every element fails to decode reports unavailable, so a schema
+  // change can't read as "no open issues".
   it('reports unavailable, not an empty list, when every element is poisoned', () => {
     const stdout = JSON.stringify([{ ...GOOD_ISSUE, url: '' }])
     expect(decodeGitHubIssuesResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({

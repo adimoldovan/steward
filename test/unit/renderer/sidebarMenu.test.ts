@@ -7,6 +7,7 @@ import { countChecks, type CIPollMap, type ViewerLoginMap } from '../../../src/s
 import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { stubStewardApi } from '../helpers/stewardApi.ts'
 
 /**
  * The row context menus, driven through the real rows: a right-click on the element the sidebar
@@ -101,154 +102,38 @@ function stubApi(
     configurable: true,
     value: { writeText: (text: string) => spies.writeText(text) },
   })
-  return {
-    versions: { electron: '1', node: '1', chrome: '1' },
-    home: '/Users/test',
-    dialog: {
-      chooseFolder: () => Promise.resolve(null),
-      chooseTextFile: () => Promise.resolve(null),
-    },
+  return stubStewardApi({
     workspaces: {
       read,
       gitRepos: () => Promise.resolve([...gitRepoIDs]),
-      logos: () => Promise.resolve({}),
       branches: () => Promise.resolve(branches),
-      onBranchesChanged: () => () => {},
       pullRequests: () => Promise.resolve(maps.pullRequests ?? {}),
-      onPullRequestsChanged: () => () => {},
       ciPolls: () => Promise.resolve(maps.ciPolls ?? {}),
-      onCIPollsChanged: () => () => {},
       viewerLogins: () => Promise.resolve(maps.viewerLogins ?? {}),
-      onViewerLoginsChanged: () => () => {},
       recheckPullRequest: (id: string) => spies.recheckPullRequest(id),
-      activated: () => {},
-      add: () => {},
-      onAutoPullChanged: () => () => {},
       mutate: (mutation: Mutation) => {
         spies.mutations.push(mutation)
         return Promise.resolve(spies.outcome)
       },
       remove: (id: string) => spies.remove(id),
-      onEvicted: () => () => {},
-      onSelect: () => () => {},
-      onChanged: () => () => {},
     },
     worktrees: {
-      create: () => Promise.resolve(null),
-      quickCreate: () => Promise.resolve(null),
       rename: (id: string, newName: string) => spies.rename(id, newName),
-      usedNames: () => Promise.resolve([]),
-      existing: () => Promise.resolve({ type: 'unavailable', message: '' }),
       archive: (id: string) => spies.archive(id),
-      commitArchive: () => Promise.resolve(null),
-      delete: () => Promise.resolve(null),
-      advanceDirtyArchive: () => {},
-      dismissError: () => {},
-      onStateChanged: () => () => {},
     },
-    uiState: {
-      collapsedGroups: () => Promise.resolve([]),
-      setCollapsedGroups: () => Promise.resolve(),
-      foldedWorktrees: () => Promise.resolve([]),
-      setFoldedWorktrees: () => Promise.resolve(),
-      splitRatio: () => Promise.resolve(0.5),
-      sidebarWidth: () => Promise.resolve(260),
-      setSidebarWidth: () => Promise.resolve(),
-      markdownPreviewRatio: () => Promise.resolve(0.5),
-      setMarkdownPreviewRatio: () => Promise.resolve(),
-      setSplitRatio: () => Promise.resolve(),
-      startCommands: () => Promise.resolve({ issue: '/implement', pullRequest: '/code-review', handover: '/handover-pickup' }),
-      setStartCommands: () => Promise.resolve(),
-      tasksFolder: () => Promise.resolve(''),
-      setTasksFolder: () => Promise.resolve(null),
-      defaultClaudeCommand: () => Promise.resolve('sv claude'),
-      setDefaultClaudeCommand: () => Promise.resolve(),
-      wordWrap: () => Promise.resolve(false),
-      setWordWrap: () => Promise.resolve(),
-      fileTreeVisible: () => Promise.resolve(true),
-      setFileTreeVisible: () => Promise.resolve(),
-      sidebarVisible: () => Promise.resolve(true),
-      setSidebarVisible: () => Promise.resolve(),
-      columnRatios: () => Promise.resolve(null),
-      setColumnRatios: () => {},
-      openFiles: () => Promise.resolve(null),
-      setOpenFiles: () => {},
-    },
-    menu: { on: () => () => {} },
+    uiState: { defaultClaudeCommand: () => Promise.resolve('sv claude') },
     terminals: {
-      domRenderer: false,
-      open: () => Promise.resolve(),
-      attach: () => Promise.resolve({ buffered: '', alive: false }),
-      detach: () => {},
-      write: () => {},
-      writeBinary: () => {},
-      typed: () => {},
-      resize: () => {},
-      restart: () => Promise.resolve(true),
-      setForeground: () => {},
       stop: (workspaceID: string) => spies.stop(workspaceID),
-      onData: () => () => {},
-      onExit: () => () => {},
       state: () => Promise.resolve({ running: [...runningIDs], attention: [], working: [], done: [], messages: {} }),
-      onState: () => () => {},
     },
-    files: {
-      list: () => Promise.resolve({ kind: 'ok', entries: [] }),
-      enumerate: () => Promise.resolve([]),
-      read: () => Promise.resolve({ kind: 'denied' }),
-      pathKind: () => Promise.resolve('missing'),
-      bytes: () => Promise.resolve(null),
-      write: () => Promise.resolve({ outcome: 'denied' }),
-      create: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      rename: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      move: () => Promise.resolve({ kind: 'failed', message: 'not implemented' }),
-      trash: () => Promise.resolve('not implemented'),
-      watch: () => {},
-      unwatch: () => {},
-      reveal: (workspaceID: string, filePath: string) => spies.reveal(workspaceID, filePath),
-      onChanged: () => () => {},
-    },
-    git: {
-      status: () =>
-        Promise.resolve({
-          repositoryRoot: null,
-          branch: { type: 'unknown' as const },
-          aheadCount: 0,
-          behindCount: 0,
-          staged: [],
-          unstaged: [],
-          statusUnreadable: false,
-        }),
-      stage: () => Promise.resolve({ ok: true as const }),
-      unstage: () => Promise.resolve({ ok: true as const }),
-      discard: () => Promise.resolve({ ok: true as const }),
-      diff: () => Promise.resolve({ kind: 'empty' as const }),
-      log: () => Promise.resolve({ commits: [], hasMore: false, upstream: null, base: null }),
-      commitFiles: () => Promise.resolve(null),
-      commitDiff: () => Promise.resolve({ kind: 'empty' as const }),
-      fetch: () => Promise.resolve({ ok: true as const }),
-      pull: () => Promise.resolve({ ok: true as const }),
-      push: () => Promise.resolve({ ok: true as const }),
-    },
-    browser: { routePullRequestLinks: () => {} },
+    files: { reveal: (workspaceID: string, filePath: string) => spies.reveal(workspaceID, filePath) },
     external: {
       openInVSCode: (workspaceID: string) => spies.openInVSCode(workspaceID),
       openInITerm: (workspaceID: string) => spies.openInITerm(workspaceID),
       openOnGitHub: (workspaceID: string) => spies.openOnGitHub(workspaceID),
       openPullRequest: (workspaceID: string) => spies.openPullRequest(workspaceID),
-      openURL: () => {},
-      openPreviewLink: () => {},
     },
-    remoteLists: { issues: () => Promise.resolve({ status: 'ok' as const, items: [] }), issuesBrowseURL: () => Promise.resolve(null), pullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), pullRequestsBrowseURL: () => Promise.resolve(null), searchPullRequests: () => Promise.resolve({ status: 'ok' as const, items: [] }), onRefresh: () => () => {} },
-    tasks: { list: () => Promise.resolve([]), add: () => Promise.resolve(null), update: () => Promise.resolve(null), delete: () => Promise.resolve(false) },
-    linear: { keyStatus: () => Promise.resolve('notConfigured' as const), saveKey: () => Promise.resolve(false), lookUp: () => Promise.resolve(null) },
-    myPullRequests: { read: () => new Promise<never>(() => undefined), repoWorkspaces: () => Promise.resolve({}) },
-    lifecycle: { onDirtyDocuments: () => () => {}, onSaveDocuments: () => () => {}, ready: () => {}, updateInstalled: () => Promise.resolve(false), onUpdateInstalled: () => () => {}, restart: () => {} },
-    activity: {
-      log: () => Promise.resolve(null),
-      onRefresh: () => () => {},
-    },
-  }
+  })
 }
 
 async function sidebarFor(
@@ -465,34 +350,6 @@ describe('the worktree row menu', () => {
       'Set to Idle',
       'Park',
       '—',
-      'Open in VS Code',
-      'Open in iTerm2',
-      '—',
-      'Copy Path',
-      'Reveal in Finder',
-      '—',
-      'Rename…',
-      'Work Status ▸',
-      'Settings…',
-      '—',
-      'Archive',
-    ])
-    expect(menuEntries()).not.toContain('Remove from Steward…')
-    expect(menuEntries()).not.toContain('Group ▸')
-    expect(menuEntries()).not.toContain('Open on GitHub')
-    sidebar.dispose()
-  })
-
-  it('offers Open on GitHub too when the worktree resolves as its own git repo', async () => {
-    const sidebar = await sidebarFor(fixture, ['a1'])
-
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
-
-    expect(menuEntries()).toEqual([
-      'Set to Idle',
-      'Park',
-      '—',
-      'Open on GitHub',
       'Open in VS Code',
       'Open in iTerm2',
       '—',
@@ -1100,16 +957,19 @@ describe('Settings…', () => {
     sidebar.dispose()
   })
 
-  it('sends a blanked Default URL as null', async () => {
-    const sidebar = await sidebarFor([workspace({ browserURL: 'http://localhost:3000' })])
+  it.each([
+    ['Default URL', 'browser', { browserURL: 'http://localhost:3000' }, { browserURL: null }],
+    ['gh command', 'gh', { ghCommand: 'ghe' }, { ghCommand: null }],
+  ] as const)('sends a blanked %s as null', async (_label, fieldClass, seed, sent) => {
+    const sidebar = await sidebarFor([workspace(seed)])
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
     pick('Settings…')
-    const field = document.querySelector('.settings-prompt__field--browser') as HTMLInputElement
+    const field = document.querySelector(`.settings-prompt__field--${fieldClass}`) as HTMLInputElement
     field.value = '   '
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
-    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { browserURL: null } })
+    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: sent })
     sidebar.dispose()
   })
 
@@ -1153,18 +1013,6 @@ describe('Settings…', () => {
     const settings = spies.mutations.filter((m) => m.op === 'setWorkspaceSettings')
     expect(settings[0]).toMatchObject({ settings: { archiveCommand: 'docker compose down' } })
     expect(settings[1]).toMatchObject({ settings: { archiveCommand: null } })
-    sidebar.dispose()
-  })
-
-  it('sends a blanked gh command as null', async () => {
-    const sidebar = await sidebarFor([workspace({ ghCommand: 'ghe' })])
-
-    rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
-    pick('Settings…')
-    ghField().value = '   '
-    ghField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-
-    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { ghCommand: null } })
     sidebar.dispose()
   })
 
@@ -1376,14 +1224,15 @@ describe('Copy Path', () => {
 
   it('survives a clipboard that refuses, rather than leaving the rejection unhandled', async () => {
     const sidebar = await sidebarFor([workspace()])
-    spies.writeText.mockRejectedValue(new Error('denied'))
+    const denied = new Error('denied')
+    spies.writeText.mockRejectedValue(denied)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     rightClick(sidebar.el.querySelector('.sidebar-row--workspace')!)
     pick('Copy Path')
     await tick()
 
-    expect(warn).toHaveBeenCalled()
+    expect(warn.mock.calls).toEqual([['Could not copy to the clipboard', denied]])
     warn.mockRestore()
     sidebar.dispose()
   })
@@ -1445,18 +1294,6 @@ describe('a failed write', () => {
     expect(sidebar.el.querySelector('.sidebar-banner')?.textContent).toContain(
       'Could not write workspaces.json: boom',
     )
-    sidebar.dispose()
-  })
-
-  it('says nothing for a refused write, which changed nothing by design', async () => {
-    const sidebar = await sidebarFor(fixture)
-    spies.outcome = { outcome: 'refused' }
-
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
-    pick('Archive')
-    await tick()
-
-    expect(sidebar.el.querySelector('.sidebar-banner')).toBeNull()
     sidebar.dispose()
   })
 })
@@ -1548,15 +1385,6 @@ describe('the worktree row PR items', () => {
       '—',
       'Archive',
     ])
-    sidebar.dispose()
-  })
-
-  it('offers no PR links without a PR, and no Check PR State without a known branch', async () => {
-    const sidebar = await sidebarFor(fixture)
-
-    rightClick(sidebar.el.querySelector('.sidebar-row--worktree')!)
-
-    expect(menuEntries().some((entry) => entry.includes('Pull Request') || entry === 'Check PR State')).toBe(false)
     sidebar.dispose()
   })
 

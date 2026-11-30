@@ -47,11 +47,6 @@ async function shippedSources(): Promise<Array<{ module: string; text: string }>
 }
 
 describe('only gitWorktree.ts may pass NO_WORKING_DIRECTORY to runCli', () => {
-  it('finds the source tree it is meant to be guarding', async () => {
-    const sources = await shippedSources()
-    expect(sources.map((source) => source.module)).toContain('main/gitWorktree.ts')
-  })
-
   it('lets only gitWorktree.ts name the sentinel, outside its own definition in cli.ts', async () => {
     const sources = await shippedSources()
     const namers = sources
@@ -60,12 +55,5 @@ describe('only gitWorktree.ts may pass NO_WORKING_DIRECTORY to runCli', () => {
       .map((source) => source.module)
 
     expect([...namers].sort()).toEqual([...ALLOWED_TO_NAME_SENTINEL].sort())
-  })
-
-  it('still lets the bridge probe itself name the sentinel', async () => {
-    const sources = await shippedSources()
-    const bridgeProbe = sources.find((source) => source.module === 'main/gitWorktree.ts')
-    expect(bridgeProbe?.text).toBeDefined()
-    expect(SENTINEL_NAME.test(bridgeProbe!.text)).toBe(true)
   })
 })

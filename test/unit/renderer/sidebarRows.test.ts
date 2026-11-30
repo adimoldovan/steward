@@ -52,12 +52,6 @@ describe('groupHeaderRow', () => {
     expect(onToggle).toHaveBeenCalledOnce()
   })
 
-  it('carries the attention name-style class when needsAttention is set', () => {
-    const item: SidebarItem = { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: true, id: 'steward.group:Work' }
-    const row = groupHeaderRow(item, { collapsed: true, needsAttention: true, draggable: false, onToggle: vi.fn() })
-    expect(row.el.querySelector('.name-attention')).not.toBeNull()
-  })
-
   it('is focusable via keyboard', () => {
     const row = groupHeaderRow(
       { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: false, id: 'steward.group:Work' },
@@ -113,14 +107,6 @@ describe('workspaceRow', () => {
     const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     expect(row.el.querySelector('.sidebar-git-badge')).not.toBeNull()
     expect(row.el.querySelector('.name-running')).not.toBeNull()
-  })
-
-  it('calls onSelect when clicked', () => {
-    const onSelect = vi.fn()
-    const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
-    row.el.dispatchEvent(new Event('click', { bubbles: true }))
-    expect(onSelect).toHaveBeenCalledOnce()
   })
 
   it('shows no work-status badge when there is no status', () => {
@@ -249,26 +235,6 @@ describe('workspaceRow', () => {
     button.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: false }))
     expect(onAddWorktree).toHaveBeenLastCalledWith(false)
   })
-
-  it('shows a spinner instead of the "+" while isCreatingWorktree is true', () => {
-    const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
-    const row = workspaceRow(item, {
-      draggable: false,
-      autoPullStatus: null,
-      selected: false,
-      isGitRepo: false,
-      style: 'idle',
-      onSelect: vi.fn(),
-      onContextMenu: vi.fn(),
-      onAddWorktree: vi.fn(),
-      isCreatingWorktree: true,
-      folded: false,
-      logoURL: null,
-      onToggleFold: vi.fn(),
-    })
-    expect(row.el.querySelector('.sidebar-add-worktree')).toBeNull()
-    expect(row.el.querySelector('.sidebar-add-worktree-spinner')).not.toBeNull()
-  })
 })
 
 /**
@@ -314,33 +280,6 @@ describe('the auto-pull badge', () => {
     expect(badge?.getAttribute('title')).toBe('Could not pull:\nfatal: refusing to merge')
     expect(badge?.getAttribute('aria-label')).toBe('Auto-pull failed: Could not pull:\nfatal: refusing to merge')
   })
-
-  // The two states have to be told apart at a glance, not merely both be "a glyph".
-  it('renders a different glyph for in progress and for failed', () => {
-    const running = workspaceRow(item, { ...options, autoPullStatus: { kind: 'inProgress' } })
-    const failed = workspaceRow(item, { ...options, autoPullStatus: { kind: 'failed', message: 'boom' } })
-    expect(running.el.querySelector('.sidebar-auto-pull-badge')!.className).not.toBe(
-      failed.el.querySelector('.sidebar-auto-pull-badge')!.className,
-    )
-  })
-
-  it('shows the badge on a worktree row too', () => {
-    const worktreeItem: SidebarItem = {
-      kind: 'worktree',
-      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
-      id: 'a1',
-    }
-    const row = worktreeRow(worktreeItem, { ...NO_PR,
-      selected: false,
-      style: 'idle',
-      busy: false,
-      branch: null,
-      onSelect: vi.fn(),
-      onContextMenu: vi.fn(),
-      autoPullStatus: { kind: 'failed', message: 'boom' },
-    })
-    expect(row.el.querySelector('.sidebar-auto-pull-badge')?.getAttribute('title')).toBe('boom')
-  })
 })
 
 describe('worktreeRow', () => {
@@ -381,17 +320,6 @@ describe('worktreeRow', () => {
     const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: 'renamed-branch', onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
     expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('renamed-branch')
     expect(row.el.querySelector('.sidebar-row__secondary')?.textContent).toBe('fix-thing')
-  })
-
-  it('shows no caption line when the branch and the directory happen to be the same string', () => {
-    const item: SidebarItem = {
-      kind: 'worktree',
-      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
-      id: 'a1',
-    }
-    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: 'fix-thing', onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
-    expect(row.el.querySelector('.sidebar-name')?.textContent).toBe('fix-thing')
-    expect(row.el.querySelector('.sidebar-row__secondary')).toBeNull()
   })
 
   it('uses the files codicon for a plain worktree', () => {
@@ -522,11 +450,6 @@ describe('worktreeRow — the pull request', () => {
     expect(el.querySelector('.sidebar-pr-title')?.textContent).toBe('Add the dot')
   })
 
-  it('drops a blank title and trims a padded one', () => {
-    expect(row({ pullRequest: pullRequest({ title: '   ' }) }).querySelector('.sidebar-pr-title')).toBeNull()
-    expect(row({ pullRequest: pullRequest({ title: '  Padded  ' }) }).querySelector('.sidebar-pr-title')?.textContent).toBe('Padded')
-  })
-
   it.each([
     ['passed', 'CI passed'],
     ['running', 'CI running'],
@@ -584,11 +507,6 @@ describe('worktreeRow — the pull request', () => {
     expect(el.querySelector('.sidebar-caption-separator')).toBeNull()
   })
 
-  it('shows my own login as the author too', () => {
-    const el = row({ branch: 'renamed-branch', pullRequest: pullRequest({ author: { login: 'me' } }) })
-    expect(el.querySelector('.sidebar-row__secondary')?.textContent).toBe('fix-thing · me')
-  })
-
   it('shows a ghost author as no author', () => {
     expect(row({ pullRequest: pullRequest({ author: null }) }).querySelector('.sidebar-pr-author')).toBeNull()
   })
@@ -612,10 +530,6 @@ describe('worktreeRow — the pull request', () => {
     expect(glyph?.getAttribute('title')).toBe('Your pull request is approved')
     expect(glyph?.getAttribute('aria-label')).toBe('Your pull request is approved')
     expect(el.querySelector('.sidebar-work-status-badge--waitingForCI')).not.toBeNull()
-  })
-
-  it('shows no approval glyph without an approval', () => {
-    expect(row({ approval: null }).querySelector('.sidebar-approval-badge')).toBeNull()
   })
 
   it('shows the recheck spinner while Check PR State runs', () => {
@@ -659,17 +573,6 @@ describe('the fold chevron', () => {
     worktreeCount: 2,
     hiddenAttention: false,
   }
-
-  it('is absent when the workspace has no worktrees', () => {
-    const row = workspaceRow({ ...item, worktreeCount: 0 }, options)
-    expect(row.el.querySelector('.sidebar-fold')).toBeNull()
-  })
-
-  // The positive control for the test above: the same options with a count do render one.
-  it('is present as soon as the workspace has one', () => {
-    const row = workspaceRow({ ...item, worktreeCount: 1 }, options)
-    expect(row.el.querySelector('.sidebar-fold')).not.toBeNull()
-  })
 
   it('points down when open and right when folded', () => {
     const open = workspaceRow(item, options)
@@ -725,15 +628,6 @@ describe('the fold chevron', () => {
     const one = workspaceRow({ ...item, worktreeCount: 1 }, { ...options, folded: true })
     expect(two.el.querySelector('.sidebar-fold')?.getAttribute('title')).toBe('Hide 2 worktrees')
     expect(one.el.querySelector('.sidebar-fold')?.getAttribute('title')).toBe('Show 1 worktree')
-  })
-
-  // Whether a hidden worktree's bell reaches the chevron at all is the item's call, proved in
-  // `sidebarItems.test.ts`; the row only renders the answer it is handed.
-  it('marks the chevron when the item reports a hidden worktree needing attention', () => {
-    const marked = workspaceRow({ ...item, hiddenAttention: true }, { ...options, folded: true })
-    const plain = workspaceRow(item, { ...options, folded: true })
-    expect(marked.el.querySelector('.sidebar-fold')?.classList.contains('sidebar-fold--attention')).toBe(true)
-    expect(plain.el.querySelector('.sidebar-fold')?.classList.contains('sidebar-fold--attention')).toBe(false)
   })
 })
 

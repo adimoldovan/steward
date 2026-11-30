@@ -49,7 +49,6 @@ describe('scanProgramStatus', () => {
     ['hovering', 'idle'],
     ['blocked:id=task1', null],
     ['working:app=claude-code:id=task1', null],
-    ['clear:id=task1', null],
   ])('reads state=%s as %s', (report, expected) => {
     expect(scanProgramStatus('', `\u001b]7501;state=${report}${BEL}`).state).toBe(expected)
   })

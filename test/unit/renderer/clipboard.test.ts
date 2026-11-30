@@ -22,13 +22,14 @@ describe('copyToClipboard', () => {
   // MUTATION: dropping the `.catch` (or swallowing without a `console.warn`) leaves an unhandled
   // rejection instead of a reported one.
   it('logs a warning rather than leaving a rejection unhandled', async () => {
-    stubClipboard(() => Promise.reject(new Error('denied')))
+    const denied = new Error('denied')
+    stubClipboard(() => Promise.reject(denied))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     copyToClipboard('hello')
     await new Promise((resolve) => setTimeout(resolve, 0))
 
-    expect(warn).toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledExactlyOnceWith('Could not copy to the clipboard', denied)
     warn.mockRestore()
   })
 })
