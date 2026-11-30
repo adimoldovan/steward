@@ -5,7 +5,6 @@
       "Bash(npm run typecheck)",
       "Bash(npm run build)",
       "Bash(npm run package)",
-      "Bash(npx electron-rebuild *)",
       "Bash(codesign -dv *)",
       "Bash(codesign --verify *)",
       "Read(//Applications/Steward.app/**)"
