@@ -51,6 +51,17 @@ describe('openContextMenu', () => {
     expect(b?.getAttribute('tabindex')).toBe('0')
   })
 
+  it('marks a danger item, and only that one', () => {
+    openContextMenu(contextMenuEvent(), [
+      { label: 'Archive', danger: true, run: () => {} },
+      { label: 'Rename…', run: () => {} },
+    ])
+    const [archive, rename] = getAllByRole(document.body, 'menuitem')
+
+    expect(archive?.classList.contains('file-tree-menu__item--danger')).toBe(true)
+    expect(rename?.classList.contains('file-tree-menu__item--danger')).toBe(false)
+  })
+
   // The sidebar's menus group their items with separators, and the Group submenu marks the
   // workspace's current group.
   it('renders a separator that is not an item, and a radio mark for a checked item', () => {

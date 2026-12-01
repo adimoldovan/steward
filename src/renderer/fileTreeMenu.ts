@@ -2,9 +2,9 @@ import { h, onlyMouse } from './dom.ts'
 import { clampToViewport, mountOverlay } from './overlay.ts'
 
 /** No ported constants — the Swift app's context menu is a native `Menu`, sized by AppKit. These match `fileTree.css`'s `.file-tree-menu` rule closely enough to keep a menu opened near an edge on screen. */
-const MENU_WIDTH_PX = 180
-const MENU_ITEM_HEIGHT_PX = 24
-const MENU_PADDING_PX = 8
+const MENU_WIDTH_PX = 220
+const MENU_ITEM_HEIGHT_PX = 28
+const MENU_PADDING_PX = 12
 
 export interface MenuItem {
   readonly label: string
@@ -14,6 +14,8 @@ export interface MenuItem {
   readonly disabled?: boolean
   /** A radio mark, for a menu that shows which of several values is the current one. */
   readonly checked?: boolean
+  /** Drawn in the danger colour: an item that takes the row away. */
+  readonly danger?: boolean
 }
 
 /** A divider line. The Swift app's menus group their items with `Divider()`; this is that, as a value. */
@@ -29,7 +31,7 @@ function itemElement(item: MenuItem, close: () => void): HTMLElement {
   return h(
     'div',
     {
-      class: `file-tree-menu__item${item.disabled === true ? ' file-tree-menu__item--disabled' : ''}`,
+      class: `file-tree-menu__item${item.disabled === true ? ' file-tree-menu__item--disabled' : ''}${item.danger === true ? ' file-tree-menu__item--danger' : ''}`,
       role: 'menuitem',
       tabindex: item.disabled === true ? -1 : 0,
       'aria-disabled': item.disabled === true ? 'true' : undefined,

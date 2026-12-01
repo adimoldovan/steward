@@ -136,10 +136,11 @@ export function worktreeHoverSheet(details: WorktreeHoverDetails): HTMLElement {
     { class: 'worktree-sheet', role: 'tooltip' },
     h('div', { class: 'worktree-sheet__name', role: 'heading' }, details.name),
     details.claudeMessage === null ? null : section('Claude', h('div', { class: 'worktree-sheet__claude', role: 'definition' }, details.claudeMessage)),
-    section('Branch', h('div', { class: 'worktree-sheet__branch', role: 'definition' }, details.branch ?? 'No branch')),
+    // The pull request ahead of the branch: once there is one, it is what the worktree is for.
     details.pullRequest === null
       ? section('Pull request', h('div', { class: 'worktree-sheet__empty', role: 'definition' }, 'None'))
       : pullRequestSection(details, details.pullRequest),
+    section('Branch', h('div', { class: 'worktree-sheet__branch', role: 'definition' }, details.branch ?? 'No branch')),
   )
 }
 

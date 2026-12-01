@@ -258,7 +258,7 @@ describe('sidebar.css worktree hover sheet', () => {
   })
 
   // A tie is settled by DOM order, and the card is appended last — so at the row menu's own z-1000
-  // a 350px tooltip would paint over the menu it sits beside. It has to be strictly below. The row
+  // a 380px tooltip would paint over the menu it sits beside. It has to be strictly below. The row
   // menu is `.file-tree-menu`, which is in another stylesheet: read from there, or the one pairing
   // this rule exists for goes unpinned.
   it('stacks below the row menu and the two prompts', () => {
@@ -287,7 +287,7 @@ describe('sidebar.css worktree hover sheet', () => {
   it('sizes the card and clamps it to the window', () => {
     const block = ruleBlock('.worktree-sheet')
     expect(block).toContain('box-sizing: border-box')
-    expect(block).toContain('width: 350px')
+    expect(block).toContain('width: 380px')
     expect(block).toContain('max-height: calc(100vh - 16px)')
     expect(block).toContain('overflow: auto')
   })

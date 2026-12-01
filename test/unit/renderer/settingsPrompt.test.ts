@@ -118,7 +118,7 @@ function setValue(input: HTMLInputElement, value: string): void {
 }
 
 function openAddEditor(): void {
-  getByRole(document.body, 'button', { name: '+ Add Command' }).click()
+  getByRole(document.body, 'button', { name: 'Add Command' }).click()
 }
 
 function editCommandAt(index: number): void {
@@ -446,74 +446,77 @@ describe('settings prompt Commands section', () => {
 })
 
 describe('the issue settings rows', () => {
-  const issuesToggle = (): HTMLInputElement => getByRole(document.body, 'checkbox', { name: 'Issues' }) as HTMLInputElement
-  const source = (name: IssueSource): HTMLInputElement =>
-    getByRole(getByRole(document.body, 'radiogroup', { name: 'Source' }), 'radio', { name: name === 'github' ? 'GitHub' : 'Fizzy' }) as HTMLInputElement
+  const ISSUE_NAMES = { github: 'GitHub', fizzy: 'Fizzy', off: 'Off' } as const
+  const issues = (pick: IssueSource | 'off'): HTMLInputElement =>
+    getByRole(getByRole(document.body, 'radiogroup', { name: 'Issues' }), 'radio', { name: ISSUE_NAMES[pick] }) as HTMLInputElement
   const boardRow = (): HTMLElement => getByRole(document.body, 'group', { name: 'Board ID' })
-  const footer = (): string => getByText(document.body, /^The issues pane lists/).textContent ?? ''
+  const footer = (): string => getByText(document.body, /Pull Requests filters the PR pane/).textContent ?? ''
+  const PR_TEXT = "Pull Requests filters the PR pane: Mine shows only PRs you're involved in, All shows every open PR. Off hides a pane and stops its fetch; with both off the whole pane disappears, and with just one off the other fills the row."
 
-  it('shows the Issues toggle, the two sources and the Board ID field under their labels', () => {
+  it('offers GitHub, Fizzy and Off under the Issues & Pull Requests section', () => {
     open()
-    for (const label of ['Issues & Pull Requests', 'Source', 'Board ID']) expect(getByText(document.body, label)).not.toBeNull()
-    expect(issuesToggle().checked).toBe(true)
-    expect(source('github').checked).toBe(true)
-    expect(source('fizzy').checked).toBe(false)
-    expect(field('Fizzy board ID')).not.toBeNull()
-    expect(issuesToggle().parentElement?.textContent).toBe('Issues')
+    expect(getByRole(document.body, 'heading', { name: 'Issues & Pull Requests' })).not.toBeNull()
+    expect(queryAllByRole(getByRole(document.body, 'radiogroup', { name: 'Issues' }), 'radio').map(nameOf)).toEqual(['GitHub', 'Fizzy', 'Off'])
+    expect(issues('github').checked).toBe(true)
+    expect(queryByRole(document.body, 'checkbox', { name: 'Issues' })).toBeNull()
   })
 
-  it('shows the Board ID row only while Fizzy is the source', () => {
-    open()
-    expect(boardRow().hidden).toBe(true)
-    source('fizzy').click()
-    expect(boardRow().hidden).toBe(false)
-    source('github').click()
-    expect(boardRow().hidden).toBe(true)
-  })
-
-  it('disables the source and the board ID while Issues is off', () => {
+  it('starts on Off when Issues is disabled, whatever the stored source', () => {
     open([], true, { issuesEnabled: false, issueSource: 'fizzy', fizzyBoardID: 'b1' })
-    expect(source('github').disabled).toBe(true)
-    expect(source('fizzy').disabled).toBe(true)
-    expect(field('Fizzy board ID').disabled).toBe(true)
-    issuesToggle().click()
-    expect(source('fizzy').disabled).toBe(false)
-    expect(field('Fizzy board ID').disabled).toBe(false)
+    expect(issues('off').checked).toBe(true)
+    expect(issues('fizzy').checked).toBe(false)
   })
 
-  it('prefixes the footer by source', () => {
+  it('shows the Board ID row only while Fizzy is picked', () => {
     open()
-    expect(footer()).toBe("The issues pane lists this repo's GitHub issues. Pull Requests filters the PR pane: Mine shows only PRs you're involved in, All shows every open PR, None hides the pane. Turning Issues off or Pull Requests to None stops that fetch; with both hidden the whole pane disappears, and with just one hidden the other fills the row.")
-    source('fizzy').click()
-    expect(footer()).toBe(
-      "The issues pane lists cards from the Fizzy board above; enter its board ID. Pull requests stay on GitHub. Pull Requests filters the PR pane: Mine shows only PRs you're involved in, All shows every open PR, None hides the pane. Turning Issues off or Pull Requests to None stops that fetch; with both hidden the whole pane disappears, and with just one hidden the other fills the row.",
-    )
+    expect(boardRow().hidden).toBe(true)
+    issues('fizzy').click()
+    expect(boardRow().hidden).toBe(false)
+    issues('off').click()
+    expect(boardRow().hidden).toBe(true)
+    issues('github').click()
+    expect(boardRow().hidden).toBe(true)
   })
 
-  it('commits the three values as edited', () => {
+  it('prefixes the footer by source, and drops the prefix when Issues is off', () => {
+    open()
+    expect(footer()).toBe("The issues pane lists this repo's GitHub issues. " + PR_TEXT)
+    issues('fizzy').click()
+    expect(footer()).toBe('The issues pane lists cards from the Fizzy board above; enter its board ID. Pull requests stay on GitHub. ' + PR_TEXT)
+    issues('off').click()
+    expect(footer()).toBe(PR_TEXT)
+  })
+
+  it('commits Off as disabled, keeping the last source and the board ID', () => {
     const onCommit = open()
-    source('fizzy').click()
-    issuesToggle().click()
+    issues('fizzy').click()
     field('Fizzy board ID').value = ' board-7 '
+    issues('off').click()
     commitPrompt()
     expect(onCommit).toHaveBeenCalledWith(
       expect.objectContaining({ issuesEnabled: false, issueSource: 'fizzy', fizzyBoardID: ' board-7 ' }),
     )
+  })
+
+  it('commits a source picked over Off as enabled', () => {
+    const onCommit = open([], true, { issuesEnabled: false, issueSource: 'fizzy', fizzyBoardID: '' })
+    issues('github').click()
+    commitPrompt()
+    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ issuesEnabled: true, issueSource: 'github' }))
   })
 })
 
 describe('the pull requests picker', () => {
   const option = (filter: PullRequestFilter): HTMLInputElement =>
     getByRole(getByRole(document.body, 'radiogroup', { name: 'Pull Requests' }), 'radio', {
-      name: { all: 'All', mine: 'Mine', noPullRequests: 'None' }[filter],
+      name: { all: 'All', mine: 'Mine', noPullRequests: 'Off' }[filter],
     }) as HTMLInputElement
   const base = { issuesEnabled: true, issueSource: 'github' as const, fizzyBoardID: '' }
 
-  it('offers All, Mine and None under its label, in that order', () => {
+  it('offers All, Mine and Off, in that order', () => {
     open()
     const group = getByRole(document.body, 'radiogroup', { name: 'Pull Requests' })
-    expect(getByText(group, 'Pull Requests')).not.toBeNull()
-    expect(queryAllByRole(group, 'radio').map(nameOf)).toEqual(['All', 'Mine', 'None'])
+    expect(queryAllByRole(group, 'radio').map(nameOf)).toEqual(['All', 'Mine', 'Off'])
   })
 
   it.each(['all', 'mine', 'noPullRequests'] as const)('starts on the initial filter %s', (filter) => {

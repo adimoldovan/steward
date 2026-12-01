@@ -824,21 +824,61 @@
 }
 
 .settings-prompt__panel {
-  width: 420px;
+  width: 620px;
   max-width: calc(100vw - 32px);
   display: flex;
   flex-direction: column;
-  max-height: 80vh;
+  max-height: 85vh;
   background: var(--bg-elevated);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-popover);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
 }
 
-/* Tighter than the shared body: these are label-and-field pairs, not independent blocks. */
+/* The rows carry their own spacing. */
 .settings-prompt__body {
-  gap: 6px;
+  gap: 0;
+  padding-top: 6px;
+}
+
+.settings-prompt__section {
+  margin: 14px 0 4px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+.settings-prompt__section:first-child {
+  margin-top: 6px;
+}
+
+.settings-prompt__row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  padding: 8px 0;
+}
+
+.settings-prompt__row[hidden] {
+  display: none;
+}
+
+/* Down to the middle of a 30px field or control beside it. */
+.settings-prompt__row > .settings-prompt__label {
+  padding-top: 7px;
+  font-size: var(--text-sm);
+  color: var(--fg);
+}
+
+.settings-prompt__control {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
 }
 
 .settings-prompt__label {
@@ -849,64 +889,130 @@
 .settings-prompt__field {
   box-sizing: border-box;
   width: 100%;
-  padding: 5px 10px;
+  height: 30px;
+  padding: 0 10px;
   color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
   background: var(--input-bg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: var(--radius-sm);
+}
+
+.settings-prompt__field:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .settings-prompt__checkbox {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-height: 30px;
 }
 
-.settings-prompt__sources {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.settings-prompt__checkbox input {
+  accent-color: var(--accent);
 }
 
-.settings-prompt__sources > label {
+.settings-prompt__segmented {
+  display: flex;
+  width: max-content;
+  padding: 2px;
+  background: var(--input-bg);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+}
+
+.settings-prompt__segment {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
+  height: 24px;
+  padding: 0 12px;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+}
+
+/* The radio stays in the page, for the keyboard and the accessible name, but draws nothing. */
+.settings-prompt__segment input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.settings-prompt__segment:hover {
+  color: var(--fg);
+}
+
+.settings-prompt__segment:has(input:checked) {
+  color: var(--fg);
+  background: color-mix(in oklab, var(--fg) 16%, transparent);
+}
+
+.settings-prompt__segment:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .settings-prompt__checkbox-footer {
   font-size: var(--text-xs);
-  color: var(--fg-muted);
+  line-height: 1.45;
+  color: var(--fg-subtle);
+}
+
+.settings-prompt__commands {
+  margin-top: 4px;
+}
+
+.settings-prompt__commands-list {
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  overflow: hidden;
 }
 
 .settings-prompt__commands-empty {
-  padding: 4px 0;
-  font-size: var(--text-xs);
+  padding: 10px 12px;
+  font-size: var(--text-sm);
   color: var(--fg-muted);
+  border-bottom: 1px solid var(--border);
 }
 
 .settings-prompt__command-row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 0;
+  gap: 12px;
+  min-height: 38px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--border);
 }
 
 .settings-prompt__command-text {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 12px;
   flex: 1;
   min-width: 0;
 }
 
 .settings-prompt__command-name {
+  flex: none;
+  width: 90px;
   overflow: hidden;
+  font-size: var(--text-sm);
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .settings-prompt__command-command {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -915,8 +1021,9 @@
 
 .settings-prompt__command-shortcut {
   flex-shrink: 0;
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
-  color: var(--fg-muted);
+  color: var(--fg-subtle);
 }
 
 .settings-prompt__command-edit,
@@ -925,30 +1032,66 @@
 .settings-prompt__command-save,
 .settings-prompt__command-cancel {
   flex-shrink: 0;
-  padding: 3px 8px;
-  font-size: var(--text-xs);
-  color: var(--fg);
-  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  font-size: var(--text-sm);
+  color: var(--fg-soft);
+  background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
 
+.settings-prompt__command-delete {
+  width: 26px;
+  padding: 0;
+  color: var(--fg-subtle);
+}
+
+.settings-prompt__command-edit:hover,
+.settings-prompt__command-delete:hover,
+.settings-prompt__add-command:hover,
+.settings-prompt__command-cancel:hover {
+  color: var(--fg);
+  background: var(--fill-hover);
+}
+
+.settings-prompt__command-save {
+  color: var(--accent-fg);
+  background: var(--accent);
+  font-weight: 600;
+}
+
+.settings-prompt__command-save:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .settings-prompt__add-command {
+  justify-content: flex-start;
   width: 100%;
-  margin-top: 4px;
+  height: 34px;
+  padding: 0 12px;
+  color: var(--fg-muted);
+  border-radius: 0;
 }
 
 .settings-prompt__command-editor {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+  padding: 12px;
 }
 
 .settings-prompt__command-editor-actions {
   display: flex;
   justify-content: flex-end;
   gap: 6px;
+  margin-top: 4px;
 }
 
 .settings-prompt__browser-warning,
@@ -1067,24 +1210,22 @@
   z-index: 999;
   display: flex;
   flex-direction: column;
-  gap: 10px;
   /* Border-box so `place` can cap the height it sets to the room it measured. */
   box-sizing: border-box;
-  width: 350px;
+  width: 380px;
   max-height: calc(100vh - 16px);
   overflow: auto;
-  padding: 12px 14px;
   color: var(--fg);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
+  background: var(--input-bg);
+  border: 1px solid var(--border-popover);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-popover);
+  box-shadow: var(--shadow-modal);
   user-select: text;
   cursor: auto;
 }
 
 .worktree-sheet__name {
-  font-size: var(--text-md);
+  padding: 14px 16px 0;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -1092,22 +1233,30 @@
 .worktree-sheet__section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+  padding: 12px 16px;
+}
+
+.worktree-sheet__name + .worktree-sheet__section {
   padding-top: 10px;
-  border-top: 1px solid var(--border);
+}
+
+.worktree-sheet__section + .worktree-sheet__section {
+  border-top: 1px solid var(--border-control);
 }
 
 .worktree-sheet__label {
   font-size: var(--text-2xs);
   font-weight: 600;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--fg-muted);
+  color: var(--fg-subtle);
 }
 
 .worktree-sheet__branch {
   font-family: var(--font-mono);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  color: var(--fg-soft);
   overflow-wrap: anywhere;
 }
 
@@ -1120,11 +1269,13 @@
 .worktree-sheet__pr-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .worktree-sheet__pr-number {
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
 }
 
 .worktree-sheet__claude,
@@ -1132,12 +1283,21 @@
   overflow-wrap: anywhere;
 }
 
-/* The same pill the row's settled-PR badge wears, so the two read as one vocabulary. */
-.worktree-sheet__badge {
-  font-size: var(--text-2xs);
+.worktree-sheet__pr-title {
+  font-size: var(--text-md);
+  font-weight: 600;
   line-height: 1.4;
-  padding: 0 6px;
-  border: 1px solid currentColor;
+}
+
+/* A tinted pill, the state's own hue on a wash of itself. */
+.worktree-sheet__badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  background: color-mix(in oklab, currentColor 14%, transparent);
   border-radius: var(--radius-pill);
   white-space: nowrap;
 }
@@ -1161,14 +1321,14 @@
 .worktree-sheet__checks {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  margin-top: 4px;
   font-size: var(--text-sm);
 }
 
-/* Sized to the text beside it rather than to the type scale, like every other glyph in a row. */
 .worktree-sheet__check-icon,
 .worktree-sheet__reviewer-icon {
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .worktree-sheet__check-icon--passed,
@@ -1190,17 +1350,18 @@
   color: var(--fg-muted);
 }
 
+/* One reviewer per line, like the checks line above them. */
 .worktree-sheet__reviewers {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
+  flex-direction: column;
+  gap: 6px;
   font-size: var(--text-sm);
 }
 
 .worktree-sheet__reviewer {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 }
 
 /* The verdict in words. The glyph and its colour carry it too, but grey `circle-slash` for a

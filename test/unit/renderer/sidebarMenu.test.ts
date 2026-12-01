@@ -232,19 +232,17 @@ describe('the workspace row menu', () => {
     rightClick(rowOf(sidebar, 'workspace'))
 
     expect(menuEntries()).toEqual([
+      'Open in VS Code',
+      'Open in iTerm2',
+      'Reveal in Finder',
+      'Copy Path',
+      '—',
       'Set to Idle',
       'Park',
-      '—',
       'Rename…',
       'Group ▸',
       'Work Status ▸',
       'Settings…',
-      '—',
-      'Open in VS Code',
-      'Open in iTerm2',
-      '—',
-      'Copy Path',
-      'Reveal in Finder',
       '—',
       'Remove from Steward…',
     ])
@@ -257,20 +255,19 @@ describe('the workspace row menu', () => {
     rightClick(rowOf(sidebar, 'workspace'))
 
     expect(menuEntries()).toEqual([
+      'Open on GitHub',
+      '—',
+      'Open in VS Code',
+      'Open in iTerm2',
+      'Reveal in Finder',
+      'Copy Path',
+      '—',
       'Set to Idle',
       'Park',
-      '—',
       'Rename…',
       'Group ▸',
       'Work Status ▸',
       'Settings…',
-      '—',
-      'Open on GitHub',
-      'Open in VS Code',
-      'Open in iTerm2',
-      '—',
-      'Copy Path',
-      'Reveal in Finder',
       '—',
       'Remove from Steward…',
     ])
@@ -380,17 +377,15 @@ describe('the worktree row menu', () => {
     rightClick(rowOf(sidebar, 'worktree'))
 
     expect(menuEntries()).toEqual([
-      'Set to Idle',
-      'Park',
-      '—',
       'Open in VS Code',
       'Open in iTerm2',
-      '—',
-      'Copy Path',
       'Reveal in Finder',
+      'Copy Path',
       '—',
-      'Rename…',
+      'Set to Idle',
+      'Park',
       'Work Status ▸',
+      'Rename…',
       'Settings…',
       '—',
       'Archive',
@@ -580,7 +575,7 @@ describe('a failed read', () => {
 
     rightClick(rowOf(sidebar, 'workspace'))
 
-    expect(menuEntries()).toEqual(['Set to Idle', '—', 'Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
+    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', 'Reveal in Finder', 'Copy Path', '—', 'Set to Idle'])
     sidebar.dispose()
   })
 
@@ -593,13 +588,13 @@ describe('a failed read', () => {
 
     rightClick(rowOf(sidebar, 'worktree'))
 
-    expect(menuEntries()).toEqual(['Set to Idle', '—', 'Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
+    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', 'Reveal in Finder', 'Copy Path', '—', 'Set to Idle'])
     sidebar.dispose()
   })
 
   // Every fixture above has an empty git-repo set, so `Open on GitHub`'s absence there is
   // explained by "not a git repo" as much as by "not read-only" — nothing tells the two reasons
-  // apart. MUTATION: gating `externalAppEntries` on `isGitRepo && canMutate` (instead of
+  // apart. MUTATION: gating Open on GitHub on `isGitRepo && canMutate` (instead of
   // `isGitRepo` alone) leaves every fixture above green; only a failed read on a *git* row catches it.
   it('still offers Open on GitHub — a read-only item — on a git-repo row after a failed read', async () => {
     const sidebar = await sidebarFor([workspace()], ['a'])
@@ -608,14 +603,14 @@ describe('a failed read', () => {
     rightClick(rowOf(sidebar, 'workspace'))
 
     expect(menuEntries()).toEqual([
-      'Set to Idle',
-      '—',
       'Open on GitHub',
+      '—',
       'Open in VS Code',
       'Open in iTerm2',
-      '—',
-      'Copy Path',
       'Reveal in Finder',
+      'Copy Path',
+      '—',
+      'Set to Idle',
     ])
     sidebar.dispose()
   })
@@ -918,7 +913,7 @@ describe('Settings…', () => {
 
     rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
-    expect((getByRole(getByRole(document, 'radiogroup', { name: 'Pull Requests' }), 'radio', { name: 'None' }) as HTMLInputElement).checked).toBe(true)
+    expect((getByRole(getByRole(document, 'radiogroup', { name: 'Pull Requests' }), 'radio', { name: 'Off' }) as HTMLInputElement).checked).toBe(true)
     ;(getByRole(getByRole(document, 'radiogroup', { name: 'Pull Requests' }), 'radio', { name: 'All' }) as HTMLInputElement).click()
     fields().claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
@@ -931,12 +926,11 @@ describe('Settings…', () => {
 
     rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
-    const issues = getByRole(document, 'checkbox', { name: 'Issues' }) as HTMLInputElement
+    const issues = (name: string): HTMLInputElement => getByRole(getByRole(document, 'radiogroup', { name: 'Issues' }), 'radio', { name }) as HTMLInputElement
     const board = getByLabel(document, 'Fizzy board ID') as HTMLInputElement
-    expect(issues.checked).toBe(false)
-    expect((getByRole(document, 'radio', { name: 'Fizzy' }) as HTMLInputElement).checked).toBe(true)
+    expect(issues('Off').checked).toBe(true)
     expect(board.value).toBe('b1')
-    issues.click()
+    issues('Fizzy').click()
     board.value = '  b2  '
     fields().claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
@@ -1335,7 +1329,7 @@ describe('a rejected read', () => {
 
     rightClick(rowOf(sidebar, 'workspace'))
 
-    expect(menuEntries()).toEqual(['Set to Idle', '—', 'Open in VS Code', 'Open in iTerm2', '—', 'Copy Path', 'Reveal in Finder'])
+    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', 'Reveal in Finder', 'Copy Path', '—', 'Set to Idle'])
     sidebar.dispose()
   })
 })
@@ -1380,28 +1374,26 @@ describe('the worktree row PR items', () => {
     return { number: 42, title: 't', url: 'https://github.com/o/steward/pull/42', headRefName: 'fix', state: 'OPEN', isDraft: false, author: null, ...overrides }
   }
 
-  it('offers the PR links ahead of Open on GitHub, and Check PR State in its own section, when both apply', async () => {
+  it('opens with the PR items around Open on GitHub, and puts Check PR State with the managing items, when both apply', async () => {
     const sidebar = await sidebarFor(fixture, ['a1'], { a1: 'fix' }, { pullRequests: { a1: pullRequest() } })
 
     rightClick(rowOf(sidebar, 'worktree'))
 
     expect(menuEntries()).toEqual([
-      'Set to Idle',
-      'Park',
-      '—',
       'Open Pull Request #42',
-      'Copy Pull Request Link',
       'Open on GitHub',
+      'Copy Pull Request Link',
+      '—',
       'Open in VS Code',
       'Open in iTerm2',
-      '—',
-      'Check PR State',
-      '—',
-      'Copy Path',
       'Reveal in Finder',
+      'Copy Path',
       '—',
-      'Rename…',
+      'Set to Idle',
+      'Park',
       'Work Status ▸',
+      'Check PR State',
+      'Rename…',
       'Settings…',
       '—',
       'Archive',
@@ -1414,7 +1406,7 @@ describe('the worktree row PR items', () => {
 
     rightClick(rowOf(sidebar, 'worktree'))
 
-    expect(menuEntries().slice(3, 8)).toEqual(['Open in VS Code', 'Open in iTerm2', '—', 'Check PR State', '—'])
+    expect(menuEntries().slice(5, 9)).toEqual(['Set to Idle', 'Park', 'Work Status ▸', 'Check PR State'])
     sidebar.dispose()
   })
 
@@ -1423,7 +1415,7 @@ describe('the worktree row PR items', () => {
 
     rightClick(rowOf(sidebar, 'worktree'))
 
-    expect(menuEntries().slice(3, 8)).toEqual(['Open Pull Request #42', 'Copy Pull Request Link', 'Open in VS Code', 'Open in iTerm2', '—'])
+    expect(menuEntries().slice(0, 3)).toEqual(['Open Pull Request #42', 'Copy Pull Request Link', '—'])
     sidebar.dispose()
   })
 
@@ -1435,7 +1427,7 @@ describe('the worktree row PR items', () => {
 
     rightClick(rowOf(sidebar, 'worktree'))
 
-    expect(menuEntries()[3]).toBe('Open Pull Request #43')
+    expect(menuEntries()[0]).toBe('Open Pull Request #43')
     sidebar.dispose()
   })
 

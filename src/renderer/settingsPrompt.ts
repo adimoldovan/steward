@@ -34,24 +34,58 @@ export interface SettingsPromptValues {
   readonly pullRequestsFilter: PullRequestFilter
 }
 
-/** The section footer (`WorkspaceSettingsView.swift:324-332`): a source-dependent prefix, then the pull requests text. */
-export function issuesFooter(source: IssueSource): string {
+/** The section footer (`WorkspaceSettingsView.swift:324-332`): a source-dependent prefix, then the
+ *  pull requests text. `null` is Issues set to Off, which has no source to describe. */
+export function issuesFooter(source: IssueSource | null): string {
   const prefix =
     source === 'github'
       ? "The issues pane lists this repo's GitHub issues. "
-      : 'The issues pane lists cards from the Fizzy board above; enter its board ID. Pull requests stay on GitHub. '
+      : source === 'fizzy'
+        ? 'The issues pane lists cards from the Fizzy board above; enter its board ID. Pull requests stay on GitHub. '
+        : ''
   return (
     prefix +
-    "Pull Requests filters the PR pane: Mine shows only PRs you're involved in, All shows every open PR, None hides the pane. Turning Issues off or Pull Requests to None stops that fetch; with both hidden the whole pane disappears, and with just one hidden the other fills the row."
+    "Pull Requests filters the PR pane: Mine shows only PRs you're involved in, All shows every open PR. Off hides a pane and stops its fetch; with both off the whole pane disappears, and with just one off the other fills the row."
   )
 }
+
+/** Issues off is a third choice beside the two sources, not a checkbox of its own. */
+type IssuesPick = IssueSource | 'off'
+
+const ISSUES_OPTIONS: ReadonlyArray<readonly [IssuesPick, string]> = [
+  ['github', 'GitHub'],
+  ['fizzy', 'Fizzy'],
+  ['off', 'Off'],
+]
 
 /** `PullRequestFilter.allCases`, in the picker's order. */
 const PULL_REQUESTS_OPTIONS: ReadonlyArray<readonly [PullRequestFilter, string]> = [
   ['all', 'All'],
   ['mine', 'Mine'],
-  ['noPullRequests', 'None'],
+  ['noPullRequests', 'Off'],
 ]
+
+/** Native radios drawn as one segmented control, so the keyboard and the accessible names come for free. */
+function segmented<T extends string>(
+  label: string,
+  name: string,
+  options: ReadonlyArray<readonly [T, string]>,
+  current: T,
+  onPick: (value: T) => void,
+): HTMLElement {
+  return h(
+    'div',
+    { class: 'settings-prompt__segmented', role: 'radiogroup', 'aria-label': label },
+    ...options.map(([value, title]) =>
+      h(
+        'label',
+        { class: 'settings-prompt__segment' },
+        h('input', { type: 'radio', name, value, checked: value === current, onChange: () => onPick(value) }),
+        h('span', {}, title),
+      ),
+    ),
+  )
+}
 
 export interface SettingsPromptOptions {
   readonly initial: SettingsPromptValues
@@ -65,6 +99,8 @@ export interface SettingsPromptOptions {
   /** What an empty claude field falls back to — the app-wide default (Steward ▸
    * Settings…), which is `claude` unless it has been set. */
   readonly claudePlaceholder: string
+  /** The workspace's name, under the sheet's title. */
+  readonly workspaceName?: string
   /** The raw field text for both fields, plus the finished command list. Trimming and collapsing
    * blank to null are the caller's, same division of labor as `namePrompt.ts`. When the remote
    * field is hidden, `remoteCommand` is `initial.remoteCommand` unchanged —
@@ -168,7 +204,7 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
       archiveCommand: archiveInput.value,
       autoPullOnActivate: autoPullInput.checked,
       commands,
-      issuesEnabled: issuesInput.checked,
+      issuesEnabled,
       issueSource,
       fizzyBoardID: boardInput.value,
       pullRequestsFilter,
@@ -238,25 +274,13 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
   })
 
   let issueSource = options.initial.issueSource
-  const issuesInput = h('input', {
-    class: 'settings-prompt__issues',
-    type: 'checkbox',
-    checked: options.initial.issuesEnabled,
-    onChange: () => renderIssues(),
+  let issuesEnabled = options.initial.issuesEnabled
+  const issuesControl = segmented('Issues', 'settings-prompt-issues', ISSUES_OPTIONS, issuesEnabled ? issueSource : 'off', (pick) => {
+    // Off keeps the source it had, so switching Issues back on returns to the same board.
+    issuesEnabled = pick !== 'off'
+    if (pick !== 'off') issueSource = pick
+    renderIssues()
   })
-  const sourceInputs = (['github', 'fizzy'] as const).map((source) =>
-    h('input', {
-      class: `settings-prompt__source settings-prompt__source--${source}`,
-      type: 'radio',
-      name: 'settings-prompt-issue-source',
-      value: source,
-      checked: source === issueSource,
-      onChange: () => {
-        issueSource = source
-        renderIssues()
-      },
-    }),
-  )
   const boardInput = h('input', {
     class: 'settings-prompt__field settings-prompt__field--board',
     type: 'text',
@@ -265,35 +289,23 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
     'aria-label': 'Fizzy board ID',
     onKeydown,
   })
-  const boardRowEl = h('div', { class: 'settings-prompt__board', role: 'group', 'aria-label': 'Board ID' }, h('label', { class: 'settings-prompt__label' }, 'Board ID'), boardInput)
+  const boardRowEl = h(
+    'div',
+    { class: 'settings-prompt__row', role: 'group', 'aria-label': 'Board ID' },
+    h('label', { class: 'settings-prompt__label' }, 'Board ID'),
+    h('div', { class: 'settings-prompt__control' }, boardInput),
+  )
   const issuesFooterEl = h('div', { class: 'settings-prompt__checkbox-footer settings-prompt__issues-footer' })
   const renderIssues = (): void => {
-    const enabled = issuesInput.checked
-    for (const input of sourceInputs) input.disabled = !enabled
-    boardInput.disabled = !enabled
-    boardRowEl.hidden = issueSource !== 'fizzy'
-    issuesFooterEl.textContent = issuesFooter(issueSource)
+    boardRowEl.hidden = !issuesEnabled || issueSource !== 'fizzy'
+    issuesFooterEl.textContent = issuesFooter(issuesEnabled ? issueSource : null)
   }
   renderIssues()
 
   let pullRequestsFilter = options.initial.pullRequestsFilter
-  const pullRequestsOptions = PULL_REQUESTS_OPTIONS.map(([filter, title]) =>
-    h(
-      'label',
-      {},
-      h('input', {
-        class: `settings-prompt__pull-requests settings-prompt__pull-requests--${filter}`,
-        type: 'radio',
-        name: 'settings-prompt-pull-requests',
-        value: filter,
-        checked: filter === pullRequestsFilter,
-        onChange: () => {
-          pullRequestsFilter = filter
-        },
-      }),
-      h('span', {}, title),
-    ),
-  )
+  const pullRequestsControl = segmented('Pull Requests', 'settings-prompt-pull-requests', PULL_REQUESTS_OPTIONS, pullRequestsFilter, (filter) => {
+    pullRequestsFilter = filter
+  })
 
   const commandsSectionEl = h('div', { class: 'settings-prompt__commands' })
   const renderCommandsSection = (): void => {
@@ -331,7 +343,8 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
             renderCommandsSection()
           },
         },
-        '+ Add Command',
+        h('i', { class: 'codicon codicon-add', 'aria-hidden': 'true' }),
+        'Add Command',
       ),
     )
   }
@@ -368,12 +381,13 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
           class: 'settings-prompt__command-delete',
           type: 'button',
           title: `Delete ${command.name}`,
+          'aria-label': 'Delete',
           onClick: () => {
             commands = removeCommand(commands, index)
             renderCommandsSection()
           },
         },
-        'Delete',
+        h('i', { class: 'codicon codicon-close', 'aria-hidden': 'true' }),
       ),
     )
   }
@@ -465,64 +479,50 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
 
   renderCommandsSection()
 
+  const help = (text: string): HTMLElement => h('div', { class: 'settings-prompt__checkbox-footer' }, text)
+  const sectionTitle = (text: string): HTMLElement => h('h3', { class: 'settings-prompt__section' }, text)
+  /** A label in the left column; the control and its help text in the right. */
+  const row = (label: string, ...control: (Node | null)[]): HTMLElement =>
+    h(
+      'div',
+      { class: 'settings-prompt__row' },
+      h('label', { class: 'settings-prompt__label' }, label),
+      h('div', { class: 'settings-prompt__control' }, ...control),
+    )
+
   const bodyEl = h(
     'div',
     { class: 'panel-body settings-prompt__body' },
-    h('label', { class: 'settings-prompt__label' }, 'Claude Command'),
-    claudeInput,
-    options.showRemoteCommand ? h('label', { class: 'settings-prompt__label' }, 'Remote Command') : null,
-    remoteInput,
-    h('label', { class: 'settings-prompt__label' }, 'Issues & Pull Requests'),
-    h('label', { class: 'settings-prompt__checkbox' }, issuesInput, h('span', {}, 'Issues')),
-    h(
-      'div',
-      { class: 'settings-prompt__sources', role: 'radiogroup', 'aria-label': 'Source' },
-      h('span', { class: 'settings-prompt__label' }, 'Source'),
-      h('label', {}, sourceInputs[0]!, h('span', {}, 'GitHub')),
-      h('label', {}, sourceInputs[1]!, h('span', {}, 'Fizzy')),
-    ),
+    sectionTitle('Agent'),
+    row('Claude Command', claudeInput),
+    remoteInput === null ? null : row('Remote Command', remoteInput),
+    sectionTitle('Issues & Pull Requests'),
+    row('Issues', issuesControl),
     boardRowEl,
-    h(
-      'div',
-      { class: 'settings-prompt__sources', role: 'radiogroup', 'aria-label': 'Pull Requests' },
-      h('span', { class: 'settings-prompt__label' }, 'Pull Requests'),
-      ...pullRequestsOptions,
+    row('Pull Requests', pullRequestsControl, issuesFooterEl),
+    row(
+      'GitHub CLI',
+      ghInput,
+      help("Command run for this workspace's GitHub issues, pull requests, and PR checkout. Leave blank for the default gh; set an alias like ghe to reach an enterprise GitHub instance."),
     ),
-    issuesFooterEl,
-    h('label', { class: 'settings-prompt__label' }, 'GitHub CLI'),
-    ghInput,
-    h(
-      'div',
-      { class: 'settings-prompt__checkbox-footer' },
-      "Command run for this workspace's GitHub issues, pull requests, and PR checkout. Leave blank for the default gh; set an alias like ghe to reach an enterprise GitHub instance.",
+    sectionTitle('Browser & Lifecycle'),
+    row(
+      'Default URL',
+      browserInput,
+      browserWarningEl,
+      help('The address the Browser tab opens at when this workspace opens, e.g. http://localhost:3000 for a local dev server. Leave blank for about:blank.'),
     ),
-    h('label', { class: 'settings-prompt__label' }, 'Default URL'),
-    browserInput,
-    browserWarningEl,
-    h(
-      'div',
-      { class: 'settings-prompt__checkbox-footer' },
-      'The address the Browser tab opens at when this workspace opens, e.g. http://localhost:3000 for a local dev server. Leave blank for about:blank.',
+    row(
+      'Archive Command',
+      archiveInput,
+      help("Runs in a worktree's folder before the worktree is archived, to stop what it left running, e.g. docker compose down. New git worktrees copy it; plain worktrees do not, since they share this folder. If it fails, the worktree is archived anyway."),
     ),
-    h('label', { class: 'settings-prompt__label' }, 'Archive Command'),
-    archiveInput,
-    h(
-      'div',
-      { class: 'settings-prompt__checkbox-footer' },
-      "Runs in a worktree's folder before the worktree is archived, to stop what it left running, e.g. docker compose down. New git worktrees copy it; plain worktrees do not, since they share this folder. If it fails, the worktree is archived anyway.",
+    row(
+      'Auto-Pull',
+      h('label', { class: 'settings-prompt__checkbox' }, autoPullInput, h('span', {}, 'Auto-pull from origin on activate')),
+      help('When this workspace becomes active, fast-forward its current branch from origin if that branch tracks an upstream. Only ever fast-forwards (never merges) and does nothing on a diverged or untracked branch; failures are silent.'),
     ),
-    h(
-      'label',
-      { class: 'settings-prompt__checkbox' },
-      autoPullInput,
-      h('span', {}, 'Auto-pull from origin on activate'),
-    ),
-    h(
-      'div',
-      { class: 'settings-prompt__checkbox-footer' },
-      'When this workspace becomes active, fast-forward its current branch from origin if that branch tracks an upstream. Only ever fast-forwards (never merges) and does nothing on a diverged or untracked branch; failures are silent.',
-    ),
-    h('label', { class: 'settings-prompt__label' }, 'Commands'),
+    sectionTitle('Commands'),
     commandsSectionEl,
   )
   // The header sits outside the scrolling body: inside it, the handle would scroll out of reach.
@@ -530,12 +530,13 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
     'div',
     { class: 'panel-drag-header' },
     h('div', { class: 'panel-drag-header__title' }, 'Workspace Settings'),
+    options.workspaceName === undefined ? null : h('div', { class: 'panel-drag-header__subtitle' }, options.workspaceName),
   )
   const footerEl = h(
     'div',
     { class: 'panel-footer' },
     h('button', { class: 'panel-button settings-prompt__cancel', type: 'button', onClick: () => close() }, 'Cancel'),
-    h('button', { class: 'panel-button panel-button--primary settings-prompt__done', type: 'button', onClick: commit }, 'Done'),
+    h('button', { class: 'panel-button panel-button--primary settings-prompt__save', type: 'button', onClick: commit }, 'Save'),
   )
   const panelEl = h(
     'div',

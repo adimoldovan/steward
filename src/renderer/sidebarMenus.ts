@@ -38,33 +38,37 @@ export interface WorktreePullRequestMenu {
   readonly branchKnown: boolean
 }
 
+/** The menu's sections, in order, with a divider between each two that are not empty. */
+function sections(...groups: readonly MenuEntry[][]): MenuEntry[] {
+  return groups.filter((group) => group.length > 0).flatMap((group, i) => (i === 0 ? group : ['separator' as const, ...group]))
+}
+
 /**
- * The three "jump out to another app" actions, beside Reveal in Finder. All read-only, so they
- * show regardless of `canMutate`; `Open on GitHub` alone is further gated on the row being a git
- * repo.
+ * The jump-out actions: other apps, Finder and the path. All read-only, so they show regardless
+ * of `canMutate`.
  */
-function externalAppEntries(actions: RowMenuActions, isGitRepo: boolean): MenuEntry[] {
-  const openOnGitHub: MenuEntry[] = isGitRepo ? [{ label: 'Open on GitHub', run: actions.openOnGitHub }] : []
+function revealEntries(actions: RowMenuActions): MenuEntry[] {
   return [
-    ...openOnGitHub,
     { label: 'Open in VS Code', run: actions.openInVSCode },
     { label: 'Open in iTerm2', run: actions.openInITerm },
-    'separator',
+    { label: 'Reveal in Finder', run: actions.reveal },
+    { label: 'Copy Path', run: actions.copyPath },
   ]
 }
 
 /**
- * First in both menus. Set to Idle writes no config, so `canMutate` does not gate it; a workspace
- * that is not running has nothing to stop, so the item is disabled there. Park writes the config,
- * so it is gated, and stops the workspace too: parked is idle and set aside.
+ * Set to Idle writes no config, so `canMutate` does not gate it; a workspace that is not running
+ * has nothing to stop, so the item is disabled there. Park writes the config, so it is gated, and
+ * stops the workspace too: parked is idle and set aside.
  */
-function setToIdleEntries(actions: RowMenuActions, canMutate: boolean, isRunning: boolean, park: ParkState): MenuEntry[] {
+function idleEntries(actions: RowMenuActions, canMutate: boolean, isRunning: boolean, park: ParkState): MenuEntry[] {
   const parkEntries: MenuEntry[] = canMutate
     ? [{ label: park === 'unparked' ? 'Park' : 'Unpark', disabled: park === 'parentParked', run: actions.togglePark }]
     : []
-  return [{ label: 'Set to Idle', disabled: !isRunning, run: actions.setToIdle }, ...parkEntries, 'separator']
+  return [{ label: 'Set to Idle', disabled: !isRunning, run: actions.setToIdle }, ...parkEntries]
 }
 
+/** Sections Open, Reveal, Manage, then the way out. */
 export function workspaceMenuEntries(
   actions: RowMenuActions,
   canMutate: boolean,
@@ -72,32 +76,25 @@ export function workspaceMenuEntries(
   isRunning: boolean,
   park: ParkState,
 ): MenuEntry[] {
-  const head: MenuEntry[] = canMutate
+  const manage: MenuEntry[] = canMutate
     ? [
         { label: 'Rename…', run: actions.rename },
         { label: 'Group ▸', run: actions.openGroupMenu },
         { label: 'Work Status ▸', run: actions.openWorkStatusMenu },
         { label: 'Settings…', run: actions.openSettings },
-        'separator',
       ]
     : []
-  const tail: MenuEntry[] = canMutate
-    ? ['separator', { label: 'Remove from Steward…', run: actions.remove }]
-    : []
-  return [
-    ...setToIdleEntries(actions, canMutate, isRunning, park),
-    ...head,
-    ...externalAppEntries(actions, isGitRepo),
-    { label: 'Copy Path', run: actions.copyPath },
-    { label: 'Reveal in Finder', run: actions.reveal },
-    ...tail,
-  ]
+  return sections(
+    isGitRepo ? [{ label: 'Open on GitHub', run: actions.openOnGitHub }] : [],
+    revealEntries(actions),
+    [...idleEntries(actions, canMutate, isRunning, park), ...manage],
+    canMutate ? [{ label: 'Remove from Steward…', danger: true, run: actions.remove }] : [],
+  )
 }
 
 /**
  * No Group (worktrees are not grouped) and no Remove — a worktree's only way out is Archive. The PR
- * items are read-only, so `canMutate` does not gate them: the two link items sit ahead of Open on
- * GitHub, and Check PR State in a section of its own after the external apps.
+ * items are read-only, so `canMutate` does not gate them.
  */
 export function worktreeMenuEntries(
   actions: RowMenuActions,
@@ -107,37 +104,25 @@ export function worktreeMenuEntries(
   isRunning: boolean,
   park: ParkState,
 ): MenuEntry[] {
-  const pullRequestLinks: MenuEntry[] =
-    pullRequest.pullRequestNumber === null
+  const open: MenuEntry[] = [
+    ...(pullRequest.pullRequestNumber === null
       ? []
-      : [
-          { label: `Open Pull Request #${pullRequest.pullRequestNumber}`, run: actions.openPullRequest },
-          { label: 'Copy Pull Request Link', run: actions.copyPullRequestLink },
-        ]
-  const checkState: MenuEntry[] = pullRequest.branchKnown
-    ? [{ label: 'Check PR State', run: actions.checkPullRequestState }, 'separator']
-    : []
-  const tail: MenuEntry[] = canMutate
-    ? [
-        'separator',
-        { label: 'Rename…', run: actions.rename },
-        { label: 'Work Status ▸', run: actions.openWorkStatusMenu },
-        { label: 'Settings…', run: actions.openSettings },
-        'separator',
-        // Plain, not destructive: archiving is reversible and must not read as dangerous.
-        // Only a git worktree with uncommitted changes asks first.
-        { label: 'Archive', run: actions.archive },
-      ]
-    : []
-  return [
-    ...setToIdleEntries(actions, canMutate, isRunning, park),
-    ...pullRequestLinks,
-    ...externalAppEntries(actions, isGitRepo),
-    ...checkState,
-    { label: 'Copy Path', run: actions.copyPath },
-    { label: 'Reveal in Finder', run: actions.reveal },
-    ...tail,
+      : [{ label: `Open Pull Request #${pullRequest.pullRequestNumber}`, run: actions.openPullRequest }]),
+    ...(isGitRepo ? [{ label: 'Open on GitHub', run: actions.openOnGitHub }] : []),
+    ...(pullRequest.pullRequestNumber === null ? [] : [{ label: 'Copy Pull Request Link', run: actions.copyPullRequestLink }]),
   ]
+  const manage: MenuEntry[] = [
+    ...idleEntries(actions, canMutate, isRunning, park),
+    ...(canMutate ? [{ label: 'Work Status ▸', run: actions.openWorkStatusMenu }] : []),
+    ...(pullRequest.branchKnown ? [{ label: 'Check PR State', run: actions.checkPullRequestState }] : []),
+    ...(canMutate
+      ? [
+          { label: 'Rename…', run: actions.rename },
+          { label: 'Settings…', run: actions.openSettings },
+        ]
+      : []),
+  ]
+  return sections(open, revealEntries(actions), manage, canMutate ? [{ label: 'Archive', danger: true, run: actions.archive }] : [])
 }
 
 /**

@@ -63,6 +63,11 @@ describe('checkSummary', () => {
 })
 
 describe('worktreeHoverSheet', () => {
+  it('puts the pull request ahead of the branch', () => {
+    const el = worktreeHoverSheet(details())
+    expect(queryAllByRole(el, 'group').map((group) => group.getAttribute('aria-label')).filter((label) => label !== 'Checks')).toEqual(['Pull request', 'Branch'])
+  })
+
   it('shows what Claude reported as text, and no Claude section without it', () => {
     const el = worktreeHoverSheet(details({ claudeMessage: 'answer: <img src=x onerror=alert(1)> red or blue?' }))
     expect(field(el, 'Claude')).toBe('answer: <img src=x onerror=alert(1)> red or blue?')

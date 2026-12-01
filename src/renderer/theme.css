@@ -233,23 +233,27 @@ textarea:focus-visible,
 /* The look of a footer button. Each panel keeps its own class on the element as well, which is
    what identifies it — to a reader, and to the tests. */
 .panel-button {
-  padding: 5px 14px;
+  height: 30px;
+  padding: 0 14px;
   color: var(--fg);
-  background: var(--surface);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  background: transparent;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
   font-weight: 500;
   cursor: pointer;
 }
 
 .panel-button:hover {
-  background: color-mix(in oklab, var(--fg) 16%, transparent);
+  background: var(--fill-hover);
 }
 
 .panel-button--primary {
+  padding: 0 16px;
   color: var(--accent-fg);
   background: var(--accent);
   border-color: transparent;
+  font-weight: 600;
 }
 
 .panel-button--primary:hover {

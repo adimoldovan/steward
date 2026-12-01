@@ -1216,6 +1216,7 @@ export class SidebarView implements View {
       // A plain worktree shares its parent's folder and depends on Claude session pinning, which a
       // remote prefix breaks — the sheet must not offer a way to set one by hand when
       // `setWorkspaceSettings`'s own cascade goes out of its way to skip it.
+      workspaceName: workspace.name,
       showRemoteCommand: !workspace.plainWorktree,
       // A remote workspace refuses the app-wide default (`sessions.ts`), so the empty field there
       // falls back to plain `claude` and the sheet has to say so.
