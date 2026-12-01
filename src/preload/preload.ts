@@ -56,6 +56,8 @@ const api = {
    *  `require` — a `node:os` import throws at load and kills the whole bridge — but Electron
    *  gives it a polyfilled `process`, the same one `versions` above already reads. */
   home: process.env.HOME ?? '',
+  /** The account name, which Home greets. Read the same way as `home`. */
+  user: process.env.USER ?? '',
   dialog: {
     /** The New Worktree sheet's Folder row "Choose…" button — a directory picker rooted at
      *  `initialPath`, offering to create a folder that doesn't exist yet. `null` on Cancel. */

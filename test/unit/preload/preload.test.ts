@@ -67,6 +67,10 @@ describe('preload bridge', () => {
   // MUTATION: fetching `home` through an IPC round trip instead of a constant read at preload time
   // would make this `undefined` (the mocked `ipcRenderer.invoke` never resolves synchronously) —
   // it must not be an IPC handler for a value that never changes.
+  it('exposes the account name as a constant', () => {
+    expect(api.user).toBe(process.env.USER ?? '')
+  })
+
   it('exposes home as a constant, not an IPC call', () => {
     expect(api.home).toBe(process.env.HOME)
     expect(api.home.length).toBeGreaterThan(0)

@@ -31,8 +31,13 @@ describe('workspaceStats', () => {
 })
 
 describe('greeting and agentSummary', () => {
+  it('greets by the account name, with a capital, and with no name when there is none', () => {
+    expect(greeting(9, 'adi')).toBe('Good morning, Adi')
+    expect(greeting(20, '')).toBe('Good evening')
+  })
+
   it('greets by the hour', () => {
-    expect([0, 11, 12, 17, 18, 23].map(greeting)).toEqual([
+    expect([0, 11, 12, 17, 18, 23].map((hour) => greeting(hour))).toEqual([
       'Good morning',
       'Good morning',
       'Good afternoon',
@@ -90,6 +95,23 @@ describe('HomeView', () => {
     expect(value(home, 'Agents working')).toBe('2')
     expect(home.el.querySelector('.home-view__summary')?.textContent).toBe('2 agents working · 1 waiting for your answer')
     expect(home.el.querySelector('.home-stat__live')).not.toBeNull()
+    home.dispose()
+  })
+
+  it('groups the settings by what they are for', () => {
+    const home = makeHome()
+    const settings = home.el.querySelector('[aria-label="Steward Settings"]')!
+    const order = [...settings.querySelectorAll('h3, .app-settings__label')].map((el) => (el.tagName === 'H3' ? `# ${el.textContent}` : el.textContent))
+    expect(order).toEqual([
+      '# Claude',
+      'Default Claude Command',
+      '# Sent to Claude',
+      'Issue Command',
+      'Pull Request Command',
+      'Handover Command',
+      '# Tasks',
+      'Tasks Folder',
+    ])
     home.dispose()
   })
 

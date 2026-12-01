@@ -63,6 +63,7 @@ export class AppSettingsView implements View {
     const help = (text: string): HTMLElement => h('div', { class: 'app-settings__help' }, text)
     const row = (text: string, input: HTMLInputElement, note: HTMLElement): HTMLElement =>
       h('div', { class: 'app-settings__row' }, h('span', { class: 'app-settings__label' }, text), h('div', { class: 'app-settings__control' }, input, note))
+    const group = (title: string): HTMLElement => h('h3', { class: 'app-settings__group' }, title)
     this.tasksFolderNote = help(TASKS_FOLDER_NOTE)
     this.el = h(
       'section',
@@ -74,14 +75,16 @@ export class AppSettingsView implements View {
           'div',
           { class: 'home-card__titles' },
           h('h2', { class: 'home-card__title' }, 'Steward Settings'),
-          h('p', { class: 'home-card__subtitle' }, 'What Steward runs and sends to Claude, in every workspace.'),
+          h('p', { class: 'home-card__subtitle' }, 'These apply to every workspace.'),
         ),
       ),
+      group('Claude'),
       row(
         'Default Claude Command',
         this.claudeInput,
         help('What a workspace with no Claude command of its own runs, e.g. sv claude. Remote workspaces ignore it.'),
       ),
+      group('Sent to Claude'),
       row('Issue Command', this.issueInput, help("Sent to Claude, with the issue's id (g-34, f-113, s-12), by an issue's or a task's Implement in New Worktree.")),
       row('Pull Request Command', this.pullRequestInput, help("Sent to Claude, with the pull request's number, by a pull request's Review in New Worktree.")),
       row(
@@ -89,6 +92,7 @@ export class AppSettingsView implements View {
         this.handoverInput,
         help(`Sent to Claude in a worktree that an agent made and left a handover.md in. Type the word "${HANDOVER_OFF}" to send nothing.`),
       ),
+      group('Tasks'),
       row('Tasks Folder', this.tasksFolderInput, this.tasksFolderNote),
     )
   }

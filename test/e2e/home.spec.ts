@@ -17,7 +17,7 @@ test('Home shows while nothing is selected, and the settings button opens Stewar
     const home = window.getByRole('region', { name: 'Home', exact: true })
     const homeButton = window.getByRole('navigation').getByRole('button', { name: 'Home', exact: true })
     const settingsButton = window.getByRole('button', { name: 'Settings', exact: true })
-    await expect(home.getByRole('heading', { level: 1 })).toHaveText(/^Good (morning|afternoon|evening)$/)
+    await expect(home.getByRole('heading', { level: 1 })).toHaveText(/^Good (morning|afternoon|evening)(, .+)?$/)
     expect(await homeIsOnTop(window)).toBe(true)
     await expect(homeButton).toHaveAttribute('aria-current', 'true')
 

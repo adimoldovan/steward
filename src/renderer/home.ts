@@ -22,10 +22,10 @@ export function workspaceStats(list: readonly Workspace[]): WorkspaceStats {
   }
 }
 
-export function greeting(hour: number): string {
-  if (hour < 12) return 'Good morning'
-  if (hour < 18) return 'Good afternoon'
-  return 'Good evening'
+/** "Good afternoon, Adi" for the account `adi`, or no name when there is none. */
+export function greeting(hour: number, user: string = ''): string {
+  const time = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+  return user === '' ? time : `${time}, ${user.charAt(0).toUpperCase()}${user.slice(1)}`
 }
 
 /** The line under the greeting: how many agents work, and how many wait for an answer. */
@@ -49,7 +49,7 @@ export class HomeView implements View {
   readonly el: HTMLElement
   private readonly archived: ArchivedWorktreesView
   private readonly settings: AppSettingsView
-  private readonly title = h('h1', { class: 'home-view__title' }, greeting(new Date().getHours()))
+  private readonly title = h('h1', { class: 'home-view__title' }, greeting(new Date().getHours(), window.steward.user))
   private readonly summary = h('p', { class: 'home-view__summary' })
   private readonly statsEl = h('dl', { class: 'home-stats' })
   private stats: WorkspaceStats = { workspaces: 0, worktrees: 0, parked: 0 }
@@ -117,7 +117,7 @@ export class HomeView implements View {
   /** Re-reads each time Home comes back: it lives as long as the window, and the retention captions
    *  are relative to now, so a list rendered hours ago would show a deadline that is no longer true. */
   show(): void {
-    this.title.textContent = greeting(new Date().getHours())
+    this.title.textContent = greeting(new Date().getHours(), window.steward.user)
     void this.archived.load()
     void this.settings.load().catch(() => {})
   }

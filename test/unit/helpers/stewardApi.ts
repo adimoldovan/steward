@@ -13,6 +13,7 @@ export function stubStewardApi(overrides: StewardApiOverrides = {}): StewardApi 
   const base: StewardApi = {
     versions: { electron: '1', node: '1', chrome: '1' },
     home: '/Users/test',
+    user: 'test',
     dialog: {
       chooseFolder: () => Promise.resolve(null),
       chooseTextFile: () => Promise.resolve(null),
