@@ -561,18 +561,25 @@ export function readColumnRatios(workspaceID: string): ColumnRatios | null {
   const viewer = ratio('viewer' in entry ? entry.viewer : null)
   if (tree === null || viewer === null) return null
   const changes = ratio('changes' in entry ? entry.changes : null)
-  return changes === null ? { tree, viewer } : { tree, viewer, changes }
+  const remoteLists = ratio('remoteLists' in entry ? entry.remoteLists : null)
+  return {
+    tree,
+    viewer,
+    ...(changes === null ? {} : { changes }),
+    ...(remoteLists === null ? {} : { remoteLists }),
+  }
 }
 
 export function writeColumnRatios(workspaceID: string, ratios: ColumnRatios): void {
-  if (!isRatio(ratios.tree) || !isRatio(ratios.viewer)) return
-  if (ratios.changes !== undefined && !isRatio(ratios.changes)) return
-  layoutFile.set(
-    workspaceID,
-    ratios.changes === undefined
-      ? { tree: ratios.tree, viewer: ratios.viewer }
-      : { tree: ratios.tree, viewer: ratios.viewer, changes: ratios.changes },
-  )
+  const { tree, viewer, changes, remoteLists } = ratios
+  if (!isRatio(tree) || !isRatio(viewer)) return
+  if ((changes !== undefined && !isRatio(changes)) || (remoteLists !== undefined && !isRatio(remoteLists))) return
+  layoutFile.set(workspaceID, {
+    tree,
+    viewer,
+    ...(changes === undefined ? {} : { changes }),
+    ...(remoteLists === undefined ? {} : { remoteLists }),
+  })
 }
 
 function decodeTabs(entry: unknown): TabsSnapshot | null {

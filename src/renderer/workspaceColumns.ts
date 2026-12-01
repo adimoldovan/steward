@@ -6,6 +6,7 @@ import { FileViewerView, type FileViewerOptions } from './fileViewer.ts'
 import type { GitRepoIDStore } from './gitRepoIDs.ts'
 import { RemoteListsRowView } from './remoteListsRow.ts'
 import { DIVIDER_PX, SplitterView } from './splitter.ts'
+import type { ColumnRatios } from '../shared/configStore.ts'
 import type { TabsSnapshot } from '../shared/fileTabs.ts'
 import { isWithin } from '../shared/filePath.ts'
 import type { Workspace } from '../shared/workspace.ts'
@@ -103,6 +104,7 @@ export class WorkspaceColumnsView implements View {
   private treeRatio = DEFAULT_TREE_RATIO
   private viewerRatio = DEFAULT_VIEWER_RATIO
   private changesRatio = DEFAULT_CHANGES_RATIO
+  private remoteListsRatio = DEFAULT_REMOTE_LISTS_RATIO
   /**
    * Starts hidden and is turned on by the persisted setting, never the other way round: mounting
    * the tree first would start a recursive watch on a column the reader has hidden, for as long as
@@ -143,8 +145,7 @@ export class WorkspaceColumnsView implements View {
       this.viewer.el,
       this.remoteLists.el,
       DEFAULT_REMOTE_LISTS_RATIO,
-      // Not persisted, and the splitter is permanent, so it keeps a dragged ratio itself.
-      () => {},
+      (ratio) => this.commitRatios({ remoteLists: ratio }),
       { axis: 'rows', minStart: MIN_VIEWER_ROW_PX, minEnd: MIN_REMOTE_LISTS_PX },
     )
     // The outer split needs no such line: `mountColumns` below collapses it from `treeVisible`.
@@ -328,10 +329,11 @@ export class WorkspaceColumnsView implements View {
     this.treeHostEl.replaceChildren(treeEl)
   }
 
-  private commitRatios(change: { tree?: number; viewer?: number; changes?: number }): void {
+  private commitRatios(change: Partial<ColumnRatios>): void {
     this.treeRatio = change.tree ?? this.treeRatio
     this.viewerRatio = change.viewer ?? this.viewerRatio
     this.changesRatio = change.changes ?? this.changesRatio
+    this.remoteListsRatio = change.remoteLists ?? this.remoteListsRatio
     this.ratiosTouched = true
     const id = this.workspaceID
     if (id === null) return
@@ -339,11 +341,12 @@ export class WorkspaceColumnsView implements View {
       tree: this.treeRatio,
       viewer: this.viewerRatio,
       changes: this.changesRatio,
+      remoteLists: this.remoteListsRatio,
     })
   }
 
   private applyRatios(id: string | null, generation: number): void {
-    this.setRatios(DEFAULT_TREE_RATIO, DEFAULT_VIEWER_RATIO, DEFAULT_CHANGES_RATIO)
+    this.setRatios({ tree: DEFAULT_TREE_RATIO, viewer: DEFAULT_VIEWER_RATIO })
     if (id === null) return
     void window.steward.uiState
       .columnRatios(id)
@@ -353,17 +356,19 @@ export class WorkspaceColumnsView implements View {
         // A drag inside the round trip is already on disk; letting the older answer win would put
         // the screen and the file out of step until the next switch.
         if (this.ratiosTouched) return
-        this.setRatios(ratios.tree, ratios.viewer, ratios.changes ?? DEFAULT_CHANGES_RATIO)
+        this.setRatios(ratios)
       })
   }
 
-  private setRatios(tree: number, viewer: number, changes: number): void {
+  private setRatios({ tree, viewer, changes = DEFAULT_CHANGES_RATIO, remoteLists = DEFAULT_REMOTE_LISTS_RATIO }: ColumnRatios): void {
     this.treeRatio = tree
     this.viewerRatio = viewer
     this.changesRatio = changes
+    this.remoteListsRatio = remoteLists
     this.outer.setRatio(1 - tree)
     this.inner.setRatio(1 - viewer)
     this.treeInner?.setRatio(changes)
+    this.remoteListsSplit.setRatio(remoteLists)
   }
 
   private restoreOpenFiles(id: string | null, generation: number): void {

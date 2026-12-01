@@ -8,11 +8,12 @@ export type ReadResult = { ok: true; workspaces: Workspace[] } | { ok: false; er
 
 /**
  * The ratios of `split(tree, split(viewer, terminals))`, plus the changed-files pane's own
- * tree/changes split, each the first child's share. `changes` is optional so an older record —
- * tree and viewer only — still loads; a workspace with no repo pane never gets one.
+ * tree/changes split and the viewer/remote-lists split, each the first child's share. `changes` and
+ * `remoteLists` are optional so an older record — tree and viewer only — still loads.
  */
 export interface ColumnRatios {
   readonly tree: number
   readonly viewer: number
   readonly changes?: number
+  readonly remoteLists?: number
 }

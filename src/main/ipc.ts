@@ -53,7 +53,7 @@ import {
   writeSplitRatio,
   writeWordWrap,
 } from './configStore.ts'
-import type { ReadResult } from '../shared/configStore.ts'
+import type { ColumnRatios, ReadResult } from '../shared/configStore.ts'
 import { projectRows, validNewTask, validTaskChanges } from '../shared/tasks.ts'
 import { addTask, deleteTask, listTasks, prepareTasksFolder, updateTask } from './tasksStore.ts'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'
@@ -685,9 +685,9 @@ export function registerHandlers(
   )
   ipcMain.on('uiState:setColumnRatios', (_event, workspaceID: unknown, ratios: unknown) => {
     if (typeof workspaceID !== 'string' || typeof ratios !== 'object' || ratios === null) return
-    const tree = 'tree' in ratios ? ratios.tree : null
-    const viewer = 'viewer' in ratios ? ratios.viewer : null
-    if (typeof tree === 'number' && typeof viewer === 'number') writeColumnRatios(workspaceID, { tree, viewer })
+    // Unchecked on purpose: `writeColumnRatios` validates every field, the optional ones included.
+    const { tree, viewer, changes, remoteLists } = ratios as Partial<Record<keyof ColumnRatios, unknown>>
+    writeColumnRatios(workspaceID, { tree, viewer, changes, remoteLists } as ColumnRatios)
   })
   ipcMain.handle('uiState:openFiles', (_event, workspaceID: unknown) =>
     typeof workspaceID === 'string' ? readOpenFiles(workspaceID) : null,

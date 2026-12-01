@@ -536,6 +536,9 @@ describe('uiState:columnRatios and uiState:openFiles', () => {
     writeRatios({}, 'w1', { tree: 0.3, viewer: 0.4 })
     expect(await readRatios({}, 'w1')).toEqual({ tree: 0.3, viewer: 0.4 })
     expect(await readRatios({}, 'w2')).toBeNull()
+    // MUTATION: the handler passing on only `tree` and `viewer` (as it did) leaves this red.
+    writeRatios({}, 'w1', { tree: 0.3, viewer: 0.4, changes: 0.7, remoteLists: 0.55 })
+    expect(await readRatios({}, 'w1')).toEqual({ tree: 0.3, viewer: 0.4, changes: 0.7, remoteLists: 0.55 })
 
     writeTabs({}, 'w1', { openFiles: [{ url: join(home, 'open.txt'), isPreview: true }], activeURL: null })
     expect(await readTabs({}, 'w1')).toEqual({

@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitRepoIDStore } from '../../../src/renderer/gitRepoIDs.ts'
+import { tracksTemplate } from '../../../src/renderer/splitter.ts'
 import {
+  DEFAULT_REMOTE_LISTS_RATIO,
   DEFAULT_TREE_RATIO,
   DEFAULT_VIEWER_RATIO,
   WorkspaceColumnsView,
@@ -1060,6 +1062,48 @@ describe('the remote-list row under the viewer', () => {
     window.dispatchEvent(new Event('focus'))
     await tick()
     expect(rowShown(view)).toBe(false)
+    view.dispose()
+  })
+
+  // MUTATION: committing nothing from the split (its old `() => {}`) leaves this red.
+  it('saves the dragged viewer/row split against the workspace', async () => {
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = ['a']
+    vi.stubGlobal('steward', stubApi(stubs))
+    const view = mount(stubs)
+    await tick()
+    view.show(repo())
+    await tick()
+    const divider = dividerOf(viewerColumn(view).querySelector(':scope > .splitter') as HTMLElement)
+    divider.setPointerCapture = vi.fn()
+    divider.releasePointerCapture = vi.fn()
+    divider.dispatchEvent(new PointerEvent('pointerdown', { clientY: 600, pointerId: 1, bubbles: true }))
+    divider.dispatchEvent(new PointerEvent('pointermove', { clientY: 450, pointerId: 1, bubbles: true }))
+    divider.dispatchEvent(new PointerEvent('pointerup', { clientY: 450, pointerId: 1, bubbles: true }))
+
+    const [id, ratios] = stubs.ratioWrites.at(-1)!
+    expect(id).toBe('a')
+    expect(ratios.remoteLists).toBeLessThan(DEFAULT_REMOTE_LISTS_RATIO)
+    view.dispose()
+  })
+
+  // MUTATION: not restoring `remoteLists` in `setRatios` leaves this red.
+  it('brings a saved viewer/row split back in a fresh view, and the default for a workspace with none', async () => {
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = ['a', 'b']
+    stubs.ratios.set('a', { tree: 0.2, viewer: 0.5, remoteLists: 0.55 })
+    vi.stubGlobal('steward', stubApi(stubs))
+    const view = mount(stubs)
+    await tick()
+    const split = (): HTMLElement => viewerColumn(view).querySelector(':scope > .splitter') as HTMLElement
+
+    view.show(repo())
+    await tick()
+    expect(split().style.gridTemplateRows).toBe(tracksTemplate(0.55))
+
+    view.show(repo({ id: 'b' }))
+    await tick()
+    expect(split().style.gridTemplateRows).toBe(tracksTemplate(DEFAULT_REMOTE_LISTS_RATIO))
     view.dispose()
   })
 

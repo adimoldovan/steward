@@ -105,6 +105,14 @@ describe('column ratios', () => {
     await expect(readFile(layoutPath(), 'utf8')).rejects.toThrow()
   })
 
+  it('round trips the remote-lists ratio, and refuses one that is not a ratio', () => {
+    writeColumnRatios('a', { tree: 0.25, viewer: 0.6, remoteLists: 0.55 })
+    expect(readColumnRatios('a')).toEqual({ tree: 0.25, viewer: 0.6, remoteLists: 0.55 })
+
+    writeColumnRatios('a', { tree: 0.25, viewer: 0.6, remoteLists: 2 })
+    expect(readColumnRatios('a')).toEqual({ tree: 0.25, viewer: 0.6, remoteLists: 0.55 })
+  })
+
   it('round trips the changes ratio alongside tree and viewer', () => {
     writeColumnRatios('a', { tree: 0.25, viewer: 0.6, changes: 0.7 })
     expect(readColumnRatios('a')).toEqual({ tree: 0.25, viewer: 0.6, changes: 0.7 })
