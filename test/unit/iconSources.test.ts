@@ -181,7 +181,7 @@ describe('the icon palette', () => {
 
   it.each(SVGS)('tracks the theme tokens in %s', (name) => {
     const svg = read(name)
-    for (const t of ['bg-sidebar', 'accent', 'fg']) {
+    for (const t of ['bg-sidebar', 'hue-orange', 'fg']) {
       expect(svg).toContain(token(t))
     }
   })
