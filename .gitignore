@@ -7,3 +7,4 @@ dist/
 test-results/
 .superpowers/
 .claude/settings.local.json
+docs/ui-handoff/
