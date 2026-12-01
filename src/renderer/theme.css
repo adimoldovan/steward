@@ -48,9 +48,9 @@
 
   /* The one accent. It means the agent at work, focus, or the primary action, and is spent on
      nothing else. */
-  --accent: #e5874f;
+  --accent: #efe3cf;
   --accent-fg: #16161a;
-  --accent-soft: rgba(229, 135, 79, 0.12);
+  --accent-soft: rgba(239, 227, 207, 0.12);
 
   --link: #9cc2ff;
   --success: #5bc88a;
@@ -83,9 +83,9 @@
   /* Selected text, in the terminal and the editor alike. Eight-digit hex rather than a `color-mix`
      on the accent, because xterm and Monaco parse this value themselves and understand only a
      literal colour — the same reason the sixteen ANSI slots below are spelled out. */
-  --selection: #e5874f47;
+  --selection: #efe3cf47;
   /* The editor's other find matches, beside the current one that `--selection` marks. */
-  --find-match: #e5874f24;
+  --find-match: #efe3cf24;
   --diff-inserted: #5bc88a26;
   --diff-removed: #f08a8026;
   /* Two syntax colours restated over Monaco's own: keys and strings. */
