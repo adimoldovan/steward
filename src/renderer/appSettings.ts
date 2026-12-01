@@ -60,28 +60,36 @@ export class AppSettingsView implements View {
       this.tasksFolderNote.textContent = refusal === null ? TASKS_FOLDER_NOTE : `Steward cannot use this folder: ${refusal}`
       onTasksFolderSaved()
     })
-    const label = (text: string): HTMLElement => h('label', { class: 'settings-prompt__label' }, text)
-    const footer = (text: string): HTMLElement => h('div', { class: 'settings-prompt__checkbox-footer' }, text)
-    this.tasksFolderNote = footer(TASKS_FOLDER_NOTE)
+    const help = (text: string): HTMLElement => h('div', { class: 'app-settings__help' }, text)
+    const row = (text: string, input: HTMLInputElement, note: HTMLElement): HTMLElement =>
+      h('div', { class: 'app-settings__row' }, h('span', { class: 'app-settings__label' }, text), h('div', { class: 'app-settings__control' }, input, note))
+    this.tasksFolderNote = help(TASKS_FOLDER_NOTE)
     this.el = h(
       'section',
-      { class: 'app-settings', role: 'region', 'aria-label': 'Steward Settings' },
-      h('h2', { class: 'home-view__heading' }, 'Steward Settings'),
-      label('Default Claude Command'),
-      this.claudeInput,
-      footer('What a workspace with no Claude command of its own runs, e.g. sv claude. Remote workspaces ignore it.'),
-      label('Issue Command'),
-      this.issueInput,
-      footer("Sent to Claude, with the issue's id (g-34, f-113, s-12), by an issue's or a task's Implement in New Worktree."),
-      label('Pull Request Command'),
-      this.pullRequestInput,
-      footer("Sent to Claude, with the pull request's number, by a pull request's Review in New Worktree."),
-      label('Handover Command'),
-      this.handoverInput,
-      footer(`Sent to Claude in a worktree that an agent made and left a handover.md in. Type the word "${HANDOVER_OFF}" to send nothing.`),
-      label('Tasks Folder'),
-      this.tasksFolderInput,
-      this.tasksFolderNote,
+      { class: 'home-card app-settings', role: 'region', 'aria-label': 'Steward Settings' },
+      h(
+        'div',
+        { class: 'home-card__header' },
+        h(
+          'div',
+          { class: 'home-card__titles' },
+          h('h2', { class: 'home-card__title' }, 'Steward Settings'),
+          h('p', { class: 'home-card__subtitle' }, 'What Steward runs and sends to Claude, in every workspace.'),
+        ),
+      ),
+      row(
+        'Default Claude Command',
+        this.claudeInput,
+        help('What a workspace with no Claude command of its own runs, e.g. sv claude. Remote workspaces ignore it.'),
+      ),
+      row('Issue Command', this.issueInput, help("Sent to Claude, with the issue's id (g-34, f-113, s-12), by an issue's or a task's Implement in New Worktree.")),
+      row('Pull Request Command', this.pullRequestInput, help("Sent to Claude, with the pull request's number, by a pull request's Review in New Worktree.")),
+      row(
+        'Handover Command',
+        this.handoverInput,
+        help(`Sent to Claude in a worktree that an agent made and left a handover.md in. Type the word "${HANDOVER_OFF}" to send nothing.`),
+      ),
+      row('Tasks Folder', this.tasksFolderInput, this.tasksFolderNote),
     )
   }
 

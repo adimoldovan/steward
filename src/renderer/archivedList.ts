@@ -24,24 +24,32 @@ import { toReferenceDate } from '../shared/configFile.ts'
  * deadline, and "tomorrow" alongside "Archived 6 days ago" reads as a different kind of claim. */
 const RELATIVE = new Intl.RelativeTimeFormat(undefined, { numeric: 'always', style: 'long' })
 
+/** "archived 2 days ago": the age half of a row's caption. */
+export function archivedAge(archivedAt: number, now: number): string {
+  return `archived ${formatRelative(archivedAt - now, RELATIVE)}`
+}
+
+/** A deadline this close or closer draws its pill in the warning colour. */
+const SOON = 2 * 24 * 60 * 60
+
 /**
- * `purgeable` is `isPurgeableArchive`'s answer for the same row. A row the purge will never
- * take gets the age and no deadline: a caption must not promise a deletion that will not happen.
+ * The deletion pill. `purgeable` is `isPurgeableArchive`'s answer for the same row: a row the purge
+ * will never take gets no pill, since it must not promise a deletion that will not happen.
  */
-export function retentionCaption(
+export function deletionPill(
   archivedAt: number,
   now: number,
   purgeable: boolean,
   retention: number = ARCHIVE_RETENTION,
-): string {
-  const archived = `Archived ${formatRelative(archivedAt - now, RELATIVE)}`
-  if (!purgeable) return archived
+): { text: string; soon: boolean } | null {
+  if (!purgeable) return null
   const remaining = archivedAt + retention - now
   // Past the deadline the next purge pass takes it; "deletes 2 hours ago" would read as done.
-  return remaining > 0 ? `${archived} · deletes ${formatRelative(remaining, RELATIVE)}` : `${archived} · deletion pending`
+  if (remaining <= 0) return { text: 'Deletion pending', soon: true }
+  return { text: `Deletes ${formatRelative(remaining, RELATIVE)}`, soon: remaining <= SOON }
 }
 
-/** How many archived rows show at first, and how many more each Load More adds. */
+/** How many archived rows show at first, and how many more each Show More adds. */
 export const ARCHIVED_PAGE_SIZE = 10
 
 function failureRow(message: string): HTMLElement {
@@ -50,6 +58,7 @@ function failureRow(message: string): HTMLElement {
 export class ArchivedWorktreesView implements View {
   readonly el: HTMLElement
   private readonly listEl: HTMLElement
+  private readonly totalEl = h('span', { class: 'home-card__count' })
   private readonly disposers: Array<() => void> = []
   private disposed = false
   /** The same hazard `SidebarView` guards: this subscribes to the same broadcast, so two
@@ -61,7 +70,7 @@ export class ArchivedWorktreesView implements View {
   private workspaces: readonly Workspace[] = []
   /** Mirrors `WorktreeFlowsState.removingIDs` — the rows whose two buttons are a spinner instead. */
   private removingIDs: ReadonlySet<string> = new Set()
-  /** How many of the newest archived rows render; Load More raises it. */
+  /** How many of the newest archived rows render; Show More raises it. */
   private limit = ARCHIVED_PAGE_SIZE
   readonly ready: Promise<void>
 
@@ -70,8 +79,18 @@ export class ArchivedWorktreesView implements View {
     this.listEl = h('div', { class: 'archived-list' })
     this.el = h(
       'section',
-      { class: 'archived-section', role: 'region', 'aria-label': 'Archived Worktrees' },
-      h('h2', { class: 'home-view__heading' }, 'Archived Worktrees'),
+      { class: 'home-card archived-section', role: 'region', 'aria-label': 'Archived Worktrees' },
+      h(
+        'div',
+        { class: 'home-card__header' },
+        h(
+          'div',
+          { class: 'home-card__titles' },
+          h('h2', { class: 'home-card__title' }, 'Archived Worktrees'),
+          h('p', { class: 'home-card__subtitle' }, `Deleted from disk ${ARCHIVE_RETENTION / (24 * 60 * 60)} days after archiving.`),
+        ),
+        this.totalEl,
+      ),
       this.listEl,
     )
     this.disposers.push(window.steward.workspaces.onChanged(() => void this.load()))
@@ -109,6 +128,7 @@ export class ArchivedWorktreesView implements View {
     this.workspaces = workspaces
     this.onRead(workspaces)
     const archived = workspaces.filter(isArchived).sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0))
+    this.totalEl.textContent = archived.length === 0 ? '' : `${archived.length} total`
     this.listEl.replaceChildren(
       ...(archived.length === 0
         ? [
@@ -124,7 +144,7 @@ export class ArchivedWorktreesView implements View {
         ? [h(
             'button',
             {
-              class: 'panel-button archived-more',
+              class: 'archived-more',
               type: 'button',
               onClick: () => {
                 const firstNew = this.limit
@@ -140,7 +160,7 @@ export class ArchivedWorktreesView implements View {
                 next?.focus()
               },
             },
-            `Load More (${archived.length - this.limit} left)`,
+            `Show ${Math.min(ARCHIVED_PAGE_SIZE, archived.length - this.limit)} more`,
           )]
         : []),
     )
@@ -150,6 +170,9 @@ export class ArchivedWorktreesView implements View {
     const parent = workspaces.find((candidate) => candidate.id === worktree.parentID)
     const removing = this.removingIDs.has(worktree.id)
     const nameID = crypto.randomUUID()
+    const now = toReferenceDate(Date.now())
+    const pill = worktree.archivedAt === null ? null : deletionPill(worktree.archivedAt, now, isPurgeableArchive(worktree))
+    const meta = [parent?.name, worktree.archivedAt === null ? undefined : archivedAge(worktree.archivedAt, now)].filter((part) => part !== undefined)
     return h(
       'div',
       { class: 'archived-row', role: 'group', 'aria-labelledby': nameID },
@@ -157,16 +180,10 @@ export class ArchivedWorktreesView implements View {
         'div',
         { class: 'archived-row__main' },
         h('span', { class: 'archived-row__name', id: nameID }, worktree.name),
-        // Nothing at all when the parent is gone — a hand-edited orphan still has to be removable.
-        parent === undefined ? null : h('span', { class: 'archived-row__parent' }, parent.name),
-        worktree.archivedAt === null
-          ? null
-          : h(
-              'span',
-              { class: 'archived-row__retention' },
-              retentionCaption(worktree.archivedAt, toReferenceDate(Date.now()), isPurgeableArchive(worktree)),
-            ),
+        // No parent name when the parent is gone — a hand-edited orphan still has to be removable.
+        meta.length === 0 ? null : h('span', { class: 'archived-row__meta' }, meta.join(' · ')),
       ),
+      pill === null ? null : h('span', { class: `archived-row__pill${pill.soon ? ' archived-row__pill--soon' : ''}` }, pill.text),
       // Both buttons give way to one spinner while the delete runs (`ArchivedWorktreesView.swift:133-140`),
       // rather than staying clickable: `Delete…` would re-confirm and Unarchive would race the removal.
       ...(removing
@@ -185,12 +202,14 @@ export class ArchivedWorktreesView implements View {
               'button',
               {
                 // Quieter than Unarchive on purpose: one of these two is reversible and the other is not.
-                class: 'archived-row__action archived-row__action--secondary',
+                class: 'archived-row__delete',
                 type: 'button',
+                // The ellipsis stays: it always confirms first.
+                'aria-label': 'Delete…',
+                title: 'Delete…',
                 onClick: () => void this.delete(worktree),
               },
-              // The ellipsis stays: it always confirms first.
-              'Delete…',
+              h('i', { class: 'codicon codicon-trash' }),
             ),
           ]),
     )

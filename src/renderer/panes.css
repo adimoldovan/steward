@@ -892,86 +892,172 @@
 .home-view__content {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 24px;
+  gap: 28px;
   max-width: 1040px;
   margin: 0 auto;
-  padding: 48px 16px;
+  padding: 36px 48px;
+}
+
+.home-view__header {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.home-view__greeting {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .home-view__title {
   margin: 0;
-  font-size: var(--text-md);
+  font-size: var(--text-lg);
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--fg);
 }
 
-.home-view__heading {
-  margin: 0 0 8px;
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.075em;
-  text-transform: uppercase;
+.home-view__summary {
+  margin: 0;
   color: var(--fg-muted);
+}
+
+.home-view__add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .home-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-  width: 100%;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
   margin: 0;
 }
 
 .home-stat {
   display: flex;
-  flex-direction: column-reverse;
-  gap: 2px;
-  padding: 12px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+}
+
+.home-stat__label {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
 }
 
 .home-stat__value {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
-  font-size: var(--text-md);
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--fg);
 }
 
-.home-stat__label {
-  font-size: var(--text-xs);
-  color: var(--fg-muted);
-}
-
-.archived-section {
-  width: 100%;
-  min-width: 0;
+.home-stat__live {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-round);
+  background: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
 }
 
 /* Settings beside the archived list, one above the other when there is no room for both. */
 .home-view__columns {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
   align-items: start;
-  gap: 32px;
-  width: 100%;
+  gap: 24px;
 }
 
-.app-settings {
+.home-card {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.home-card__header {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 16px 20px 12px;
+}
+
+.home-card__titles {
+  flex: 1;
+}
+
+.home-card__title {
+  margin: 0;
+  font-size: var(--font-size);
+  font-weight: 600;
+}
+
+.home-card__subtitle {
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.home-card__count {
+  font-size: var(--text-sm);
+  color: var(--fg-subtle);
+}
+
+.app-settings__row {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.app-settings__label {
+  padding-top: 7px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+
+.app-settings__control {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
 }
 
-.app-settings .settings-prompt__checkbox-footer {
-  margin-bottom: 10px;
+.app-settings__help {
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--fg-subtle);
 }
 
 .archived-more {
-  margin-top: 8px;
+  display: block;
+  width: 100%;
+  padding: 11px;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  text-align: center;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.archived-more:hover {
+  color: var(--fg);
+  background: var(--fill-hover);
 }
 
 .panes-empty {

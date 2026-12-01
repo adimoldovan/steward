@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { workspaceStats } from '../../../src/renderer/home.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { agentSummary, greeting, HomeView, workspaceStats } from '../../../src/renderer/home.ts'
+import type { TerminalState } from '../../../src/shared/session.ts'
+import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { workspace } from '../helpers/workspace.ts'
 
 describe('workspaceStats', () => {
@@ -25,5 +27,79 @@ describe('workspaceStats', () => {
     ])
 
     expect(stats).toEqual({ workspaces: 1, worktrees: 1, parked: 0 })
+  })
+})
+
+describe('greeting and agentSummary', () => {
+  it('greets by the hour', () => {
+    expect([0, 11, 12, 17, 18, 23].map(greeting)).toEqual([
+      'Good morning',
+      'Good morning',
+      'Good afternoon',
+      'Good afternoon',
+      'Good evening',
+      'Good evening',
+    ])
+  })
+
+  it('counts the working agents, and adds the waiting ones only when there are some', () => {
+    expect(agentSummary(0, 0)).toBe('No agent is working')
+    expect(agentSummary(1, 0)).toBe('1 agent working')
+    expect(agentSummary(3, 2)).toBe('3 agents working · 2 waiting for your answer')
+  })
+})
+
+describe('HomeView', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    document.body.replaceChildren()
+  })
+
+  const state = (working: string[], attention: string[] = []): TerminalState => ({ running: working, attention, working, done: [], messages: {} })
+  let push: (state: TerminalState) => void
+  let answer: (state: TerminalState) => void
+
+  function makeHome(): HomeView {
+    vi.stubGlobal(
+      'steward',
+      stubStewardApi({
+        workspaces: { read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a' })] }) },
+        terminals: {
+          state: () => new Promise((resolve) => (answer = resolve)),
+          onState: (listener) => {
+            push = listener
+            return () => undefined
+          },
+        },
+      }),
+    )
+    return new HomeView(() => undefined, () => undefined)
+  }
+  const value = (home: HomeView, label: string): string | null | undefined =>
+    [...home.el.querySelectorAll('dt')].find((dt) => dt.textContent === label)?.nextElementSibling?.textContent
+  const settle = async (): Promise<void> => {
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+  }
+
+  it('shows the working and waiting agents from the first read of the terminal state', async () => {
+    const home = makeHome()
+    expect(value(home, 'Agents working')).toBe('0')
+    expect(home.el.querySelector('.home-stat__live')).toBeNull()
+    answer(state(['a', 'b'], ['c']))
+    await settle()
+    expect(value(home, 'Agents working')).toBe('2')
+    expect(home.el.querySelector('.home-view__summary')?.textContent).toBe('2 agents working · 1 waiting for your answer')
+    expect(home.el.querySelector('.home-stat__live')).not.toBeNull()
+    home.dispose()
+  })
+
+  it('keeps a push that came before the first read answered', async () => {
+    const home = makeHome()
+    push(state(['a']))
+    expect(value(home, 'Agents working')).toBe('1')
+    answer(state(['a', 'b', 'c']))
+    await settle()
+    expect(value(home, 'Agents working')).toBe('1')
+    home.dispose()
   })
 })

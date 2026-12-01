@@ -17,7 +17,7 @@ test('Home shows while nothing is selected, and the settings button opens Stewar
     const home = window.getByRole('region', { name: 'Home', exact: true })
     const homeButton = window.getByRole('navigation').getByRole('button', { name: 'Home', exact: true })
     const settingsButton = window.getByRole('button', { name: 'Settings', exact: true })
-    await expect(home).toContainText('Welcome')
+    await expect(home.getByRole('heading', { level: 1 })).toHaveText(/^Good (morning|afternoon|evening)$/)
     expect(await homeIsOnTop(window)).toBe(true)
     await expect(homeButton).toHaveAttribute('aria-current', 'true')
 
@@ -65,8 +65,8 @@ test('Home counts the workspaces and lists the archived worktrees, and the View 
     const archived = window.getByRole('region', { name: 'Archived Worktrees' })
     const stats = home.getByRole('definition')
     const archivedRows = archived.locator('.archived-row__name')
-    await expect(home.getByRole('term')).toHaveText(['Workspaces', 'Worktrees', 'Parked'])
-    await expect(stats).toHaveText(['5', '2', '0'])
+    await expect(home.getByRole('term')).toHaveText(['Workspaces', 'Worktrees', 'Parked', 'Agents working'])
+    await expect(stats).toHaveText(['5', '2', '0', /^\d+$/])
     await expect(archivedRows).toHaveText(['old-experiment'])
     await expect(home.getByRole('button', { name: 'Add Workspace' })).toHaveText('Add Workspace…')
 
@@ -81,7 +81,7 @@ test('Home counts the workspaces and lists the archived worktrees, and the View 
     await archived.getByRole('button', { name: 'Unarchive' }).click()
     await expect(archivedRows).toHaveCount(0)
     await expect(archived.getByRole('heading', { level: 3 })).toHaveText('No Archived Worktrees')
-    await expect(stats).toHaveText(['5', '3', '0'])
+    await expect(stats).toHaveText(['5', '3', '0', /^\d+$/])
     await expect(window.locator('[data-kind="worktree"]').filter({ hasText: 'wt-old-experiment' })).toBeVisible()
   } finally {
     await close()

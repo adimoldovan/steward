@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
-import { ArchivedWorktreesView, retentionCaption } from '../../../src/renderer/archivedList.ts'
+import { ArchivedWorktreesView, archivedAge, deletionPill } from '../../../src/renderer/archivedList.ts'
 import { isOverlayOpen } from '../../../src/renderer/overlay.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
@@ -139,24 +139,24 @@ describe('ArchivedWorktreesView', () => {
     expect(rowNames(view)).toEqual(['archived-last', 'archived-first'])
     expect(view.el.textContent).not.toContain('live-worktree')
     // Each row names its parent workspace.
-    expect(getByText(getAllByRole(view.el, 'group')[0]!, 'steward')).not.toBeNull()
+    expect(getByText(getAllByRole(view.el, 'group')[0]!, /^steward · archived /)).not.toBeNull()
     view.dispose()
   })
 
-  it('shows the newest ten, and each Load More adds ten until none are left', async () => {
+  it('shows the newest ten, and each Show More adds ten until none are left', async () => {
     const archived = Array.from({ length: 25 }, (_, i) =>
       workspace({ id: `w${i}`, name: `wt-${i}`, parentID: 'a', archivedAt: 1000 - i }),
     )
     const view = await openList([workspace({ id: 'a' }), ...archived])
-    const more = (): HTMLElement | null => queryByRole(view.el, 'button', { name: /^Load More/ })
+    const more = (): HTMLElement | null => queryByRole(view.el, 'button', { name: /^Show \d+ more$/ })
 
     expect(rowNames(view)).toEqual(archived.slice(0, 10).map((w) => w.name))
-    expect(more()?.textContent).toBe('Load More (15 left)')
+    expect(more()?.textContent).toBe('Show 10 more')
 
     more()!.click()
     expect(rowNames(view)).toHaveLength(20)
-    expect(more()?.textContent).toBe('Load More (5 left)')
-    expect(document.activeElement, 'focus stays on Load More').toBe(more())
+    expect(more()?.textContent).toBe('Show 5 more')
+    expect(document.activeElement, 'focus stays on Show More').toBe(more())
 
     more()!.click()
     expect(rowNames(view)).toHaveLength(25)
@@ -257,9 +257,10 @@ describe('ArchivedWorktreesView', () => {
       workspace({ id: 'old', name: 'archived', parentID: 'a', archivedAt: now - twoDays }),
     ])
 
-    expect(getByText(view.el, /^Archived \d/).textContent).toBe(
-      'Archived 2 days ago · deletes in 5 days',
-    )
+    expect(view.el.querySelector('.archived-row__meta')?.textContent).toBe('steward · archived 2 days ago')
+    expect(view.el.querySelector('.archived-row__pill')?.textContent).toBe('Deletes in 5 days')
+    expect(view.el.querySelector('.archived-row__pill--soon')).toBeNull()
+    expect(getByText(view.el, '1 total')).toBeDefined()
     view.dispose()
   })
 
@@ -269,7 +270,8 @@ describe('ArchivedWorktreesView', () => {
     const now = toReferenceDate(Date.now())
     const view = await openList([workspace({ id: 'root', name: 'orphaned', archivedAt: now - 2 * 24 * 60 * 60 })])
 
-    expect(getByText(view.el, /^Archived \d/).textContent).toBe('Archived 2 days ago')
+    expect(view.el.querySelector('.archived-row__meta')?.textContent).toBe('archived 2 days ago')
+    expect(view.el.querySelector('.archived-row__pill')).toBeNull()
     view.dispose()
   })
 
@@ -277,7 +279,7 @@ describe('ArchivedWorktreesView', () => {
     const view = await openList([workspace({ id: 'orphan', name: 'orphan', parentID: 'gone', archivedAt: 5 })])
 
     expect(rowNames(view)).toEqual(['orphan'])
-    expect(view.el.querySelector('.archived-row__parent')).toBeNull()
+    expect(view.el.querySelector('.archived-row__meta')?.textContent).toMatch(/^archived \d+ years ago$/)
     view.dispose()
   })
 
@@ -386,27 +388,35 @@ describe('ArchivedWorktreesView overlapping loads', () => {
 // `Intl.RelativeTimeFormat`, not a date library — the shipped-dependency budget is five and
 // full. Every value is in reference-date seconds, and both halves are differences on that one
 // clock, so the caption never converts to a `Date` at all.
-describe('retentionCaption', () => {
+describe('archivedAge and deletionPill', () => {
   const day = 24 * 60 * 60
   // An arbitrary fixed instant on the reference-date clock — no `Date.now()`, so the wording below
   // is the same on every run.
   const now = 800_000_000
 
   it('reads the archived age and the deletion deadline, in the largest unit that fits', () => {
-    expect(retentionCaption(now - 2 * day, now, true)).toBe('Archived 2 days ago · deletes in 5 days')
-    expect(retentionCaption(now - 6 * day, now, true)).toBe('Archived 6 days ago · deletes in 1 day')
-    expect(retentionCaption(now - 2 * 60 * 60, now, true)).toBe('Archived 2 hours ago · deletes in 7 days')
-    expect(retentionCaption(now, now, true)).toBe('Archived 0 seconds ago · deletes in 1 week')
+    expect(archivedAge(now - 2 * day, now)).toBe('archived 2 days ago')
+    expect(archivedAge(now, now)).toBe('archived 0 seconds ago')
+    expect(deletionPill(now - 2 * day, now, true)).toEqual({ text: 'Deletes in 5 days', soon: false })
+    expect(deletionPill(now - 2 * 60 * 60, now, true)).toEqual({ text: 'Deletes in 7 days', soon: false })
+    expect(deletionPill(now, now, true)).toEqual({ text: 'Deletes in 1 week', soon: false })
   })
 
-  // A caption read a fraction of a second after the stamp must not lose a whole day off both
-  // halves, which is what truncating toward zero does.
+  it('marks two days left or less as soon', () => {
+    expect(deletionPill(now - 5 * day + 1, now, true)?.soon).toBe(false)
+    expect(deletionPill(now - 5 * day, now, true)).toEqual({ text: 'Deletes in 2 days', soon: true })
+    expect(deletionPill(now - 6 * day, now, true)).toEqual({ text: 'Deletes in 1 day', soon: true })
+  })
+
+  // A caption read a fraction of a second after the stamp must not lose a whole day, which is what
+  // truncating toward zero does.
   it('rounds rather than truncating toward zero', () => {
-    expect(retentionCaption(now - 2 * day + 0.4, now, true)).toBe('Archived 2 days ago · deletes in 5 days')
+    expect(deletionPill(now - 2 * day + 0.4, now, true)?.text).toBe('Deletes in 5 days')
   })
 
-  it('says the deletion is pending once the deadline has passed', () => {
-    expect(retentionCaption(now - 8 * day, now, true)).toBe('Archived 1 week ago · deletion pending')
-    expect(retentionCaption(now - 7 * day, now, true)).toBe('Archived 1 week ago · deletion pending')
+  it('says the deletion is pending once the deadline has passed, and gives no pill when the purge never takes the row', () => {
+    expect(deletionPill(now - 8 * day, now, true)).toEqual({ text: 'Deletion pending', soon: true })
+    expect(deletionPill(now - 7 * day, now, true)).toEqual({ text: 'Deletion pending', soon: true })
+    expect(deletionPill(now - 2 * day, now, false)).toBeNull()
   })
 })
