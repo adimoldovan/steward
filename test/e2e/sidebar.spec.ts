@@ -30,15 +30,17 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
 
     expect(rowInfo.map((row) => row.text)).toEqual([
       'Alpha (2)',
-      `frontend${path('alpha1')}`,
-      `docs-site${path('alpha2')}`,
+      'frontend',
+      'docs-site',
       'wt-fix-nav',
       'redesign',
       'Beta (2)',
-      `billing-api${path('beta1')}`,
-      `billing-worker${path('beta2')}`,
-      `scratch${path('lonely')}`,
+      'billing-api',
+      'billing-worker',
+      'scratch',
     ])
+    // The path left the row for its tooltip.
+    await expect(window.locator('[data-kind="workspace"]').filter({ hasText: 'frontend' })).toHaveAttribute('title', `frontend\n${path('alpha1')}`)
 
     await expect(window.locator('.sidebar')).not.toContainText('old-experiment')
     await expect(window.locator('.sidebar')).not.toContainText('wt-old-experiment')
