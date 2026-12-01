@@ -20,10 +20,9 @@
   align-items: center;
   gap: 8px;
   flex: none;
-  height: 30px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-sidebar);
+  height: 36px;
+  padding: 0 10px 0 18px;
+  color: var(--fg-muted);
 }
 
 .remote-list__icon {
@@ -31,12 +30,13 @@
 }
 
 .remote-list__title {
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--fg);
 }
 
 .remote-list__count {
   font-size: var(--text-xs);
-  color: var(--fg-muted);
+  color: var(--fg-subtle);
 }
 
 .remote-list__spacer {
@@ -46,11 +46,20 @@
 .remote-list__button {
   display: flex;
   align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: none;
+  border-radius: var(--radius-sm);
   background: none;
   color: inherit;
   cursor: pointer;
+}
+
+.remote-list__button:hover:enabled {
+  color: var(--fg);
+  background: var(--fill-hover);
 }
 
 .remote-list__button:disabled {
@@ -67,6 +76,13 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+.remote-list__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 8px 8px;
 }
 
 .remote-list__message {
@@ -98,13 +114,37 @@
 .remote-list-row {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
+  min-height: 20px;
   padding: 6px 10px;
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
 .remote-list-row:hover {
   background: var(--fill-hover);
+}
+
+/* The start action, a click away while the pointer is on the row, or the focus is on the button. */
+.remote-list-row__start {
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+  height: 24px;
+  padding: 0 10px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--accent-fg);
+  background: var(--accent);
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.remote-list-row:hover .remote-list-row__start,
+.remote-list-row__start:focus-visible {
+  opacity: 1;
 }
 
 /* Opacity rather than a colour, so the title, the icon and the chips all fade together. */
@@ -133,12 +173,13 @@
 .remote-list-row__author {
   flex: none;
   font-size: var(--text-xs);
-  color: var(--fg-muted);
+  color: var(--fg-subtle);
   white-space: nowrap;
 }
 
 .remote-list-row__text {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 3px;
   min-width: 0;

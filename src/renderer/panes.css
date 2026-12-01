@@ -603,6 +603,7 @@
   display: flex;
   min-width: 0;
   min-height: 0;
+  background: var(--bg-panel);
 }
 
 /* The track is DIVIDER_PX wide so it is easy to grab, but only a 1px line is drawn down the
@@ -653,10 +654,11 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 8px;
-  height: 34px;
-  padding: 0 10px;
+  height: 36px;
+  padding: 0 8px;
+  border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  background: var(--bg-sidebar);
+  background: var(--bg-panel);
 }
 
 .command-bar__scroll {
@@ -669,7 +671,7 @@
 .command-bar__strip {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   width: max-content;
 }
 
@@ -683,12 +685,13 @@
 .command-bar__command,
 .command-bar__add {
   flex-shrink: 0;
-  padding: 3px 10px;
-  font-size: var(--text-sm);
-  font-weight: 500;
+  height: 26px;
+  padding: 0 10px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   white-space: nowrap;
-  color: var(--fg);
-  background: var(--surface);
+  color: var(--fg-muted);
+  background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   cursor: pointer;
@@ -696,12 +699,13 @@
 
 .command-bar__command:hover,
 .command-bar__add:hover {
-  background: color-mix(in oklab, var(--fg) 16%, transparent);
+  color: var(--fg);
+  background: var(--fill-hover);
 }
 
 .command-bar__add:disabled,
 .command-bar__add:disabled:hover {
   opacity: 0.4;
   cursor: default;
-  background: var(--surface);
+  background: transparent;
 }

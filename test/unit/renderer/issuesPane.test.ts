@@ -276,6 +276,16 @@ describe('the row', () => {
     expect(rowActions.log).toEqual([expected])
   })
 
+  it('runs Implement from the row button, without the click also opening the issue', () => {
+    const rowActions = actions()
+    const row = githubIssuesSource({ ...base, actions: rowActions }).row(issue())
+    document.body.append(row)
+    const button = getByRole(row, 'button', { name: 'Implement' })
+    expect(button.getAttribute('title')).toBe('Implement in New Worktree')
+    button.click()
+    expect(rowActions.log).toEqual(['implement issue-gh-34'])
+  })
+
   it("copies a card's own ID and opens its worktree under the card name", () => {
     const rowActions = actions()
     const card = issue({ number: 113, url: 'https://app.fizzy.do/c/113' })

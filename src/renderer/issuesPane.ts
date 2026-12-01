@@ -158,7 +158,7 @@ function issueRow(
     openURL: actions.openURL,
     copy: actions.copy,
     openInWorktree: (background) => actions.openInWorktree(worktreeName, background),
-    start: { label: 'Implement in New Worktree', run: () => actions.implementInWorktree(worktreeName) },
+    start: { label: 'Implement in New Worktree', button: 'Implement', run: () => actions.implementInWorktree(worktreeName) },
   })
 }
 

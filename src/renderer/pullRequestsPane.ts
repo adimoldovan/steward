@@ -122,6 +122,7 @@ function pullRequestRow(pullRequest: GitHubPullRequest, actions: PullRequestRowA
       actions.openInWorktree({ number: pullRequest.number, worktreeName: pullRequestWorktreeName(pullRequest) }, background),
     start: {
       label: 'Review in New Worktree',
+      button: 'Review',
       run: () => actions.reviewInWorktree({ number: pullRequest.number, worktreeName: pullRequestWorktreeName(pullRequest) }),
     },
   })

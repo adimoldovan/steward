@@ -274,8 +274,9 @@ export interface RemoteListRowParts {
   openURL(url: string): void
   copy(text: string): void
   openInWorktree(background: boolean): void
-  /** A menu item that creates the worktree in the background and sends its Claude the start command. */
-  readonly start: { readonly label: string; run(): void }
+  /** A menu item that creates the worktree in the background and sends its Claude the start command.
+   *  `button` is its short name on the button a hovered row shows. */
+  readonly start: { readonly label: string; readonly button: string; run(): void }
 }
 
 export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
@@ -304,6 +305,19 @@ export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
     },
     h('i', { class: `codicon ${parts.stateClass} remote-list-row__state`, role: 'img', 'aria-label': parts.stateLabel }),
     h('div', { class: 'remote-list-row__text' }, h('div', { class: 'remote-list-row__title' }, parts.title), parts.secondLine),
+    h(
+      'button',
+      {
+        class: 'remote-list-row__start',
+        type: 'button',
+        title: parts.start.label,
+        onClick: (event: Event) => {
+          event.stopPropagation()
+          parts.start.run()
+        },
+      },
+      parts.start.button,
+    ),
   )
 }
 
