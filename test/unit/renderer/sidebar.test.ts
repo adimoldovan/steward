@@ -268,7 +268,6 @@ describe('SidebarView', () => {
     ])
     expect(sidebar.el.textContent).toContain('Work (1)')
     expect(sidebar.el.textContent).toContain('steward')
-    expect(sidebar.el.textContent).toContain('~/code/steward')
     expect(sidebar.el.textContent).toContain('fix-thing')
     expect(sidebar.el.textContent).toContain('other')
     expect(queryByRole(sidebar.el, 'img', { name: 'Git repository' })).not.toBeNull()

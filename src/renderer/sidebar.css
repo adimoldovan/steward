@@ -14,34 +14,45 @@
 }
 
 /* The window's only drag handle, and the gutter that keeps the traffic lights off the first
-   sidebar row. The same padding on both sides so the title stays centred on the window. */
+   sidebar row. Over the sidebar's track it wears the sidebar's colour, so the sidebar reads as one
+   column from the traffic lights down; over the rest it is the workspace's header, with the title
+   at its left edge. The resizer's line and the header's bottom rule continue through it. */
 .titlebar {
+  --titlebar-split: calc(var(--sidebar-width, 260px) + 3px);
   position: relative;
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  justify-content: center;
   height: 38px;
-  padding: 0 96px;
-  background: var(--bg-sidebar);
-  border-bottom: 1px solid var(--border);
+  padding: 0 96px 0 max(132px, calc(var(--titlebar-split) + 18px));
+  background:
+    linear-gradient(var(--border), var(--border)) right bottom / calc(100% - var(--titlebar-split)) 1px no-repeat,
+    linear-gradient(
+      to right,
+      var(--bg-sidebar) 0 var(--titlebar-split),
+      var(--border) var(--titlebar-split) calc(var(--titlebar-split) + 1px),
+      var(--bg) calc(var(--titlebar-split) + 1px)
+    );
   -webkit-app-region: drag;
+}
+
+.app-layout--sidebar-collapsed .titlebar {
+  --titlebar-split: 44px;
 }
 
 .titlebar__title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
-  font-weight: 500;
+  color: var(--fg);
+  font-weight: 600;
 }
 
-/* Just inside the traffic-light gutter, which is what the title bar's left padding measures out.
-   Absolute rather than a flex item so it cannot pull the title off the window's centre. */
+/* At the sidebar's right edge, as the sidebar's own control; never left of the traffic-light
+   gutter, which is all a collapsed rail leaves. Absolute so it cannot push the title. */
 .titlebar__sidebar-toggle {
   position: absolute;
-  left: 96px;
+  left: max(96px, calc(var(--titlebar-split) - 34px));
 }
 
 .titlebar__tools {
@@ -56,8 +67,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   color: var(--fg-muted);
   background: transparent;
@@ -113,23 +124,34 @@
 }
 
 .sidebar-nav {
-  gap: 6px;
-  border-bottom: 1px solid var(--border);
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 8px 10px;
 }
 
 .sidebar-footer {
-  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
   border-top: 1px solid var(--border);
+}
+
+/* Takes the footer's spare width, so the build number and the gear sit at the far end. */
+.sidebar-footer__add {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
 }
 
 .sidebar-nav-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 28px;
-  padding: 0 8px;
+  gap: 10px;
+  height: 30px;
+  padding: 0 10px;
   color: var(--fg-muted);
   font: inherit;
+  font-weight: 500;
   background: transparent;
   border: none;
   border-radius: var(--radius-md);
@@ -152,21 +174,7 @@
   padding: 0;
 }
 
-/* Equal halves. Scoped to the nav: the footer's gear and update button share the base class. */
-.sidebar-nav .sidebar-nav-item {
-  flex: 1 1 0;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  /* Equal tiles while there is room. On a narrow sidebar the long label keeps its width and the short ones give theirs up. */
-  min-width: min-content;
-  height: 52px;
-  padding: 0;
-  font-size: var(--text-sm);
-  border: 1px solid var(--border);
-}
-
-.sidebar-nav .sidebar-nav-item__label {
+.sidebar-nav-item__label {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -181,10 +189,6 @@
 .app-layout--sidebar-collapsed .sidebar-nav-item {
   justify-content: center;
   padding: 0;
-}
-
-.app-layout--sidebar-collapsed .sidebar-nav {
-  flex-direction: column;
 }
 
 .app-layout--sidebar-collapsed .sidebar-nav .sidebar-nav-item {
@@ -203,10 +207,9 @@
 }
 
 .sidebar-footer__build {
-  align-self: center;
-  margin-right: auto;
-  padding-inline: 8px;
-  color: var(--fg-muted);
+  padding-inline: 4px;
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
   white-space: nowrap;
 }
@@ -220,17 +223,14 @@
   display: none;
 }
 
-.sidebar-footer__update {
-  margin-right: auto;
-}
-
 .sidebar-footer__update[hidden] {
   display: none;
 }
 
-.app-layout--sidebar-collapsed .sidebar-footer__update {
+.app-layout--sidebar-collapsed .sidebar-footer__update,
+.app-layout--sidebar-collapsed .sidebar-footer__add {
+  flex: none;
   width: 28px;
-  margin-right: 0;
 }
 
 /* No top padding: the sticky toolbar carries it instead, so it can sit flush against the
@@ -269,7 +269,6 @@
 
 .app-layout--sidebar-collapsed .sidebar-row__text,
 .app-layout--sidebar-collapsed .sidebar-name,
-.app-layout--sidebar-collapsed .sidebar-path,
 .app-layout--sidebar-collapsed .sidebar-row__label,
 .app-layout--sidebar-collapsed .sidebar-row__secondary,
 .app-layout--sidebar-collapsed .sidebar-row__pr,
@@ -369,12 +368,19 @@
 /* A section title, not a row: small, tracked out and upper case, so a group reads as a heading
    over its rows rather than as another one of them. It keeps the row's hover and chevron. */
 .sidebar-row--group {
-  margin-top: 10px;
-  font-size: var(--text-2xs);
+  min-height: 24px;
+  margin-top: 14px;
+  padding-block: 0;
+  font-size: var(--text-xs);
   font-weight: 600;
-  letter-spacing: 0.075em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--fg-muted);
+  color: var(--fg-subtle);
+}
+
+/* The label's own state class would otherwise repaint it in a body colour. */
+.sidebar-row--group .name-idle {
+  color: inherit;
 }
 
 .sidebar-row--group:first-child {
@@ -390,35 +396,36 @@
 /* A workspace row is the logo box and a column of text beside it, so the name and the path share one
    left edge and the logo hangs left of both. A worktree row has no box and stays a plain column. */
 .sidebar-row--workspace {
-  min-height: 36px;
-  padding: 6px 10px;
+  gap: 10px;
+  min-height: 32px;
+  padding: 4px 10px;
 }
 
 .sidebar-row--worktree {
   flex-direction: column;
   align-items: stretch;
   justify-content: center;
-  padding: 6px 10px;
-  /* The workspace text edge: 10px of padding, the 22px box, and the row's 8px gap. A worktree's own
+  gap: 1px;
+  padding: 5px 10px;
+  /* The workspace text edge: 10px of padding, the 20px box, and the row's 10px gap. A worktree's own
      text lines up under its parent's name rather than under its parent's logo. */
   padding-left: 40px;
   position: relative;
 }
 
-/* Inset at both ends and faded, so it groups the rows without reading as a rule. It sits in the
-   gap between rows, above the row's box, so it never draws over a hover or selection fill. */
-.sidebar-row--worktree + .sidebar-row--worktree::before {
+/* The guide line down from the parent's box to its last worktree. It overruns each row by the 2px
+   list gap, so consecutive rows draw one unbroken line. */
+.sidebar-row--worktree::before {
   content: '';
   position: absolute;
   top: -1px;
-  left: 40px;
-  right: 24px;
-  height: 1px;
-  background: var(--border);
-  opacity: 0.5;
+  bottom: -1px;
+  left: 19px;
+  width: 1px;
+  background: var(--border-control);
 }
 
-.app-layout--sidebar-collapsed .sidebar-row--worktree + .sidebar-row--worktree::before {
+.app-layout--sidebar-collapsed .sidebar-row--worktree::before {
   content: none;
 }
 
@@ -440,12 +447,12 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  color: var(--fg-muted);
-  font-size: var(--text-sm);
+  background: var(--surface);
+  color: var(--fg-soft);
+  font-size: var(--text-2xs);
   font-weight: 600;
 }
 
@@ -455,8 +462,8 @@
 
 .sidebar-logo {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-radius: var(--radius-sm);
   /* A transparent avatar would otherwise sit on the row's own fill and lose its edges. */
   background: var(--bg-elevated);
@@ -529,17 +536,14 @@
   color: var(--fg-muted);
 }
 
-.sidebar-path {
-  font-size: var(--text-2xs);
-  color: var(--fg-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.sidebar-row--worktree .sidebar-name {
+  font-size: var(--text-sm);
 }
 
-.sidebar-row__secondary {
-  font-size: var(--text-2xs);
-  color: var(--fg-muted);
+.sidebar-row__secondary,
+.sidebar-row__pr {
+  font-size: var(--text-xs);
+  color: var(--fg-subtle);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -191,15 +191,15 @@ describe('sidebar.css collapsed layout', () => {
   })
 })
 
-describe('sidebar.css worktree separator', () => {
-  it('draws between adjacent worktree rows and hides in the rail', () => {
-    expect(ruleBlock('.sidebar-row--worktree + .sidebar-row--worktree::before')).toContain("content: ''")
-    expect(ruleBlock('.app-layout--sidebar-collapsed .sidebar-row--worktree + .sidebar-row--worktree::before')).toContain('content: none')
+describe('sidebar.css worktree guide line', () => {
+  it('draws beside every worktree row and hides in the rail', () => {
+    expect(ruleBlock('.sidebar-row--worktree::before')).toContain("content: ''")
+    expect(ruleBlock('.app-layout--sidebar-collapsed .sidebar-row--worktree::before')).toContain('content: none')
   })
 })
 
 /**
- * The owner logo and the initial it falls back to are one 22px box, shown in both sidebar states —
+ * The owner logo and the initial it falls back to are one 20px box, shown in both sidebar states —
  * so neither rule may be scoped to the rail. They were, while the logo was a rail-only mark.
  */
 describe('sidebar.css workspace logo box', () => {
@@ -222,8 +222,8 @@ describe('sidebar.css workspace logo box', () => {
 
   it('gives the logo and the initial the same box', () => {
     for (const selector of ['.sidebar-logo', '.sidebar-row--workspace::before']) {
-      expect(ruleBlock(selector)).toContain('width: 22px')
-      expect(ruleBlock(selector)).toContain('height: 22px')
+      expect(ruleBlock(selector)).toContain('width: 20px')
+      expect(ruleBlock(selector)).toContain('height: 20px')
       expect(ruleBlock(selector)).toContain('border-radius: var(--radius-sm)')
     }
   })

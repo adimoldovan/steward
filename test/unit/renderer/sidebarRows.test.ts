@@ -83,11 +83,12 @@ describe('groupHeaderRow', () => {
 })
 
 describe('workspaceRow', () => {
-  it('shows the name and path, and the name-style class', () => {
+  it('shows the name, keeps the path in the tooltip, and sets the name-style class', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
     const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     expect(row.el.textContent).toContain('steward')
-    expect(row.el.textContent).toContain('~/code/steward')
+    expect(row.el.textContent).not.toContain('~/code/steward')
+    expect(row.el.getAttribute('title')).toBe('steward\n~/code/steward')
     expect(getByText(row.el, 'steward').dataset.state).toBe('idle')
     expect(queryByRole(row.el, 'img', { name: 'Git repository' })).toBeNull()
   })
@@ -101,8 +102,7 @@ describe('workspaceRow', () => {
       hiddenAttention: false,
     }
     const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
-    expect(row.el.textContent).toContain('~/code/steward')
-    expect(row.el.textContent).not.toContain('/Users/me/code/steward')
+    expect(row.el.getAttribute('title')).toBe('steward\n~/code/steward')
   })
 
   it('shows the git badge only when the workspace is a git repo', () => {
@@ -635,7 +635,7 @@ describe('the collapsed rail glyph', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace({ name: 'steward' }), id: 'a', worktreeCount: 0, hiddenAttention: false }
     const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
     expect(row.el.getAttribute('data-initial')).toBe('S')
-    expect(row.el.getAttribute('title')).toBe('steward')
+    expect(row.el.getAttribute('title')).toBe('steward\n~/code/steward')
   })
 
   it('takes the first letter of a name that leads with a space, and falls back to a mark for a blank one', () => {
@@ -709,9 +709,9 @@ describe('the rail logo', () => {
     expect(workspaceRow(item, { ...options, logoURL }).el.querySelector('img')).not.toBeNull()
   })
 
-  // The logo hangs left of both text lines, so the name and the path have to be one column beside
-  // it. Flattened back into the row, the logo would stack above the name instead.
-  it('puts the name and the path in one column beside the logo', () => {
+  // The logo hangs left of the text column. Flattened back into the row, the logo would stack
+  // above the name instead.
+  it('puts the name in one column beside the logo, and the path in the tooltip', () => {
     const row = workspaceRow(item, { ...options, logoURL: 'https://github.com/one-column.png' })
     const text = row.el.querySelector('.sidebar-row__text')
 
@@ -720,7 +720,8 @@ describe('the rail logo', () => {
     // this very test went green that way.
     expect(text).not.toBeNull()
     expect(text!.querySelector('.sidebar-row__main')).not.toBeNull()
-    expect(text!.querySelector('.sidebar-path')).not.toBeNull()
+    expect(row.el.querySelector('.sidebar-path')).toBeNull()
+    expect(row.el.getAttribute('title')).toBe(`${item.workspace.name}\n${item.workspace.displayPath ?? item.workspace.path}`)
     // A sibling of that column, not inside it: inside, it would sit on the name line alone.
     expect(row.el.querySelector('img')!.parentElement).toBe(row.el)
   })

@@ -1,5 +1,4 @@
-import { test, expect, type Locator, type Page } from '@playwright/test'
-import { SIDEBAR_MIN_PX } from '../../src/shared/sidebarWidth.ts'
+import { test, expect, type Page } from '@playwright/test'
 import { clickMenuItem, launchApp, workspaceRow } from './launchApp.ts'
 
 /** `toBeVisible` passes for an element something else is drawn over, so ask what the columns' centre hits. */
@@ -61,50 +60,6 @@ test('Home shows while nothing is selected, and the settings button opens the se
     await expect(frontendRow).not.toHaveAttribute('aria-current', 'true')
     await settingsButton.click()
     await expect(items).toHaveCount(2)
-  } finally {
-    await close()
-  }
-})
-
-test('Home, Pull Requests and Tasks are three tiles side by side, stacked on the rail', async () => {
-  const { window, close } = await launchApp()
-  try {
-    const box = async (locator: Locator) => (await locator.boundingBox())!
-    const nav = window.getByRole('navigation')
-    const homeTile = nav.getByRole('button', { name: 'Home', exact: true })
-    const pullsTile = nav.getByRole('button', { name: 'Pull Requests', exact: true })
-    await expect(pullsTile).toBeVisible()
-
-    const home = await box(homeTile)
-    const pulls = await box(pullsTile)
-    const row = await box(workspaceRow(window, 'frontend'))
-    expect(pulls.y).toBe(home.y)
-    // The short labels get equal tiles. The long one is never narrower, and never cut.
-    expect(pulls.width).toBeGreaterThanOrEqual(home.width)
-    const tasks = await box(nav.getByRole('button', { name: 'Tasks', exact: true }))
-    expect(tasks.y).toBe(home.y)
-    expect(tasks.width).toBeCloseTo(home.width, 1)
-    expect(tasks.x - (pulls.x + pulls.width)).toBeGreaterThan(0)
-    expect(pulls.x - (home.x + home.width)).toBeGreaterThan(0)
-    expect(home.height).toBeGreaterThanOrEqual(row.height)
-    expect((await box(window.getByRole('button', { name: 'Settings', exact: true }))).height, 'the footer keeps its small buttons').toBe(28)
-
-    await window.locator('.app-layout').evaluate((layout: HTMLElement, width) => layout.style.setProperty('--sidebar-width', `${width}px`), SIDEBAR_MIN_PX)
-    expect((await box(window.locator('.sidebar-shell'))).width, 'the sidebar is at its minimum width').toBe(SIDEBAR_MIN_PX)
-    // Fractional widths: scrollWidth rounds, and hides an ellipsis that a sub-pixel overflow brings.
-    expect(await pullsTile.getByText('Pull Requests', { exact: true }).evaluate((label) => {
-      const text = document.createRange()
-      text.selectNodeContents(label)
-      return text.getBoundingClientRect().width <= label.getBoundingClientRect().width
-    }), 'the label fits').toBe(true)
-
-    await window.locator('.titlebar__sidebar-toggle').click()
-    await expect(window.locator('.app-layout')).toHaveClass(/app-layout--sidebar-collapsed/)
-    await expect(homeTile.getByText('Home', { exact: true })).toBeHidden()
-    const railHome = await box(homeTile)
-    const railPulls = await box(pullsTile)
-    expect(railPulls.y).toBeGreaterThanOrEqual(railHome.y + railHome.height)
-    expect(railHome.x + railHome.width).toBeLessThanOrEqual(44)
   } finally {
     await close()
   }

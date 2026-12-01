@@ -276,6 +276,17 @@ const updateButton = h(
   h('i', { class: 'codicon codicon-debug-restart', 'aria-hidden': 'true' }),
   h('span', { class: 'sidebar-nav-item__label' }, 'Restart to Update'),
 )
+const addWorkspaceButton = h(
+  'button',
+  {
+    type: 'button',
+    class: 'sidebar-nav-item sidebar-footer__add',
+    title: 'Add Workspace (⌘N)',
+    onClick: () => void window.steward.workspaces.add(),
+  },
+  h('i', { class: 'codicon codicon-add', 'aria-hidden': 'true' }),
+  h('span', { class: 'sidebar-nav-item__label' }, 'Add workspace'),
+)
 const showUpdateButton = (): void => {
   updateButton.hidden = false
 }
@@ -345,6 +356,7 @@ const sidebarShell = h(
   h(
     'div',
     { class: 'sidebar-footer' },
+    addWorkspaceButton,
     updateButton,
     h('span', { class: 'sidebar-footer__build', role: 'note', 'aria-label': `Build ${STEWARD_BUILD}` }, STEWARD_BUILD),
     settingsButton,

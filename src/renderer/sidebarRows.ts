@@ -244,7 +244,8 @@ export function workspaceRow(
       // The letter the box falls back to when there is no logo, in both sidebar states. A worktree
       // has no box: it shows its own icon in the rail and nothing in the expanded sidebar.
       'data-initial': [...item.workspace.name.trim()].at(0)?.toUpperCase() ?? '•',
-      title: item.workspace.name,
+      // The path is no longer drawn on the row, so the tooltip is where it is read.
+      title: `${item.workspace.name}\n${item.workspace.displayPath ?? item.workspace.path}`,
       draggable: options.draggable,
       role: 'button',
       'data-kind': 'workspace',
@@ -254,8 +255,7 @@ export function workspaceRow(
       onContextmenu: onlyMouse(options.onContextMenu),
     },
     workspaceLogo(options.logoURL),
-    // The name and the path share one left edge, and the logo hangs to the left of both — so they
-    // are one column beside it rather than two rows of the row itself.
+    // One column beside the logo: a flattened row would stack the logo above the name.
     h(
       'div',
       { class: 'sidebar-row__text' },
@@ -269,7 +269,6 @@ export function workspaceRow(
         options.isGitRepo ? gitLogo() : null,
         addWorktreeControl(options.isGitRepo, options.onAddWorktree, options.isCreatingWorktree),
       ),
-      h('div', { class: 'sidebar-path' }, item.workspace.displayPath ?? item.workspace.path),
     ),
   )
   return basicView(el)
