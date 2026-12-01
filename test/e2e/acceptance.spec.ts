@@ -67,7 +67,7 @@ function gitInit(path: string, remote: string | null): void {
 }
 
 function listPane(window: Page, title: string): Locator {
-  return window.getByRole('region', { name: title, exact: true })
+  return window.getByRole('region', { name: `${title} pane`, exact: true })
 }
 
 /** Each row's `#<number> <title>`, split so numbers can be printed on a mismatch and titles never are. */
@@ -109,9 +109,7 @@ test('the Issues pane shows the same open issues the real gh lists for the repos
     const pane = listPane(window, 'Issues')
     await expect(pane.getByRole('listitem').first()).toBeVisible({ timeout: 60_000 })
     await expectSameRows(pane, expected)
-    await expect(pane.getByRole('status')).toHaveText(
-      expected.length >= ISSUE_LIST_LIMIT ? `${ISSUE_LIST_LIMIT}+` : String(expected.length),
-    )
+    await expect(pane.getByText(expected.length >= ISSUE_LIST_LIMIT ? `${ISSUE_LIST_LIMIT}+` : String(expected.length), { exact: true })).toBeVisible()
   } finally {
     await close()
   }

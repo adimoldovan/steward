@@ -94,7 +94,10 @@ export class CommitHistory {
     if (expanded) {
       for (const commit of log.commits) {
         rows.push(this.commitRow(commit, log))
-        if (this.expanded.has(commit.hash)) rows.push(this.fileRows(commit.hash))
+        if (this.expanded.has(commit.hash)) {
+          const files = this.fileRows(commit.hash)
+          if (files !== null) rows.push(files)
+        }
       }
       if (log.hasMore && this.limit + COMMIT_PAGE_SIZE <= MAX_COMMIT_LIMIT) rows.push(this.moreRow())
     }
@@ -192,8 +195,10 @@ export class CommitHistory {
       })
   }
 
-  private fileRows(hash: string): HTMLElement {
-    const rows = (this.files.get(hash) ?? []).map((status) =>
+  private fileRows(hash: string): HTMLElement | null {
+    const files = this.files.get(hash)
+    if (files === undefined || files.length === 0) return null
+    const rows = files.map((status) =>
       changedFileRow(
         status,
         'commit',

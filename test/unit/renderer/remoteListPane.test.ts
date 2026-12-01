@@ -114,6 +114,17 @@ const refreshButton = (view: RemoteListPaneView<string>): HTMLButtonElement | nu
 const browseButton = (view: RemoteListPaneView<string>): HTMLButtonElement | null =>
   queryByRole(view.el, 'button', { name: 'Open things' }) as HTMLButtonElement | null
 
+describe('the region', () => {
+  it('is a region named after its list only while it shows one', () => {
+    const { view, source } = harness()
+    expect(queryByRole(view.el.parentElement!, 'region')).toBeNull()
+    view.show(source())
+    expect(getByRole(view.el.parentElement!, 'region', { name: 'Things pane' })).toBe(view.el)
+    view.show(null)
+    expect(queryByRole(view.el.parentElement!, 'region')).toBeNull()
+  })
+})
+
 describe('content states, in branch order', () => {
   it('shows the unconfigured message at once — before, not instead of, a blank not-loaded frame — and fetches nothing', () => {
     const { view, fetches, source } = harness()

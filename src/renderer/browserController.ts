@@ -194,6 +194,9 @@ export class BrowserController implements GuestEvents {
   load(raw: string): void {
     const url = normalizedURL(raw)
     if (url === null) {
+      // Cleared first, so the failure overlay sees a new failure and reads the same message again.
+      this.addressError = null
+      this.changed()
       this.addressError = addressErrorMessage(raw)
       this.changed()
       return

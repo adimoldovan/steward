@@ -157,6 +157,8 @@ export class BrowserPaneView implements View {
     title: 'Drag to resize the viewport',
   })
   private readonly overlayEl = h('div', { class: 'browser-pane__failure', role: 'alert' })
+  private failureKey: string | null = null
+  private retryButton: HTMLButtonElement | null = null
   private closeMenu: (() => void) | null = null
   private readonly unsubscribe: () => void
   private shown = false
@@ -286,23 +288,33 @@ export class BrowserPaneView implements View {
   private renderFailure(): void {
     const failure = this.controller.loadError
     this.overlayEl.hidden = failure === null
+    // The overlay is an alert: new nodes in it are read out again, so rebuild it only for a new failure.
+    const key = failure === null ? null : `${failure.kind}\n${failure.title}\n${failure.message}`
+    if (key === this.failureKey) {
+      if (this.retryButton !== null) this.retryButton.disabled = !this.controller.canRetry
+      return
+    }
+    this.failureKey = key
+    this.retryButton = null
     if (failure === null) {
       this.overlayEl.replaceChildren()
       return
     }
+    if (failure.kind === 'navigation') {
+      this.retryButton = h(
+        'button',
+        {
+          class: 'viewer-action browser-pane__retry',
+          type: 'button',
+          disabled: !this.controller.canRetry,
+          onClick: () => this.controller.load(this.controller.urlString),
+        },
+        'Try Again',
+      )
+    }
     const action =
-      failure.kind === 'navigation'
-        ? h(
-            'button',
-            {
-              class: 'viewer-action browser-pane__retry',
-              type: 'button',
-              disabled: !this.controller.canRetry,
-              onClick: () => this.controller.load(this.controller.urlString),
-            },
-            'Try Again',
-          )
-        : h(
+      this.retryButton ??
+      h(
             'button',
             { class: 'viewer-action browser-pane__dismiss', type: 'button', onClick: () => this.controller.dismissAddressError() },
             'Dismiss',

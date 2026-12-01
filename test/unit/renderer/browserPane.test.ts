@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { WebviewGuest } from '../../../src/renderer/browserPane.ts'
-import type { GuestEvents } from '../../../src/renderer/browserController.ts'
+import { BrowserPaneView, WebviewGuest } from '../../../src/renderer/browserPane.ts'
+import { BrowserController, type GuestEvents } from '../../../src/renderer/browserController.ts'
+import { FakeGuest } from '../helpers/fakeGuest.ts'
+import { getByRole } from '../helpers/query.ts'
 
 const noEvents: GuestEvents = {
   didStartNavigation: () => undefined,
@@ -74,5 +76,44 @@ describe('WebviewGuest link routing', () => {
 
   it('never asks for the Browser view’s guest', () => {
     expect(marks(false)).toEqual([])
+  })
+})
+
+describe('BrowserPaneView failure alert', () => {
+  it('keeps the alert’s nodes while the same failure shows, so a screen reader reads it once', () => {
+    const controller = new BrowserController((events) => new FakeGuest(events), 'https://example.com')
+    const pane = new BrowserPaneView(controller)
+    controller.didFailLoad(-105, 'Name not resolved')
+    const alert = getByRole(pane.el, 'alert')
+    const title = getByRole(alert, 'heading')
+    const retry = getByRole(alert, 'button', { name: 'Try Again' }) as HTMLButtonElement
+
+    controller.loadingChanged(true)
+    controller.editAddress('not a url')
+    expect(getByRole(alert, 'heading')).toBe(title)
+    expect(retry.disabled).toBe(true)
+    controller.editAddress('https://example.com')
+    expect(retry.disabled).toBe(false)
+
+    controller.load('https://example.com')
+    controller.didStartNavigation()
+    controller.didFailLoad(-105, 'Name not resolved')
+    const retried = getByRole(alert, 'heading')
+    expect(retried).not.toBe(title)
+
+    controller.didFailLoad(-106, 'Internet disconnected')
+    expect(getByRole(alert, 'heading')).not.toBe(retried)
+    pane.dispose()
+  })
+
+  it('rebuilds the alert when the same address is rejected again', () => {
+    const controller = new BrowserController((events) => new FakeGuest(events), 'https://example.com')
+    const pane = new BrowserPaneView(controller)
+    controller.load('file:///x')
+    const alert = getByRole(pane.el, 'alert')
+    const first = getByRole(alert, 'button', { name: 'Dismiss' })
+    controller.load('file:///x')
+    expect(getByRole(alert, 'button', { name: 'Dismiss' })).not.toBe(first)
+    pane.dispose()
   })
 })

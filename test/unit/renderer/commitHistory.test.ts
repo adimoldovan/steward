@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommitHistory, relativeTime } from '../../../src/renderer/commitHistory.ts'
 import { EMPTY_LOG, type GitCommit, type GitLog } from '../../../src/shared/gitLog.ts'
 import type { GitFileStatus } from '../../../src/shared/gitStatus.ts'
-import { getByRole, getByText, queryAllByText, queryByRole } from '../helpers/query.ts'
+import { getByRole, getByText, queryAllByRole, queryAllByText, queryByRole } from '../helpers/query.ts'
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 const hash = (n: number): string => String(n).repeat(40).slice(0, 40)
@@ -237,6 +237,25 @@ describe('CommitHistory', () => {
     resolveFiles([file('src/a.ts')])
     await tick()
     expect(root()!.querySelector(FILE_ROW)).not.toBeNull()
+  })
+
+  it('draws no file list until the files arrive, nor for a commit with none', async () => {
+    fake.log.mockResolvedValue({ commits: [commit(1), commit(2)], hasMore: false, upstream: null, base: null })
+    history.show('a')
+    await tick()
+    let resolveFiles!: (files: readonly GitFileStatus[]) => void
+    fake.commitFiles.mockImplementationOnce(() => new Promise((resolve) => (resolveFiles = resolve)))
+    commitRow(root()!, 1).click()
+    await tick()
+    expect(queryByRole(root()!, 'list', { name: /^Files in / })).toBeNull()
+    resolveFiles([file('src/a.ts')])
+    await tick()
+    expect(getByRole(root()!, 'list', { name: /^Files in / })).not.toBeNull()
+
+    fake.commitFiles.mockResolvedValueOnce([])
+    commitRow(root()!, 2).click()
+    await tick()
+    expect(queryAllByRole(root()!, 'list', { name: /^Files in / })).toHaveLength(1)
   })
 
   it('un-expands and does not cache when the file read fails', async () => {

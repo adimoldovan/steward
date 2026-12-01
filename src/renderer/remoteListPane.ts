@@ -102,7 +102,7 @@ export class RemoteListPaneView<T> implements View {
   constructor(private readonly cache: RemoteListCache = remoteListCache) {
     this.headerEl = h('div', { class: 'remote-list__header' })
     this.contentEl = h('div', { class: 'remote-list__content' })
-    this.el = h('div', { class: 'remote-list', role: 'region' }, this.headerEl, this.contentEl)
+    this.el = h('div', { class: 'remote-list' }, this.headerEl, this.contentEl)
     this.disposers.push(window.steward.remoteLists.onRefresh(() => this.refresh()))
   }
 
@@ -192,13 +192,15 @@ export class RemoteListPaneView<T> implements View {
   private render(): void {
     const source = this.source
     if (source === null) {
+      this.el.removeAttribute('role')
       this.el.removeAttribute('aria-label')
       this.headerEl.replaceChildren()
       this.contentEl.replaceChildren()
       return
     }
     const { presentation } = source
-    this.el.setAttribute('aria-label', presentation.title)
+    this.el.setAttribute('role', 'region')
+    this.el.setAttribute('aria-label', `${presentation.title} pane`)
     const canFetch = source.fetch !== null
     const items = this.result?.status === 'ok' ? this.result.items : null
     const browseURL = this.browseURL
