@@ -34,6 +34,7 @@ import {
   readIdleEviction,
   readOpenFiles,
   readMarkdownPreviewRatio,
+  readTasksRatio,
   readSidebarWidth,
   readSplitRatio,
   readWordWrap,
@@ -47,6 +48,7 @@ import {
   writeColumnRatios,
   writeOpenFiles,
   writeMarkdownPreviewRatio,
+  writeTasksRatio,
   writeSidebarWidth,
   writeSplitRatio,
   writeWordWrap,
@@ -589,6 +591,10 @@ export function registerHandlers(
   ipcMain.handle('uiState:markdownPreviewRatio', () => readMarkdownPreviewRatio())
   ipcMain.handle('uiState:setMarkdownPreviewRatio', (_event, ratio: unknown) => {
     if (typeof ratio === 'number') return writeMarkdownPreviewRatio(ratio)
+  })
+  ipcMain.handle('uiState:tasksRatio', () => readTasksRatio())
+  ipcMain.handle('uiState:setTasksRatio', (_event, ratio: unknown) => {
+    if (typeof ratio === 'number') return writeTasksRatio(ratio)
   })
   ipcMain.handle('uiState:wordWrap', () => readWordWrap())
   ipcMain.handle('uiState:setWordWrap', (_event, wrap: unknown) => {

@@ -119,15 +119,8 @@
   gap: 6px;
 }
 
-.tasks-page__body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-}
-
-.tasks-page__list {
-  flex: 1 1 0;
-  min-width: 0;
+/* Qualified to outrank `.splitter > *`, which clips each side of the split. */
+.tasks-page .tasks-page__list {
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -250,13 +243,9 @@
 }
 
 .tasks-detail {
-  flex: none;
-  width: 440px;
   display: flex;
   flex-direction: column;
-  min-height: 0;
   background: var(--bg-panel);
-  border-left: 1px solid var(--border);
 }
 
 .tasks-detail__body {
@@ -369,6 +358,8 @@
 }
 
 .tasks-detail__field {
+  flex: 1;
+  min-height: 160px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -384,7 +375,8 @@
   background: var(--input-bg);
   border: 1px solid var(--border-control);
   border-radius: var(--radius-md);
-  resize: vertical;
+  flex: 1;
+  resize: none;
 }
 
 .tasks-detail__description:focus {

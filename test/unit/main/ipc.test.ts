@@ -509,6 +509,19 @@ describe('uiState:markdownPreviewRatio', () => {
   })
 })
 
+describe('uiState:tasksRatio', () => {
+  it('round-trips a number apart from the markdown preview ratio, and writes nothing for anything else', async () => {
+    const read = handlers.get('uiState:tasksRatio')!
+    const write = handlers.get('uiState:setTasksRatio')!
+    expect(await read({})).toBe(0.5)
+    await write({}, 0.3)
+    await handlers.get('uiState:setMarkdownPreviewRatio')!({}, 0.7)
+    expect(await read({})).toBe(0.3)
+    await write({}, '0.7')
+    expect(await read({})).toBe(0.3)
+  })
+})
+
 describe('uiState:columnRatios and uiState:openFiles', () => {
   it('round-trips both per workspace and refuses a payload that is not what it claims to be', async () => {
     await writeFile(join(home, 'open.txt'), 'x')

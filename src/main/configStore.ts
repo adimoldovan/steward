@@ -22,6 +22,7 @@ const SIDEBAR_STATE_FILE = 'sidebar-state.json'
 const FOLDED_WORKTREES_FILE = 'folded-worktrees.json'
 const SPLIT_RATIO_FILE = 'split-ratio.json'
 const MARKDOWN_PREVIEW_RATIO_FILE = 'markdown-preview-ratio.json'
+const TASKS_RATIO_FILE = 'tasks-ratio.json'
 const SIDEBAR_WIDTH_FILE = 'sidebar-width.json'
 const EVEN_SPLIT = 0.5
 const WORD_WRAP_FILE = 'word-wrap.json'
@@ -296,6 +297,9 @@ export async function writeSidebarWidth(px: number): Promise<void> {
 /** The editor's share beside the markdown preview: app-wide, like the Swift app's. */
 export const readMarkdownPreviewRatio = (): Promise<number> => readRatio(MARKDOWN_PREVIEW_RATIO_FILE)
 export const writeMarkdownPreviewRatio = (ratio: number): Promise<void> => writeRatio(MARKDOWN_PREVIEW_RATIO_FILE, ratio)
+/** The Tasks page's list/detail split, app-wide. */
+export const readTasksRatio = (): Promise<number> => readRatio(TASKS_RATIO_FILE)
+export const writeTasksRatio = (ratio: number): Promise<void> => writeRatio(TASKS_RATIO_FILE, ratio)
 
 /** Every View-menu checkbox is one boolean in one file, and a broken file reads as the default. */
 async function readFlag(file: string, fallback: boolean): Promise<boolean> {

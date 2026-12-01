@@ -99,6 +99,8 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['uiState.setSidebarWidth', 'uiState:setSidebarWidth', () => api.uiState.setSidebarWidth(260)],
   ['uiState.markdownPreviewRatio', 'uiState:markdownPreviewRatio', () => api.uiState.markdownPreviewRatio()],
   ['uiState.setMarkdownPreviewRatio', 'uiState:setMarkdownPreviewRatio', () => api.uiState.setMarkdownPreviewRatio(0.5)],
+  ['uiState.tasksRatio', 'uiState:tasksRatio', () => api.uiState.tasksRatio()],
+  ['uiState.setTasksRatio', 'uiState:setTasksRatio', () => api.uiState.setTasksRatio(0.5)],
   ['uiState.tasksFolder', 'uiState:tasksFolder', () => api.uiState.tasksFolder()],
   ['uiState.setTasksFolder', 'uiState:setTasksFolder', () => api.uiState.setTasksFolder('/shared/steward')],
   ['uiState.defaultClaudeCommand', 'uiState:defaultClaudeCommand', () => api.uiState.defaultClaudeCommand()],

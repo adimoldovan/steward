@@ -1,6 +1,7 @@
 import { copyToClipboard } from './clipboard.ts'
 import { h, onEnterOrSpace, type View } from './dom.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
+import { SplitterView } from './splitter.ts'
 import { DEFAULT_START_COMMANDS, startCommand, type StartCommands } from '../shared/startCommands.ts'
 import { TASK_STATUSES, taskWorktreeName, type NewTask, type Task, type TaskChanges, type TaskStatus } from '../shared/tasks.ts'
 import { isArchived, rootWorkspaces, type Workspace } from '../shared/workspace.ts'
@@ -52,7 +53,6 @@ export class TasksPageView implements View {
   private readonly name = h('input', { class: 'tasks-detail__name', type: 'text', placeholder: 'Task name', 'aria-label': 'Name' })
   private readonly description = h('textarea', {
     class: 'tasks-detail__description',
-    rows: 7,
     placeholder: 'What done looks like, files to touch, links. Claude gets this with the task.',
     'aria-label': 'Description',
   })
@@ -73,6 +73,7 @@ export class TasksPageView implements View {
   private readonly sends = h('p', { class: 'tasks-detail__sends', hidden: true })
   private readonly filters = h('div', { class: 'tasks-page__filters', role: 'group', 'aria-label': 'Workspaces', hidden: true })
   private readonly rows = h('div', { class: 'tasks-page__rows', hidden: true })
+  private readonly split: SplitterView
   /** Hidden until a read answers: a database that cannot be read is not an empty list. */
   private readonly empty = h('p', { class: 'my-pulls-section__empty', hidden: true }, 'No tasks.')
   /** A database error or a write that was refused. On the page, not in a dialog: a reload on window focus can raise it. */
@@ -164,11 +165,22 @@ export class TasksPageView implements View {
       h('i', { class: 'codicon codicon-add' }),
       'New Task',
     )
+    const list = h('section', { class: 'tasks-page__list', 'aria-label': 'Task list' }, this.problem, this.empty, this.rows)
+    this.split = new SplitterView(list, form, 0.5, (ratio) => void window.steward.uiState.setTasksRatio(ratio), {
+      axis: 'columns',
+      minStart: 280,
+      minEnd: 360,
+      resetRatio: 0.5,
+    })
+    void window.steward.uiState
+      .tasksRatio()
+      .then((ratio) => this.split.setRatio(ratio))
+      .catch(() => undefined)
     this.el = h(
       'div',
       { class: 'tasks-page', hidden: true },
       h('div', { class: 'tasks-page__header' }, h('h1', { class: 'tasks-page__title' }, 'Tasks'), this.filters, h('span', { class: 'tasks-detail__spacer' }), newTask),
-      h('div', { class: 'tasks-page__body' }, h('section', { class: 'tasks-page__list', 'aria-label': 'Task list' }, this.problem, this.empty, this.rows), form),
+      this.split.el,
     )
     // The `steward` command line tool writes the same database, and nothing announces its writes.
     window.addEventListener('focus', this.onFocus)
@@ -536,6 +548,7 @@ export class TasksPageView implements View {
 
   dispose(): void {
     window.removeEventListener('focus', this.onFocus)
+    this.split.dispose()
     clearTimeout(this.saveTimer)
     clearTimeout(this.savedTimer)
     this.el.remove()

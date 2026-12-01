@@ -196,6 +196,9 @@ const api = {
     /** The editor's share of the editor/markdown-preview split, app-wide. */
     markdownPreviewRatio: (): Promise<number> => ipcRenderer.invoke('uiState:markdownPreviewRatio'),
     setMarkdownPreviewRatio: (ratio: number): Promise<void> => ipcRenderer.invoke('uiState:setMarkdownPreviewRatio', ratio),
+    /** The Tasks page's list share of its list/detail split, app-wide. */
+    tasksRatio: (): Promise<number> => ipcRenderer.invoke('uiState:tasksRatio'),
+    setTasksRatio: (ratio: number): Promise<void> => ipcRenderer.invoke('uiState:setTasksRatio', ratio),
     /** App-wide editor word wrap, off unless it was turned on. */
     wordWrap: (): Promise<boolean> => ipcRenderer.invoke('uiState:wordWrap'),
     setWordWrap: (wrap: boolean): Promise<void> => ipcRenderer.invoke('uiState:setWordWrap', wrap),

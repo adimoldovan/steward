@@ -23,6 +23,8 @@ let refusals: string[]
 let addAnswer: Task | null | Promise<Task | null>
 let adds: number
 let view: TasksPageView | undefined
+let tasksRatio: number
+let savedRatios: number[]
 
 /** Lets the page's reads and the writes behind them settle. */
 const settle = async (): Promise<void> => {
@@ -76,6 +78,8 @@ beforeEach(() => {
   refusals = []
   addAnswer = null
   adds = 0
+  tasksRatio = 0.5
+  savedRatios = []
   vi.stubGlobal('steward', {
     tasks: {
       list: () => (listFails ? Promise.reject(new Error('database is locked')) : Promise.resolve(tasks)),
@@ -97,13 +101,21 @@ beforeEach(() => {
       },
     },
     workspaces: { read: () => Promise.resolve({ ok: true, workspaces }) },
-    uiState: { startCommands: () => Promise.resolve({ issue: '', pullRequest: '', handover: '' }) },
+    uiState: {
+      startCommands: () => Promise.resolve({ issue: '', pullRequest: '', handover: '' }),
+      tasksRatio: () => Promise.resolve(tasksRatio),
+      setTasksRatio: (ratio: number) => {
+        savedRatios.push(ratio)
+        return Promise.resolve()
+      },
+    },
     worktrees: { create: () => Promise.resolve(createAnswer) },
   })
 })
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
   view?.dispose()
   view = undefined
   document.body.replaceChildren()
@@ -443,6 +455,17 @@ describe('TasksPageView', () => {
     expect(queryAllByRole(view!.el, 'button', { name: TASK_ROW }).map((each) => each.getAttribute('data-testid'))).toEqual(['task-3'])
     chip('All workspaces').click()
     expect(queryAllByRole(view!.el, 'button', { name: TASK_ROW })).toHaveLength(3)
+  })
+
+  it('opens the split at the saved ratio, and saves the ratio the divider sets', async () => {
+    tasksRatio = 0.3
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 0, left: 0, width: 1006, height: 600 } as DOMRect)
+    await shown()
+    const split = view!.el.querySelector<HTMLElement>('.splitter')!
+    expect(split.style.gridTemplateColumns).toBe('0.3fr 6px 0.7fr')
+    getByRole(view!.el, 'separator').dispatchEvent(new MouseEvent('dblclick'))
+    expect(split.style.gridTemplateColumns).toBe('0.5fr 6px 0.5fr')
+    expect(savedRatios).toEqual([0.5])
   })
 
   it('shows the status, the worktree and the command Implement sends for the open task, and runs it', async () => {
