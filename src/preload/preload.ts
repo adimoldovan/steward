@@ -12,7 +12,7 @@ import type { GitLog } from '../shared/gitLog.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../shared/gitNetwork.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import type { MenuChannel } from '../shared/menu.ts'
-import type { SessionKey, TerminalState } from '../shared/session.ts'
+import type { CommandStatus, SessionKey, TerminalState } from '../shared/session.ts'
 import type { BranchMap } from '../shared/worktreeBranches.ts'
 import type { CIPollMap, ViewerLoginMap } from '../shared/worktreeCIStatus.ts'
 import type { PullRequestMap } from '../shared/worktreePullRequest.ts'
@@ -266,6 +266,12 @@ const api = {
     writeBinary: (key: SessionKey, data: string): void => ipcRenderer.send('terminals:writeBinary', key, data),
     resize: (key: SessionKey, cols: number, rows: number): void =>
       ipcRenderer.send('terminals:resize', key, cols, rows),
+    /** Runs the workspace command `name` in its own pane, unless it already runs. */
+    runCommand: (workspaceID: string, name: string): Promise<CommandStatus> =>
+      ipcRenderer.invoke('terminals:runCommand', workspaceID, name),
+    /** Every command of the workspace that has run since its terminals opened, by name. */
+    commandStatuses: (workspaceID: string): Promise<Record<string, CommandStatus>> =>
+      ipcRenderer.invoke('terminals:commandStatuses', workspaceID),
     /** Resolves to whether the pane came back alive. */
     restart: (key: SessionKey): Promise<boolean> => ipcRenderer.invoke('terminals:restart', key),
     setForeground: (workspaceID: string | null): void =>

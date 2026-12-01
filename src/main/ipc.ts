@@ -7,14 +7,14 @@ import { toReferenceDate } from '../shared/configFile.ts'
 import { notARepositoryStatus } from '../shared/gitStatus.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../shared/gitStatus.ts'
 import { parseSessionKey } from '../shared/session.ts'
-import type { SessionKey } from '../shared/session.ts'
+import type { CommandStatus, SessionKey } from '../shared/session.ts'
 import { applyMutationDetailed, validateMutation } from '../shared/workspaceMutate.ts'
 import { idsToRemove } from '../shared/workspaceMutations.ts'
 import { confirmRemoveWorkspace } from './confirmRemoveWorkspace.ts'
 import { FILE_TREE_MENU_ITEM_ID, SIDEBAR_MENU_ITEM_ID } from './menu.ts'
 import type { MenuChannel } from '../shared/menu.ts'
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
-import { expandTilde, isLiveGitWorktree, rootWorkspaces, type Workspace } from '../shared/workspace.ts'
+import { commandList, expandTilde, isLiveGitWorktree, rootWorkspaces, type Workspace } from '../shared/workspace.ts'
 import {
   evictWorktreeState,
   mutateWorkspacesDetailed,
@@ -563,6 +563,11 @@ export function registerHandlers(
   // One broadcaster, wired at the write itself. A handler that forgets to broadcast is a
   // silent staleness bug, so this cannot live at each mutate call site.
   onConfigChanged(() => broadcast('config:changed'))
+  onConfigChanged(() => {
+    void readWorkspaces().then((result) => {
+      if (result.ok) sessions.pruneCommands(result.workspaces)
+    })
+  })
   // The list loading or changing is one of the branch cache's three refresh points: a
   // worktree added or removed changes what `scanTargets` scans, and its own row's branch has to be
   // there the first time it renders, not after the next unrelated tick.
@@ -696,13 +701,30 @@ export function registerHandlers(
     // Every workspace click lands here and most of them are already warm, so the config read —
     // 35 KB, a parse and a full decode on a real config — is left to the one call that needs it. A
     // stopped session needs it too: `open` respawns it.
-    if (sessions.isRunning(workspaceID)) return
+    if (sessions.hasLivePanes(workspaceID)) return
     const result = await readWorkspaces()
     if (!result.ok) return
     const workspace = result.workspaces.find((candidate) => candidate.id === workspaceID)
     if (workspace === undefined) return
     sessions.open(workspace, result.workspaces)
   })
+  // The command text comes from the config, not the renderer, so an edit since the last show runs as edited.
+  const runConfigCommand = async (workspaceID: string, name: string): Promise<CommandStatus> => {
+    const result = await readWorkspaces()
+    if (!result.ok) return 'idle'
+    const workspace = result.workspaces.find((candidate) => candidate.id === workspaceID)
+    const command = workspace === undefined ? undefined : commandList(workspace).find((c) => c.name === name)
+    if (workspace === undefined || command === undefined) return 'idle'
+    // Only a missing session: on a stopped one, this would respawn claude and the shell under views that show them exited.
+    if (!sessions.isOpen(workspaceID)) sessions.open(workspace, result.workspaces)
+    return sessions.runCommand(workspaceID, name, command.command)
+  }
+  ipcMain.handle('terminals:runCommand', (_event, workspaceID: unknown, name: unknown) =>
+    typeof workspaceID === 'string' && typeof name === 'string' ? runConfigCommand(workspaceID, name) : 'idle',
+  )
+  ipcMain.handle('terminals:commandStatuses', (_event, workspaceID: unknown) =>
+    typeof workspaceID === 'string' ? sessions.commandStatuses(workspaceID) : {},
+  )
   // A state published before the renderer subscribed is otherwise lost.
   ipcMain.handle('terminals:state', () => sessions.state())
   ipcMain.handle('terminals:attach', (_event, key: unknown) =>
@@ -711,7 +733,14 @@ export function registerHandlers(
   ipcMain.on('terminals:detach', (_event, key: unknown) => {
     if (validKey(key)) sessions.detach(key)
   })
-  ipcMain.handle('terminals:restart', (_event, key: unknown) => validKey(key) && sessions.restart(key))
+  ipcMain.handle('terminals:restart', async (_event, key: unknown) => {
+    if (!validKey(key)) return false
+    const parsed = parseSessionKey(key)
+    if (parsed !== null && 'command' in parsed) {
+      return (await runConfigCommand(parsed.workspaceID, parsed.command)) === 'running'
+    }
+    return sessions.restart(key)
+  })
   // The casts below are unchecked on purpose: SessionManager validates the payload and the
   // dimensions itself, so every caller is covered, not only this one.
   ipcMain.on('terminals:write', (_event, key: unknown, data: unknown) => {

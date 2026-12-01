@@ -37,7 +37,7 @@ interface TabElement {
  * classes ever changes, so in-place is both smaller and stronger.
  */
 export class TabBarView implements View {
-  readonly el = h('div', { class: 'tab-bar', role: 'tablist' })
+  readonly el = h('div', { class: 'tab-bar', role: 'tablist', 'aria-label': 'Open files' })
   private readonly tabs = new Map<string, TabElement>()
   /** The last rendered order. A tab's own handlers are bound once, so they read it from here rather than close over the render that built them. */
   private openURLs: readonly string[] = []

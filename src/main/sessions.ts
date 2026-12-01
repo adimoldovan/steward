@@ -3,12 +3,14 @@ import { existsSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_CLAUDE_COMMAND, isWrapped, resolveClaudeCommand } from '../shared/claudeCommand.ts'
+import { commandRoot, rootedCommand } from '../shared/commandLine.ts'
 import { rooted, vmCommand, vmWorkspaceRoot } from '../shared/remoteShell.ts'
-import type { PaneKind, SessionKey, TerminalState } from '../shared/session.ts'
+import type { CommandStatus, PaneKind, SessionKey, TerminalState } from '../shared/session.ts'
+import { singleQuoted } from '../shared/shellQuoting.ts'
 import { DEFAULT_START_COMMANDS } from '../shared/startCommands.ts'
-import { parseSessionKey, sessionKey } from '../shared/session.ts'
+import { commandKey, parseSessionKey, sessionKey } from '../shared/session.ts'
 import type { Workspace } from '../shared/workspace.ts'
-import { expandTilde, hasFolderSharingChild } from '../shared/workspace.ts'
+import { commandList, expandTilde, hasFolderSharingChild } from '../shared/workspace.ts'
 import {
   ensureSpace,
   hasLaunched,
@@ -127,6 +129,18 @@ export function shellCommandLine(workspace: Workspace, cwd: string): string | nu
   return vmRoot === null ? remote : rooted('"${SHELL:-/bin/sh}" -l', remote, vmRoot)
 }
 
+/**
+ * What a workspace command's own login shell runs: the command, `cd`ed to the workspace root after
+ * the profile has run, because a profile may `cd`. A remote workspace runs it in a VM login shell,
+ * as the shell pane does.
+ */
+export function commandPaneLine(workspace: Workspace, cwd: string, command: string): string {
+  const remote = workspace.remoteCommand
+  if (remote === null) return rootedCommand(command, cwd)
+  const root = commandRoot(remote, cwd)
+  return rooted(`"\${SHELL:-/bin/sh}" -lc ${singleQuoted(rootedCommand(command, root))}`, remote, root)
+}
+
 interface Pane {
   readonly buffer: OutputBuffer
   pty: PtyLike | null
@@ -144,6 +158,14 @@ interface Pane {
   agentMessage: string | null
   statusCarry: string
   lastStatusReplyAt: number
+  /** How the last pty ended, or `null` while one runs or before the first. */
+  exitCode: number | null
+}
+
+/** A workspace command's pane, and the command text its next run (or ⏎ restart) runs. */
+interface CommandPane {
+  readonly pane: Pane
+  command: string
 }
 
 interface Session {
@@ -152,6 +174,8 @@ interface Session {
   /** Whether a plain worktree of this workspace shares the cwd — see `claudeCommandLine`. */
   readonly sharesFolder: boolean
   readonly panes: Record<PaneKind, Pane>
+  /** By command name. Never respawned by `open`: a command runs only when asked to. */
+  readonly commands: Map<string, CommandPane>
 }
 
 function newPane(): Pane {
@@ -167,6 +191,7 @@ function newPane(): Pane {
     agentMessage: null,
     statusCarry: '',
     lastStatusReplyAt: 0,
+    exitCode: null,
   }
 }
 
@@ -313,7 +338,13 @@ export class SessionManager {
 
   isRunning(workspaceID: string): boolean {
     const session = this.sessions.get(workspaceID)
-    return session !== undefined && PANES.some((pane) => session.panes[pane].pty !== null)
+    return session !== undefined && allPanes(session).some((pane) => pane.pty !== null)
+  }
+
+  /** Whether claude or the shell runs. A running command does not count: it never stands in for them. */
+  hasLivePanes(workspaceID: string): boolean {
+    const session = this.sessions.get(workspaceID)
+    return session !== undefined && PANES.some((kind) => session.panes[kind].pty !== null)
   }
 
   /**
@@ -325,7 +356,7 @@ export class SessionManager {
   open(workspace: Workspace, all: readonly Workspace[]): void {
     const existing = this.sessions.get(workspace.id)
     if (existing !== undefined) {
-      if (this.isRunning(workspace.id)) return
+      if (this.hasLivePanes(workspace.id)) return
       for (const pane of PANES) this.spawnPane(existing, pane)
       this.publishIfChanged()
       return
@@ -336,6 +367,7 @@ export class SessionManager {
       cwd: expandTilde(workspace.path, home),
       sharesFolder: hasFolderSharingChild(all, workspace, home),
       panes: { claude: newPane(), shell: newPane() },
+      commands: new Map(),
     }
     this.sessions.set(workspace.id, session)
     for (const pane of PANES) this.spawnPane(session, pane)
@@ -422,7 +454,7 @@ export class SessionManager {
     if (parsed === null) return
     const pane = this.pane(key)
     if (pane === null || pane.pty === null) return
-    if (parsed.pane === 'claude') {
+    if ('pane' in parsed && parsed.pane === 'claude') {
       if (!TRUST_DIALOG_KEYS.has(data)) {
         this.pendingHandovers.delete(parsed.workspaceID)
         const seed = this.seeds.get(parsed.workspaceID)
@@ -454,10 +486,58 @@ export class SessionManager {
     if (parsed === null) return false
     const session = this.sessions.get(parsed.workspaceID)
     if (session === undefined) return false
+    // A command reruns through `runCommand`, which reads the config's current text.
+    if ('command' in parsed) return false
     this.killPane(session.panes[parsed.pane])
     this.spawnPane(session, parsed.pane)
     this.publishIfChanged()
     return session.panes[parsed.pane].pty !== null
+  }
+
+  /**
+   * Runs `command` in the pty of the workspace command `name`, unless a run is still going: a second
+   * click must not kill a build half done. The text is the config's, read by the caller at run time,
+   * so an edited command runs as edited. A no-op without an open session.
+   */
+  runCommand(workspaceID: string, name: string, command: string): CommandStatus {
+    const session = this.sessions.get(workspaceID)
+    if (session === undefined) return 'idle'
+    let entry = session.commands.get(name)
+    if (entry === undefined) {
+      entry = { pane: newPane(), command }
+      session.commands.set(name, entry)
+    }
+    if (entry.pane.pty === null) {
+      entry.command = command
+      this.spawnCommand(session, name, entry)
+      this.publishIfChanged()
+    }
+    return commandStatus(entry.pane)
+  }
+
+  /**
+   * Drops the command panes whose command left the config, killing a run that is still going: no
+   * tab could show it or stop it. A workspace not in `workspaces` is left to `evictWorkspace`.
+   */
+  pruneCommands(workspaces: readonly Workspace[]): void {
+    for (const session of this.sessions.values()) {
+      const workspace = workspaces.find((candidate) => candidate.id === session.workspace.id)
+      if (workspace === undefined) continue
+      const names = new Set(commandList(workspace).map((command) => command.name))
+      const gone = [...session.commands.keys()].filter((name) => !names.has(name))
+      for (const name of gone) {
+        this.killCommand(session, name)
+        session.commands.delete(name)
+      }
+    }
+    this.publishIfChanged()
+  }
+
+  /** Every command of `workspaceID` that has run since its session opened, by name. */
+  commandStatuses(workspaceID: string): Record<string, CommandStatus> {
+    const statuses: Record<string, CommandStatus> = {}
+    for (const [name, { pane }] of this.sessions.get(workspaceID)?.commands ?? []) statuses[name] = commandStatus(pane)
+    return statuses
   }
 
   /**
@@ -479,7 +559,8 @@ export class SessionManager {
   evictWorkspace(workspaceID: string): void {
     const session = this.sessions.get(workspaceID)
     if (session === undefined) return
-    for (const pane of PANES) this.killPane(session.panes[pane])
+    this.killCommands(session)
+    for (const pane of allPanes(session)) this.killPane(pane)
     this.sessions.delete(workspaceID)
     this.evictedListener?.(workspaceID)
     this.publishIfChanged()
@@ -499,6 +580,7 @@ export class SessionManager {
       this.killPane(pane)
       this.exitListener?.(sessionKey(workspaceID, kind), 0)
     }
+    this.killCommands(session)
     this.publishIfChanged()
   }
 
@@ -523,7 +605,7 @@ export class SessionManager {
     this.drained = true
     const exits = [...this.unexited.values()]
     for (const session of this.sessions.values()) {
-      for (const pane of PANES) this.killPane(session.panes[pane])
+      for (const pane of allPanes(session)) this.killPane(pane)
     }
     this.publishIfChanged()
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -548,7 +630,9 @@ export class SessionManager {
   private pane(key: SessionKey): Pane | null {
     const parsed = parseSessionKey(key)
     if (parsed === null) return null
-    return this.sessions.get(parsed.workspaceID)?.panes[parsed.pane] ?? null
+    const session = this.sessions.get(parsed.workspaceID)
+    if ('command' in parsed) return session?.commands.get(parsed.command)?.pane ?? null
+    return session?.panes[parsed.pane] ?? null
   }
 
   /**
@@ -668,6 +752,72 @@ export class SessionManager {
   }
 
   /**
+   * The kill hides each pty's own exit, so the exit is reported here, as a failure: a command killed
+   * half way did not succeed, and its tab must not stay on a spinner.
+   */
+  private killCommands(session: Session): void {
+    for (const name of session.commands.keys()) this.killCommand(session, name)
+  }
+
+  private killCommand(session: Session, name: string): void {
+    const pane = session.commands.get(name)?.pane
+    if (pane === undefined || pane.pty === null) return
+    this.killPane(pane)
+    pane.exitCode = KILLED_EXIT_CODE
+    this.exitListener?.(commandKey(session.workspace.id, name), KILLED_EXIT_CODE)
+  }
+
+  /** A command's pty: the shell runs the one line and exits with its status, which is the tab's dot. */
+  private spawnCommand(session: Session, name: string, entry: CommandPane): void {
+    if (this.drained) return
+    const { pane } = entry
+    const generation = ++pane.generation
+    pane.exitCode = null
+    const key = commandKey(session.workspace.id, name)
+    if (generation > 1 || this.attached.has(key)) this.deliver(pane, key, MODE_RESET)
+
+    if (!isDirectory(session.cwd)) {
+      pane.exitCode = 1
+      this.reportFailure(pane, key, `Workspace path is not an existing directory: ${session.cwd}`)
+      return
+    }
+
+    let pty: PtyLike
+    try {
+      pty = this.spawn(
+        process.env.SHELL ?? '/bin/zsh',
+        ['-l', '-i', '-c', commandPaneLine(session.workspace, session.cwd, entry.command)],
+        { cwd: session.cwd, env: paneEnvironment(), cols: INITIAL_COLS, rows: INITIAL_ROWS },
+      )
+    } catch (error) {
+      pane.exitCode = 1
+      this.reportFailure(pane, key, error instanceof Error ? error.message : String(error))
+      return
+    }
+    pane.pty = pty
+    let exitArrived: () => void = () => {}
+    this.unexited.set(pty, new Promise((resolve) => (exitArrived = resolve)))
+
+    pty.onData((data) => {
+      if (pane.generation !== generation) return
+      this.deliver(pane, key, data)
+      this.outputListener?.(session.workspace.id)
+    })
+
+    pty.onExit(({ exitCode, signal }) => {
+      this.unexited.delete(pty)
+      exitArrived()
+      if (pane.generation !== generation) return
+      // zsh execs the last command of a `-c` line, so a Ctrl-C kills the pty's own process: as a shell does, 128 + signal.
+      const code = signal ? 128 + signal : exitCode
+      pane.pty = null
+      pane.exitCode = code
+      this.exitListener?.(key, code)
+      this.publishIfChanged()
+    })
+  }
+
+  /**
    * A pane that never spawned shows why in its own content, so a renderer already attached is not left
    * blank. Each retry of the same failure would add the same line again, so the buffer keeps one.
    */
@@ -715,6 +865,18 @@ export class SessionManager {
     this.published = state
     this.publish(state)
   }
+}
+
+/** What `stop` reports for a command it killed: 128 + SIGHUP, what a shell reports for a hung-up child. */
+const KILLED_EXIT_CODE = 129
+
+function allPanes(session: Session): Pane[] {
+  return [...PANES.map((kind) => session.panes[kind]), ...[...session.commands.values()].map(({ pane }) => pane)]
+}
+
+function commandStatus(pane: Pane): CommandStatus {
+  if (pane.pty !== null) return 'running'
+  return pane.exitCode === null ? 'idle' : { exitCode: pane.exitCode }
 }
 
 function isDirectory(path: string): boolean {

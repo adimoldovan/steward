@@ -40,9 +40,16 @@ vi.mock('electron', () => ({
 /** A no-op fake, same shape as `sessions.test.ts`'s: eviction tests only need `kill()` observed. */
 class FakePty implements PtyLike {
   killed = false
+  private exit: ((event: { exitCode: number }) => void) | null = null
   constructor(readonly pid: number) {}
   onData(): void {}
-  onExit(): void {}
+  onExit(cb: (event: { exitCode: number }) => void): void {
+    this.exit = cb
+  }
+  /** Deliver a natural exit. */
+  finish(exitCode = 0): void {
+    this.exit?.({ exitCode })
+  }
   write(): void {}
   writeBinary(): void {}
   resize(): void {}
@@ -52,10 +59,13 @@ class FakePty implements PtyLike {
 }
 
 let recordedPtys: FakePty[]
+/** Each spawn's argv, in the order of `recordedPtys`. */
+let recordedArgs: string[][]
 function fakeSpawn(): SpawnPty {
-  return () => {
+  return (_file, args) => {
     const pty = new FakePty(1000 + recordedPtys.length)
     recordedPtys.push(pty)
+    recordedArgs.push(args)
     return pty
   }
 }
@@ -77,6 +87,7 @@ beforeEach(async () => {
   dialog.showMessageBox.mockReset()
   dialog.showMessageBox.mockResolvedValue({ response: 1 })
   recordedPtys = []
+  recordedArgs = []
   const { registerHandlers } = await import('../../../src/main/ipc.ts')
   // A fake spawn throughout this file, not just the eviction describe block: `defaultSpawn` would
   // otherwise spawn a real pty the moment any test opened a terminal.
@@ -646,5 +657,86 @@ describe('removal', () => {
     expect(asked).toEqual([['a', 'a1']])
     const call = dialog.showMessageBox.mock.calls[0]!
     expect((call[call.length - 1] as { message: string }).message).toBe('Do you want to save the changes you made to x.md?')
+  })
+})
+
+describe('workspace commands', () => {
+  const build = { name: 'build', command: 'make build', shortcut: null }
+
+  function runCommand(workspaceID: unknown, name: unknown): Promise<unknown> {
+    return Promise.resolve(handlers.get('terminals:runCommand')!({}, workspaceID, name))
+  }
+
+  it('runs the text the config holds, opening the session first', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: home, commands: [build] }])
+
+    expect(await runCommand('a', 'build')).toBe('running')
+
+    expect(recordedPtys).toHaveLength(3)
+    expect(recordedArgs[2]!.at(-1)).toBe(`( cd '${home}' && make build )`)
+  })
+
+  it.each([
+    { name: 'an unknown workspace', id: 'zzz', command: 'build' },
+    { name: 'an unknown command', id: 'a', command: 'nope' },
+    { name: 'a payload that is not a string', id: 'a', command: 7 },
+  ])('runs nothing for $name', async ({ id, command }) => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: home, commands: [build] }])
+
+    expect(await runCommand(id, command)).toBe('idle')
+    expect(recordedPtys).toHaveLength(0)
+  })
+
+  // MUTATION: the `terminals:open` fast path testing `isRunning` leaves this red.
+  it('terminals:open respawns dead claude and shell panes while a command still runs', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: home, commands: [build] }])
+    await runCommand('a', 'build')
+    recordedPtys[0]!.finish()
+    recordedPtys[1]!.finish()
+
+    await openWorkspace('a')
+
+    expect(recordedPtys).toHaveLength(5)
+    expect(recordedPtys[2]!.killed).toBe(false)
+  })
+
+  // MUTATION: calling `sessions.open` on every run leaves this red.
+  it('runs a command on a stopped session without respawning claude and the shell', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: home, commands: [build] }])
+    await openWorkspace('a')
+    handlers.get('terminals:stop')!({}, 'a')
+
+    await runCommand('a', 'build')
+
+    expect(recordedPtys).toHaveLength(3)
+  })
+
+  it('runs nothing while the config does not parse', async () => {
+    await writeFile(workspacesFile(), '{ not json')
+
+    expect(await runCommand('a', 'build')).toBe('idle')
+    expect(recordedPtys).toHaveLength(0)
+  })
+
+  // MUTATION: restarting a command pane through `sessions.restart` with the text it ran last leaves this red.
+  it('a ⏎ restart of a finished command runs its edited text', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: home, commands: [build] }])
+    await runCommand('a', 'build')
+    handlers.get('terminals:stop')!({}, 'a')
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: home, commands: [{ ...build, command: 'make all' }] }])
+
+    expect(await handlers.get('terminals:restart')!({}, 'a\u0000cmd:build')).toBe(true)
+
+    expect(recordedArgs.at(-1)!.at(-1)).toBe(`( cd '${home}' && make all )`)
+  })
+
+  it('a config change kills a running command that it removed', async () => {
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: home, commands: [build] }])
+    await runCommand('a', 'build')
+
+    expect((await mutate({ op: 'setCommands', id: 'a', commands: [] })).outcome).toBe('written')
+
+    await vi.waitFor(() => expect(recordedPtys[2]!.killed).toBe(true))
+    expect(recordedPtys[0]!.killed).toBe(false)
   })
 })

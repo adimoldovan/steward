@@ -3,7 +3,6 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   expectPaneText,
-  expectPaneTextUnwrapped,
   launchApp,
   paneText,
   workspaceRow,
@@ -20,8 +19,7 @@ function fixtureWorkspace(workspaces: readonly FixtureWorkspace[]): FixtureWorks
 }
 
 test('Cmd+K lists the workspace commands, filters by typing, runs the highlighted one on Enter, and Escape closes it', async () => {
-  const { window, workspaces, close } = await launchApp()
-  const frontend = fixtureWorkspace(workspaces)
+  const { window, close } = await launchApp()
 
   try {
     await workspaceRow(window, 'frontend').click()
@@ -44,12 +42,10 @@ test('Cmd+K lists the workspace commands, filters by typing, runs the highlighte
     await field.press('Enter')
 
     await expect(palette).toBeHidden()
-    // The exact composed line: a cd-scoped subshell, typed into the pty rather than
-    // spawned — proof the palette wrote what `commandLine.ts` builds, not just something that runs.
-    // Unwrapped: the fixture's temp-dir path routinely runs past the pane's column width, and xterm
-    // hard-wraps mid-path rather than reflowing, so a plain `expectPaneText` needle can never match.
-    await expectPaneTextUnwrapped(window, 'shell', `( cd '${frontend.path}' && echo PALETTE-MARKER )`)
-    await expectPaneText(window, 'shell', 'PALETTE-MARKER')
+    // The command ran in its own tab, not in the shell.
+    await expect(window.getByRole('tab', { name: 'Print Marker' })).toHaveAttribute('aria-selected', 'true')
+    await expectPaneText(window, 'command', 'PALETTE-MARKER')
+    await expect(window.getByRole('tab', { name: 'Print Marker' })).toHaveAttribute('data-status', 'succeeded')
 
     // Cmd+K opens again, and a second press closes it without activating anything.
     await window.keyboard.press('Meta+K')

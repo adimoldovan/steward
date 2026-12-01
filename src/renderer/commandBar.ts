@@ -1,11 +1,14 @@
 import { display as displayShortcut, parsedShortcut } from '../shared/commandShortcut.ts'
+import type { CommandStatus } from '../shared/session.ts'
 import type { WorkspaceCommand } from '../shared/workspace.ts'
 import { copyToClipboard } from './clipboard.ts'
 import { h, onlyMouse, type View } from './dom.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
 
 export interface CommandBarOptions {
-  /** Runs a command — a button click. */
+  /** Shows a tab's terminal: `null` for the shell, else the command's own pane. */
+  readonly onSelect: (command: WorkspaceCommand | null) => void
+  /** Runs a command in its own pane. */
   readonly onRun: (command: WorkspaceCommand) => void
   /**
    * Opens the workspace settings prompt. Null while the config is unparseable, disabling the "+"
@@ -22,24 +25,41 @@ function helpText(command: WorkspaceCommand): string {
   return shortcut === null ? command.command : `${command.command} (${displayShortcut(shortcut)})`
 }
 
+type StatusName = 'idle' | 'running' | 'succeeded' | 'failed'
+
+function statusName(status: CommandStatus): StatusName {
+  if (typeof status === 'string') return status
+  return status.exitCode === 0 ? 'succeeded' : 'failed'
+}
+
+const STATUS_TEXT: Record<StatusName, string> = {
+  idle: 'Not run',
+  running: 'Running',
+  succeeded: 'Finished',
+  failed: 'Failed',
+}
+
 /**
- * The command bar: one button per workspace command, in order, in a horizontally
- * scrolling strip so a long list never pushes the trailing "+" out of reach, plus the empty state.
- * Mounted as a fixed-height header inside the shell side of the two-pane splitter rather
- * than as its own pane: `SplitterView` takes exactly two children.
+ * The tabs above the shell: `zsh`, then one per workspace command, in order, in a horizontally
+ * scrolling strip so a long list never pushes the trailing "+" out of reach. A command tab's dot is
+ * its last run. Clicking a command that never ran, or the tab already shown, runs it; any other
+ * click only shows it.
  */
 export class CommandBarView implements View {
   readonly el: HTMLElement
   private readonly stripEl: HTMLElement
   private readonly addButtonEl: HTMLButtonElement
   private onOpenSettings: (() => void) | null
+  private commands: readonly WorkspaceCommand[] = []
+  private readonly statuses = new Map<string, CommandStatus>()
+  private selected: string | null = null
 
   constructor(
     commands: readonly WorkspaceCommand[],
     private readonly options: CommandBarOptions,
   ) {
     this.onOpenSettings = options.onOpenSettings
-    this.stripEl = h('div', { class: 'command-bar__strip', role: 'group', 'aria-label': 'Commands' })
+    this.stripEl = h('div', { class: 'command-bar__strip', role: 'tablist', 'aria-label': 'Terminals' })
     const scrollEl = h('div', { class: 'command-bar__scroll' }, this.stripEl)
     this.addButtonEl = h(
       'button',
@@ -57,6 +77,11 @@ export class CommandBarView implements View {
     this.update(commands)
   }
 
+  /** The tab shown: `null` for the shell. */
+  get selectedCommand(): string | null {
+    return this.selected
+  }
+
   /** Rebuilds the strip from `commands` — the constructor's own first render, and
    * `WorkspacePanesView.show()`'s re-render for a workspace whose commands changed underneath an
    * unchanged id. Passing `onOpenSettings` also refreshes the "+"'s handler and disabled state,
@@ -66,24 +91,80 @@ export class CommandBarView implements View {
       this.onOpenSettings = onOpenSettings
       this.addButtonEl.disabled = onOpenSettings === null
     }
-    if (commands.length === 0) {
-      this.stripEl.replaceChildren(h('div', { class: 'command-bar__empty' }, 'No commands — add one with +'))
-      return
-    }
-    this.stripEl.replaceChildren(...commands.map((command) => this.commandButton(command)))
+    // A hand-edited config can repeat a name; main runs the first, so only the first gets a tab.
+    const names = new Set<string>()
+    this.commands = commands.filter((command) => !names.has(command.name) && names.add(command.name))
+    // A command removed and added back is a new one: main forgot its pane.
+    for (const name of [...this.statuses.keys()]) if (!names.has(name)) this.statuses.delete(name)
+    this.render()
   }
 
-  private commandButton(command: WorkspaceCommand): HTMLElement {
+  status(name: string): CommandStatus {
+    return this.statuses.get(name) ?? 'idle'
+  }
+
+  select(name: string | null): void {
+    this.selected = name
+    this.render()
+  }
+
+  /** Ignored for a name the strip does not list: a late exit must not outlive the command's removal. */
+  setStatus(name: string, status: CommandStatus): void {
+    if (!this.commands.some((command) => command.name === name)) return
+    this.statuses.set(name, status)
+    this.render()
+  }
+
+  private render(): void {
+    const shellTab = this.tab('zsh', this.selected === null, () => this.options.onSelect(null), {
+      title: 'Shell',
+      icon: h('span', { class: 'command-bar__icon codicon codicon-terminal', 'aria-hidden': 'true' }),
+    })
+    const tail =
+      this.commands.length === 0
+        ? [h('div', { class: 'command-bar__empty' }, 'No commands — add one with +')]
+        : this.commands.map((command) => this.commandTab(command))
+    this.stripEl.replaceChildren(shellTab, ...tail)
+  }
+
+  private commandTab(command: WorkspaceCommand): HTMLElement {
+    const status = statusName(this.statuses.get(command.name) ?? 'idle')
+    const isSelected = this.selected === command.name
+    const onClick = (): void => {
+      if (status === 'idle' || (isSelected && status !== 'running')) this.options.onRun(command)
+      else this.options.onSelect(command)
+    }
+    const el = this.tab(command.name, isSelected, onClick, {
+      title: helpText(command),
+      icon: h('span', {
+        class: `command-bar__status command-bar__status--${status}${status === 'idle' ? ' codicon codicon-play' : ''}`,
+        'aria-hidden': 'true',
+      }),
+    })
+    el.dataset['status'] = status
+    el.setAttribute('aria-description', STATUS_TEXT[status])
+    el.addEventListener('contextmenu', onlyMouse((event) => this.openCopyMenu(event, command)))
+    return el
+  }
+
+  private tab(
+    label: string,
+    selected: boolean,
+    onClick: () => void,
+    { title, icon }: { title: string; icon: HTMLElement },
+  ): HTMLElement {
     return h(
       'button',
       {
         class: 'command-bar__command',
         type: 'button',
-        title: helpText(command),
-        onClick: onlyMouse(() => this.options.onRun(command)),
-        onContextmenu: onlyMouse((event) => this.openCopyMenu(event, command)),
+        role: 'tab',
+        'aria-selected': String(selected),
+        title,
+        onClick: onlyMouse(onClick),
       },
-      command.name,
+      icon,
+      h('span', {}, label),
     )
   }
 

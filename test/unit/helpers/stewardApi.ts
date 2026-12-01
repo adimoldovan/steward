@@ -94,6 +94,8 @@ export function stubStewardApi(overrides: StewardApiOverrides = {}): StewardApi 
       typed: () => {},
       resize: () => {},
       restart: () => Promise.resolve(true),
+      runCommand: () => Promise.resolve('running'),
+      commandStatuses: () => Promise.resolve({}),
       setForeground: () => {},
       stop: () => {},
       onData: () => () => {},

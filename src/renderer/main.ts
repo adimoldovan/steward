@@ -360,6 +360,7 @@ function openPalette(): void {
   closeSwitcher?.()
   closePalette = openCommandPalette(selectedWorkspace, {
     onOpenFile: (path) => columns.viewer.openPinned(path),
+    onRunCommand: (command) => panes.runCommand(command),
     onClose: () => {
       closePalette = null
     },
@@ -406,4 +407,4 @@ document.addEventListener(
 
 // One document-capture listener for every workspace command's keyboard shortcut,
 // bound the same way as ⌘K above.
-bindCommandShortcuts(() => selectedWorkspace)
+bindCommandShortcuts(() => selectedWorkspace, (command) => panes.runCommand(command))

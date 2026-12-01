@@ -15,7 +15,10 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { PaneKind } from '../../src/shared/session.ts'
+import type { PaneKind as SessionPaneKind } from '../../src/shared/session.ts'
+
+/** `command` is the workspace command pane on show, mounted after the hidden shell. */
+type PaneKind = SessionPaneKind | 'command'
 import type { WorkspaceCommand } from '../../src/shared/workspace.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -555,7 +558,7 @@ export function workspaceRow(window: Page, name: string): Locator {
 }
 
 export function pane(window: Page, kind: PaneKind): Locator {
-  return window.locator('.terminal-pane').nth(kind === 'claude' ? 0 : 1)
+  return window.locator('.terminal-pane').nth(kind === 'claude' ? 0 : kind === 'shell' ? 1 : 2)
 }
 
 /**

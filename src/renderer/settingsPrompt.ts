@@ -148,9 +148,12 @@ function shortcutFieldMessage(state: ShortcutFieldState): string | null {
   }
 }
 
-/** Enabled only when both required fields have real content and any shortcut typed is usable. */
-function canCommitCommand(name: string, command: string, state: ShortcutFieldState): boolean {
-  if (name.trim() === '' || command.trim() === '') return false
+/**
+ * Enabled only when both required fields have real content, the name is no other command's, and any
+ * shortcut typed is usable. A name is a command's pane and status (`commandKey`), so two cannot share one.
+ */
+function canCommitCommand(name: string, command: string, state: ShortcutFieldState, takenNames: ReadonlySet<string>): boolean {
+  if (name.trim() === '' || command.trim() === '' || takenNames.has(name.trim())) return false
   return state.kind === 'empty' || state.kind === 'valid'
 }
 
@@ -396,10 +399,11 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
     const existing = target === 'add' ? null : (commands[target] ?? null)
     const excludeIndex = target === 'add' ? null : target
     const taken = shortcutDisplays(commands, excludeIndex)
+    const takenNames = new Set(commands.filter((_, index) => index !== excludeIndex).map((command) => command.name))
 
     const saveEdit = (): void => {
       const state = classifyShortcutField(shortcutInput.value, taken)
-      if (!canCommitCommand(nameInput.value, commandInput.value, state)) return
+      if (!canCommitCommand(nameInput.value, commandInput.value, state, takenNames)) return
       const built = buildCommand(nameInput.value, commandInput.value, shortcutInput.value)
       commands = commitCommand(commands, target, built)
       editTarget = null
@@ -414,8 +418,9 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
     }
     const refresh = (): void => {
       const state = classifyShortcutField(shortcutInput.value, taken)
-      errorEl.textContent = shortcutFieldMessage(state) ?? ''
-      saveButton.disabled = !canCommitCommand(nameInput.value, commandInput.value, state)
+      const nameTaken = takenNames.has(nameInput.value.trim())
+      errorEl.textContent = nameTaken ? 'Another command has this name' : (shortcutFieldMessage(state) ?? '')
+      saveButton.disabled = !canCommitCommand(nameInput.value, commandInput.value, state, takenNames)
     }
 
     const nameInput = h('input', {

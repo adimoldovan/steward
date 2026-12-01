@@ -1,7 +1,6 @@
 import { isBareCommand, parsedShortcut, type CommandShortcut } from '../shared/commandShortcut.ts'
-import { commandList, type Workspace } from '../shared/workspace.ts'
+import { commandList, type Workspace, type WorkspaceCommand } from '../shared/workspace.ts'
 import { isOverlayOpen } from './overlay.ts'
-import { runWorkspaceCommand } from './workspaceCommand.ts'
 
 /**
  * The base character a physical key produces, ignoring Shift — `event.key` does not (Shift+9 is
@@ -49,7 +48,10 @@ export function isBareCommandKeydown(event: KeyboardEvent, key: string): boolean
  * lifetime, with no per-workspace-switch teardown to get wrong — kept for
  * symmetry with the `disposers` pattern elsewhere, not because anything calls it.
  */
-export function bindCommandShortcuts(getWorkspace: () => Workspace | null): () => void {
+export function bindCommandShortcuts(
+  getWorkspace: () => Workspace | null,
+  run: (command: WorkspaceCommand) => void,
+): () => void {
   const onKeydown = (event: KeyboardEvent): void => {
     if (isOverlayOpen()) return
     const workspace = getWorkspace()
@@ -58,7 +60,7 @@ export function bindCommandShortcuts(getWorkspace: () => Workspace | null): () =
       const shortcut = parsedShortcut(command)
       if (shortcut !== null && matches(shortcut, event)) {
         event.preventDefault()
-        runWorkspaceCommand(workspace, command)
+        run(command)
         return
       }
     }

@@ -395,6 +395,29 @@ describe('settings prompt Commands section', () => {
     expect(saveDisabled()).toBe(false)
   })
 
+  // MUTATION: dropping the `takenNames` test from `canCommitCommand` leaves this red.
+  it('keeps Save disabled for a name another command has', () => {
+    open([{ name: 'build', command: 'make build', shortcut: null }])
+    openAddEditor()
+
+    setValue(field('Name'), 'build ')
+    setValue(field('Command'), 'make all')
+    expect(saveDisabled()).toBe(true)
+    expect(document.querySelector('.settings-prompt__command-error')?.textContent).toBe('Another command has this name')
+    setValue(field('Name'), 'all')
+    expect(saveDisabled()).toBe(false)
+  })
+
+  // MUTATION: building `takenNames` without excluding the edited index leaves this red.
+  it('lets an edit keep the command\'s own name', () => {
+    open([{ name: 'build', command: 'make build', shortcut: null }])
+    editCommandAt(0)
+
+    setValue(field('Command'), 'make all')
+
+    expect(saveDisabled()).toBe(false)
+  })
+
   // The Escape key, bound to the editor's own fields; the Cancel button has its own test above.
   // MUTATION: turning the editor's own Escape into `saveEdit()` leaves this red.
   it('discards an in-progress add on the editor\'s own Escape, without closing the whole prompt', () => {

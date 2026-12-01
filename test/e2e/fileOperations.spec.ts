@@ -41,7 +41,7 @@ test('New File… from the tree background creates the file and opens it in the 
     await field.press('Enter')
 
     await expect(fileRow(window, '/created.txt')).toBeVisible()
-    await expect(window.getByRole('tablist').getByRole('tab', { name: 'created.txt' })).toBeVisible()
+    await expect(window.getByRole('tablist', { name: 'Open files' }).getByRole('tab', { name: 'created.txt' })).toBeVisible()
     expect(readFileSync(join(workspace.path, 'created.txt'), 'utf8')).toBe('')
   } finally {
     await close()
@@ -58,7 +58,7 @@ test('Rename… moves the file on disk, updates the row, and closes its open tab
     const row = fileRow(window, '/before.txt')
     await expect(row).toBeVisible()
     await row.getByText('before.txt', { exact: true }).click()
-    await expect(window.getByRole('tablist').getByRole('tab', { name: 'before.txt' })).toBeVisible()
+    await expect(window.getByRole('tablist', { name: 'Open files' }).getByRole('tab', { name: 'before.txt' })).toBeVisible()
 
     await row.click({ button: 'right' })
     await window.getByRole('menuitem', { name: 'Rename…' }).click()
@@ -70,7 +70,7 @@ test('Rename… moves the file on disk, updates the row, and closes its open tab
     await expect(fileRow(window, '/after.txt')).toBeVisible()
     await expect(fileRow(window, '/before.txt')).toHaveCount(0)
     // The old tab closed rather than following the file to its new path — the reader reopens it.
-    await expect(window.getByRole('tablist').getByRole('tab')).toHaveCount(0)
+    await expect(window.getByRole('tablist', { name: 'Open files' }).getByRole('tab')).toHaveCount(0)
     expect(readFileSync(join(workspace.path, 'after.txt'), 'utf8')).toBe('hello')
   } finally {
     await close()

@@ -14,9 +14,8 @@ export function commandRoot(remoteCommand: string | null, cwd: string): string {
 }
 
 /**
- * `( cd '<root>' && <command> )` — the line typed into the shell pane's already-running pty, never
- * spawned as its own process. The subshell keeps the `cd` from leaking into the interactive shell's
- * cwd. Ported from `TerminalController.rootedCommand` (`TerminalController.swift:273-278`).
+ * `( cd '<root>' && <command> )` — the line a workspace command's own pty runs (`commandPaneLine`).
+ * Ported from `TerminalController.rootedCommand` (`TerminalController.swift:273-278`).
  */
 export function rootedCommand(command: string, root: string): string {
   return `( cd ${singleQuoted(root)} && ${command} )`

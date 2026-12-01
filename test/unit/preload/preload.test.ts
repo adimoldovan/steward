@@ -131,6 +131,8 @@ const invokeCases: ReadonlyArray<[string, string, () => unknown]> = [
   ['terminals.state', 'terminals:state', () => api.terminals.state()],
   ['terminals.attach', 'terminals:attach', () => api.terminals.attach('key')],
   ['terminals.restart', 'terminals:restart', () => api.terminals.restart('key')],
+  ['terminals.runCommand', 'terminals:runCommand', () => api.terminals.runCommand('w', 'build')],
+  ['terminals.commandStatuses', 'terminals:commandStatuses', () => api.terminals.commandStatuses('w')],
   ['files.list', 'files:list', () => api.files.list('w', '/')],
   ['files.read', 'files:read', () => api.files.read('w', '/a')],
   ['files.pathKind', 'files:pathKind', () => api.files.pathKind('w', '/a')],

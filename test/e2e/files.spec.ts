@@ -39,7 +39,7 @@ function treeRow(window: Page, path: string): Locator {
 }
 
 function tabs(window: Page): Locator {
-  return window.getByRole('tablist').getByRole('tab')
+  return window.getByRole('tablist', { name: 'Open files' }).getByRole('tab')
 }
 
 function dirtyDot(window: Page): Locator {

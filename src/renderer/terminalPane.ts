@@ -65,6 +65,8 @@ export class TerminalPaneView implements View {
      *  reports and xterm's replies to device queries, none of which is typing. `data` is the key's
      *  text, and empty for a paste or a composition. */
     private readonly onTyped: (data: string) => void = () => {},
+    /** A ⏎ in the dead pane respawned it. */
+    private readonly onRestarted: () => void = () => {},
   ) {
     this.el = h('div', { class: 'terminal-pane' })
     this.term = new Terminal({
@@ -303,6 +305,7 @@ export class TerminalPaneView implements View {
       return
     }
     this.exited = false
+    this.onRestarted()
     this.fitNow()
   }
 

@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { openCommandPalette } from '../../../src/renderer/commandPalette.ts'
+import { openCommandPalette, type CommandPaletteOptions } from '../../../src/renderer/commandPalette.ts'
 import type { PaletteFileMatch } from '../../../src/shared/commandPalette.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import { getByRole, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
-import { sessionKey } from '../../../src/shared/session.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
 function tick(): Promise<void> {
@@ -42,7 +41,8 @@ function command(name: string, body: string, shortcut: string | null = null): Wo
 }
 
 interface Harness {
-  writes: Array<{ key: string; data: string }>
+  /** The name of every command the palette ran, in order. */
+  runs: string[]
   /** Every `workspaceID` `files.enumerate` was called with, in order. */
   enumerateCalls: string[]
   files: PaletteFileMatch[]
@@ -51,11 +51,8 @@ interface Harness {
 let harness: Harness
 
 function stubApi(): StewardApi {
-  harness = { writes: [], enumerateCalls: [], files: [] }
+  harness = { runs: [], enumerateCalls: [], files: [] }
   return stubStewardApi({
-    terminals: {
-      write: (key, data) => harness.writes.push({ key, data }),
-    },
     files: {
       enumerate: (workspaceID) => {
         harness.enumerateCalls.push(workspaceID)
@@ -63,6 +60,15 @@ function stubApi(): StewardApi {
       },
     },
   })
+}
+
+function opts(overrides: Partial<CommandPaletteOptions> = {}): CommandPaletteOptions {
+  return {
+    onOpenFile: () => {},
+    onClose: () => {},
+    onRunCommand: (command) => harness.runs.push(command.name),
+    ...overrides,
+  }
 }
 
 function rowTitles(): string[] {
@@ -105,7 +111,7 @@ describe('openCommandPalette', () => {
     harness.files = [{ path: '/repo/Main.swift', relativePath: 'Main.swift' }]
     const ws = workspace({ commands: [command('test', 'swift test'), command('build', 'make build')] })
 
-    openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
+    openCommandPalette(ws, opts())
     await tick()
 
     expect(headers()).toEqual(['Commands'])
@@ -121,7 +127,7 @@ describe('openCommandPalette', () => {
     ]
     const ws = workspace({ commands: [command('build', 'make build')] })
 
-    openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
+    openCommandPalette(ws, opts())
     await tick()
 
     type('m')
@@ -139,7 +145,7 @@ describe('openCommandPalette', () => {
     harness.files = [{ path: '/repo/build.sh', relativePath: 'build.sh' }]
     const ws = workspace({ commands: [command('build', 'make build')] })
 
-    openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
+    openCommandPalette(ws, opts())
     await tick()
     type('build')
     await tick()
@@ -152,7 +158,7 @@ describe('openCommandPalette', () => {
     vi.stubGlobal('steward', stubApi())
     const ws = workspace({ commands: [command('a', 'echo a'), command('b', 'echo b')] })
 
-    openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
+    openCommandPalette(ws, opts())
     await tick()
 
     press('ArrowUp')
@@ -172,7 +178,7 @@ describe('openCommandPalette', () => {
     vi.stubGlobal('steward', stubApi())
     const ws = workspace({ commands: [command('a', 'echo a'), command('b', 'echo b')] })
 
-    openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
+    openCommandPalette(ws, opts())
     await tick()
     const before = paletteRows()
     expect(selectedIndex()).toBe(0)
@@ -186,14 +192,14 @@ describe('openCommandPalette', () => {
 
     // The point of hover-to-select, not just hover-to-highlight: Enter must run the hovered row.
     press('Enter')
-    expect(harness.writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: '( cd \'/Users/me/code/steward\' && echo b )\n' }])
+    expect(harness.runs).toEqual(['b'])
   })
 
   it('resets the highlight to row 0 on every keystroke, not just when the palette opens', async () => {
     vi.stubGlobal('steward', stubApi())
     const ws = workspace({ commands: [command('alpha', 'echo a'), command('beta', 'echo b')] })
 
-    openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
+    openCommandPalette(ws, opts())
     await tick()
 
     press('ArrowDown')
@@ -206,35 +212,18 @@ describe('openCommandPalette', () => {
     expect(selectedIndex()).toBe(0)
   })
 
-  it('runs the highlighted command in the shell pane as a cd-scoped line, then closes', async () => {
+  it('runs the highlighted command, then closes', async () => {
     vi.stubGlobal('steward', stubApi())
-    const ws = workspace({ id: 'ws-9', path: "/Users/me/o'brien", commands: [command('build', 'make build')] })
+    const ws = workspace({ commands: [command('build', 'make build')] })
     const onClose = vi.fn()
 
-    openCommandPalette(ws, { onOpenFile: () => {}, onClose })
+    openCommandPalette(ws, opts({ onClose }))
     await tick()
     press('Enter')
 
-    expect(harness.writes).toEqual([
-      { key: sessionKey('ws-9', 'shell'), data: "( cd '/Users/me/o'\\''brien' && make build )\n" },
-    ])
+    expect(harness.runs).toEqual(['build'])
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).toBeNull()
-  })
-
-  it('routes a remote workspace command to its translated VM root', async () => {
-    vi.stubGlobal('steward', stubApi())
-    const ws = workspace({
-      remoteCommand: 'orb -m dev-vm',
-      path: '/Users/me/OrbStack/dev-vm/srv/app',
-      commands: [command('build', 'make build')],
-    })
-
-    openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
-    await tick()
-    press('Enter')
-
-    expect(harness.writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: "( cd '/srv/app' && make build )\n" }])
   })
 
   it('opens and pins the highlighted file, the same as the browser double-click, then closes', async () => {
@@ -244,7 +233,7 @@ describe('openCommandPalette', () => {
     const onOpenFile = vi.fn()
     const onClose = vi.fn()
 
-    openCommandPalette(ws, { onOpenFile, onClose })
+    openCommandPalette(ws, opts({ onOpenFile, onClose }))
     await tick()
     type('notes')
     await tick()
@@ -260,14 +249,14 @@ describe('openCommandPalette', () => {
     const onOpenFile = vi.fn()
     const onClose = vi.fn()
 
-    openCommandPalette(ws, { onOpenFile, onClose })
+    openCommandPalette(ws, opts({ onOpenFile, onClose }))
     await tick()
     type('nothing matches this')
     await tick()
     press('Enter')
 
     expect(onOpenFile).not.toHaveBeenCalled()
-    expect(harness.writes).toEqual([])
+    expect(harness.runs).toEqual([])
     expect(onClose).not.toHaveBeenCalled()
     expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).not.toBeNull()
   })
@@ -275,14 +264,14 @@ describe('openCommandPalette', () => {
   it('closes on Escape and on an outside click, telling its owner each time', async () => {
     vi.stubGlobal('steward', stubApi())
     const onClose = vi.fn()
-    openCommandPalette(workspace({ commands: [] }), { onOpenFile: () => {}, onClose })
+    openCommandPalette(workspace({ commands: [] }), opts({ onClose }))
     await tick()
 
     press('Escape')
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).toBeNull()
 
-    openCommandPalette(workspace({ commands: [] }), { onOpenFile: () => {}, onClose })
+    openCommandPalette(workspace({ commands: [] }), opts({ onClose }))
     await tick()
     getByRole(document, 'dialog', { name: 'Command Palette' }).dispatchEvent(new Event('mousedown', { bubbles: true }))
     expect(onClose).toHaveBeenCalledTimes(2)
@@ -294,7 +283,7 @@ describe('openCommandPalette', () => {
   it('closes on Escape even after focus has left the search field', async () => {
     vi.stubGlobal('steward', stubApi())
     const onClose = vi.fn()
-    openCommandPalette(workspace({ commands: [] }), { onOpenFile: () => {}, onClose })
+    openCommandPalette(workspace({ commands: [] }), opts({ onClose }))
     await tick()
     field().blur()
 
@@ -308,7 +297,7 @@ describe('openCommandPalette', () => {
     vi.stubGlobal('steward', stubApi())
     const ws = workspace({ commands: [command('build', 'make build', 'cmd+shift+b')] })
 
-    openCommandPalette(ws, { onOpenFile: () => {}, onClose: () => {} })
+    openCommandPalette(ws, opts())
     await tick()
 
     expect(queryByText(getByRole(document, 'option', { name: 'build' }), '⇧⌘B')).not.toBeNull()
@@ -317,7 +306,7 @@ describe('openCommandPalette', () => {
   it('the returned closer is idempotent and callable directly, as the ⌘K toggle uses it', async () => {
     vi.stubGlobal('steward', stubApi())
     const onClose = vi.fn()
-    const close = openCommandPalette(workspace({ commands: [] }), { onOpenFile: () => {}, onClose })
+    const close = openCommandPalette(workspace({ commands: [] }), opts({ onClose }))
     await tick()
 
     close()

@@ -4,7 +4,6 @@ import { iconClasses } from '../shared/fileTree.ts'
 import { commandList, type Workspace, type WorkspaceCommand } from '../shared/workspace.ts'
 import { h } from './dom.ts'
 import { mountOverlay } from './overlay.ts'
-import { runWorkspaceCommand } from './workspaceCommand.ts'
 
 /** Matches `resultsHeight`'s cap in `CommandPaletteView.swift` (`maxResultsHeight`). */
 const MAX_RESULTS_HEIGHT_PX = 360
@@ -15,6 +14,8 @@ type Row = { kind: 'command'; command: WorkspaceCommand } | { kind: 'file'; file
 export interface CommandPaletteOptions {
   /** Open and pin a file — the same path as the file browser's double-click. */
   readonly onOpenFile: (path: string) => void
+  /** Run a workspace command in its own tab — `WorkspacePanesView.runCommand`. */
+  readonly onRunCommand: (command: WorkspaceCommand) => void
   /** Fires once, however the palette closed (Escape, an outside click, activating a row, or the
    * ⌘K toggle's own close call) — the caller's cue to forget its handle. */
   readonly onClose: () => void
@@ -49,7 +50,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
   const currentResults = (): PaletteResults => paletteResults(query, commandList(workspace), files)
 
   const activate = (row: Row): void => {
-    if (row.kind === 'command') runWorkspaceCommand(workspace, row.command)
+    if (row.kind === 'command') options.onRunCommand(row.command)
     else options.onOpenFile(row.file.path)
     close()
   }

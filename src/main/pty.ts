@@ -4,7 +4,8 @@ import type { spawn as ptySpawn } from 'node-pty'
 export interface PtyLike {
   readonly pid: number
   onData(cb: (data: string) => void): void
-  onExit(cb: (event: { exitCode: number }) => void): void
+  /** node-pty reports a death by signal as `exitCode` 0 plus the `signal`. */
+  onExit(cb: (event: { exitCode: number; signal?: number }) => void): void
   write(data: string): void
   /** Writes `data` as one byte per char code rather than as utf-8 text. */
   writeBinary(data: string): void

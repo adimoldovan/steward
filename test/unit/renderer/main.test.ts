@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { getByLabel, getByRole, queryAllByRole, queryByLabel, queryByRole } from '../helpers/query.ts'
-import { sessionKey } from '../../../src/shared/session.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
 /**
@@ -37,7 +36,8 @@ function workspace(commands: WorkspaceCommand[]): Workspace {
 }
 
 interface Harness {
-  writes: Array<{ key: string; data: string }>
+  /** Every workspace command run, as workspace id and command name. */
+  runs: Array<{ workspaceID: string; name: string }>
   /** Every id `workspaces.activated` was called with — auto-pull's selection trigger. */
   activated: string[]
   /** How many times Home's Add Workspace button asked main for the folder picker. */
@@ -64,7 +64,7 @@ interface Harness {
 let harness: Harness
 
 function stubApi(ws: Workspace): StewardApi {
-  harness = { writes: [], activated: [], adds: 0, menu: new Map(), claudeCommands: [], startCommands: [], lifecycle: {}, configChanged: [] }
+  harness = { runs: [], activated: [], adds: 0, menu: new Map(), claudeCommands: [], startCommands: [], lifecycle: {}, configChanged: [] }
   return stubStewardApi({
     workspaces: {
       read: () => Promise.resolve({ ok: true as const, workspaces: [ws] }),
@@ -100,7 +100,10 @@ function stubApi(ws: Workspace): StewardApi {
       },
     },
     terminals: {
-      write: (key, data) => harness.writes.push({ key, data }),
+      runCommand: (workspaceID, name) => {
+        harness.runs.push({ workspaceID, name })
+        return Promise.resolve('running')
+      },
     },
     lifecycle: {
       onDirtyDocuments: (cb) => ((harness.lifecycle.dirtyDocuments = cb), () => {}),
@@ -217,7 +220,7 @@ describe('main.ts wiring', () => {
 
     press({ key: 'K', code: 'KeyK', metaKey: true, shiftKey: true })
 
-    expect(harness.writes).toEqual([{ key: sessionKey('ws-1', 'shell'), data: "( cd '/code/steward' && echo shiftcmdk )\n" }])
+    expect(harness.runs).toEqual([{ workspaceID: 'ws-1', name: 'shiftcmdk' }])
     expect(palettes()).toHaveLength(0)
   }, 20_000)
 

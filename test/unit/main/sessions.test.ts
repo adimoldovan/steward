@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { markLaunched, seedSpace } from '../../../src/main/claudeSpaces.ts'
-import { claudeCommandLine, isLocalHandover, SessionManager, shellCommandLine } from '../../../src/main/sessions.ts'
+import { claudeCommandLine, commandPaneLine, isLocalHandover, SessionManager, shellCommandLine } from '../../../src/main/sessions.ts'
 import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
 import { MODE_RESET } from '../../../src/main/terminalModes.ts'
 import { encodeProjectPath } from '../../../src/shared/claudeCommand.ts'
-import { sessionKey } from '../../../src/shared/session.ts'
+import { commandKey, sessionKey } from '../../../src/shared/session.ts'
 import type { TerminalState } from '../../../src/shared/session.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 
@@ -20,7 +20,7 @@ class FakePty implements PtyLike {
   readonly resizes: Array<{ cols: number; rows: number }> = []
   killed = false
   private data: ((data: string) => void) | null = null
-  private exit: ((event: { exitCode: number }) => void) | null = null
+  private exit: ((event: { exitCode: number; signal?: number }) => void) | null = null
 
   constructor(readonly pid: number) {}
 
@@ -28,7 +28,7 @@ class FakePty implements PtyLike {
     this.data = cb
   }
 
-  onExit(cb: (event: { exitCode: number }) => void): void {
+  onExit(cb: (event: { exitCode: number; signal?: number }) => void): void {
     this.exit = cb
   }
 
@@ -54,8 +54,8 @@ class FakePty implements PtyLike {
   }
 
   /** Deliver a natural exit. */
-  finish(exitCode = 0): void {
-    this.exit?.({ exitCode })
+  finish(exitCode = 0, signal?: number): void {
+    this.exit?.(signal === undefined ? { exitCode } : { exitCode, signal })
   }
 }
 
@@ -1514,6 +1514,148 @@ describe('seeding a prompt', () => {
     manager.open(workspace(), [])
     claudePty(recorded).emit(`% ${READY}`)
     expect(claudePty(recorded).writes).toEqual(['claude\n'])
+  })
+})
+
+describe('workspace commands', () => {
+  it('cds to the workspace root after the profile, and runs a remote command in a VM login shell', () => {
+    expect(commandPaneLine(workspace(), "/Users/me/o'brien", 'make build')).toBe(
+      "( cd '/Users/me/o'\\''brien' && make build )",
+    )
+    // The line as the VM's `sh -c` receives it, once the local shell has taken the outer quotes off.
+    const line = commandPaneLine(workspace({ remoteCommand: 'orb -m dev-vm' }), '/Users/me/OrbStack/dev-vm/srv/app', "echo 'hi'")
+    const vmScript = execFileSync('/bin/sh', ['-c', line.replace(/^orb -m dev-vm/, "printf '%s\\n'")], { encoding: 'utf8' })
+    expect(vmScript).toBe(
+      'sh\n-c\n' + String.raw`cd '/srv/app' && exec "${'$'}{SHELL:-/bin/sh}" -lc '( cd '\''/srv/app'\'' && echo '\''hi'\'' )'` + '\n',
+    )
+  })
+
+  it('runs a command in its own pty as one shell line, and reports how it ended', () => {
+    const recorded = spawns()
+    const exits: Array<[string, number]> = []
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.onExit((key, code) => exits.push([key, code]))
+    manager.open(workspace(), [])
+
+    expect(manager.commandStatuses('a')).toEqual({})
+    expect(manager.runCommand('a', 'build', 'make build')).toBe('running')
+    expect(recorded.calls[2]?.args).toEqual(['-l', '-i', '-c', `( cd '${temp}' && make build )`])
+    expect(manager.commandStatuses('a')).toEqual({ build: 'running' })
+
+    recorded.ptys[2]!.finish(2)
+
+    expect(exits).toEqual([[commandKey('a', 'build'), 2]])
+    expect(manager.commandStatuses('a')).toEqual({ build: { exitCode: 2 } })
+  })
+
+  // MUTATION: reading only `exitCode` leaves this red — a Ctrl-C would turn the tab green.
+  it('reports a command killed by a signal as 128 + the signal', () => {
+    const recorded = spawns()
+    const exits: Array<[string, number]> = []
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.onExit((key, code) => exits.push([key, code]))
+    manager.open(workspace(), [])
+    manager.runCommand('a', 'watch', 'make watch')
+
+    recorded.ptys[2]!.finish(0, 2)
+
+    expect(exits).toEqual([[commandKey('a', 'watch'), 130]])
+    expect(manager.commandStatuses('a')).toEqual({ watch: { exitCode: 130 } })
+  })
+
+  // MUTATION: dropping the `entry.pane.pty === null` test leaves this red — a second click would kill a build half done.
+  it('does not start a second run while one runs, and runs the new text next time', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    manager.runCommand('a', 'build', 'make build')
+
+    manager.runCommand('a', 'build', 'make build')
+    expect(recorded.calls).toHaveLength(3)
+    expect(recorded.ptys[2]!.killed).toBe(false)
+
+    recorded.ptys[2]!.finish(0)
+    manager.runCommand('a', 'build', 'make all')
+    expect(recorded.calls[3]?.args.at(-1)).toBe(`( cd '${temp}' && make all )`)
+  })
+
+  it('counts a running command as a live process', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    manager.runCommand('a', 'build', 'make build')
+    recorded.ptys[0]!.finish()
+    recorded.ptys[1]!.finish()
+    expect(manager.isRunning('a')).toBe(true)
+
+    recorded.ptys[2]!.finish(1)
+    expect(manager.isRunning('a')).toBe(false)
+  })
+
+  // MUTATION: `open` testing `isRunning` instead of `hasLivePanes` leaves this red.
+  it('respawns dead claude and shell panes on open while a command still runs', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    manager.runCommand('a', 'dev', 'npm run dev')
+    recorded.ptys[0]!.finish()
+    recorded.ptys[1]!.finish()
+
+    manager.open(workspace(), [])
+
+    expect(recorded.calls).toHaveLength(5)
+    expect(recorded.ptys[2]!.killed).toBe(false)
+  })
+
+  // The text must come from the config through `runCommand`, which a restart cannot read.
+  it('does not restart a command pane itself', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    manager.runCommand('a', 'build', 'make build')
+
+    expect(manager.restart(commandKey('a', 'build'))).toBe(false)
+    expect(recorded.ptys[2]!.killed).toBe(false)
+    expect(recorded.calls).toHaveLength(3)
+  })
+
+  it('kills and forgets a command that left the config, and keeps the others', () => {
+    const recorded = spawns()
+    const exits: Array<[string, number]> = []
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.onExit((key, code) => exits.push([key, code]))
+    manager.open(workspace(), [])
+    manager.runCommand('a', 'dev', 'npm run dev')
+    manager.runCommand('a', 'test', 'npm test')
+
+    manager.pruneCommands([workspace({ commands: [{ name: 'test', command: 'npm test', shortcut: null }] })])
+
+    expect(recorded.ptys[2]!.killed).toBe(true)
+    expect(recorded.ptys[3]!.killed).toBe(false)
+    expect(exits).toEqual([[commandKey('a', 'dev'), 129]])
+    expect(manager.commandStatuses('a')).toEqual({ test: 'running' })
+  })
+
+  // MUTATION: reporting 0 for a killed command leaves this red — its tab would turn green.
+  it.each(['stop', 'evictWorkspace'] as const)('%s kills a running command and reports it as failed', (method) => {
+    const recorded = spawns()
+    const exits: Array<[string, number]> = []
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.onExit((key, code) => exits.push([key, code]))
+    manager.open(workspace(), [])
+    manager.runCommand('a', 'build', 'make build')
+
+    manager[method]('a')
+
+    expect(recorded.ptys[2]!.killed).toBe(true)
+    expect(exits).toContainEqual([commandKey('a', 'build'), 129])
+  })
+
+  it('runs nothing for a workspace with no open session', () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    expect(manager.runCommand('a', 'build', 'make build')).toBe('idle')
+    expect(recorded.calls).toHaveLength(0)
   })
 })
 

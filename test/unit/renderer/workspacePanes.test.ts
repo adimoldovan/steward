@@ -125,8 +125,8 @@ describe('WorkspacePanesView', () => {
     panes.show(workspace({ commands: [{ name: 'build', command: 'make build', shortcut: null }] }))
     const shellSideBefore = document.querySelector('.workspace-panes__shell-side')
     const commandLabels = (): string[] =>
-      queryAllByRole(getByRole(document, 'group', { name: 'Commands' }), 'button').map((el) => el.textContent ?? '')
-    expect(commandLabels()).toEqual(['build'])
+      queryAllByRole(getByRole(document, 'tablist', { name: 'Terminals' }), 'tab').map((el) => el.textContent ?? '')
+    expect(commandLabels()).toEqual(['zsh', 'build'])
 
     panes.show(
       workspace({
@@ -137,28 +137,51 @@ describe('WorkspacePanesView', () => {
       }),
     )
 
-    expect(commandLabels()).toEqual(['build', 'test'])
+    expect(commandLabels()).toEqual(['zsh', 'build', 'test'])
     expect(document.querySelector('.workspace-panes__shell-side')).toBe(shellSideBefore)
     panes.dispose()
   })
 
-  // MUTATION: reading the `workspace` parameter `show()` closed over — instead of `this.workspace`
-  // — at click time leaves this red. A same-id re-show (the shape a `config:changed` after an edit
-  // produces) must hand both callbacks the *new* object, not the one from the original mount.
-  it('runs a command against the workspace from the latest same-id re-show, not the mount', () => {
+  // MUTATION: attaching the command pane before `runCommand` resolves leaves the first assertion
+  // red — a pane attached before its pty exists reads as exited.
+  it('runs a command tab in its own pane, hides the shell, and shows the shell again from zsh', async () => {
     vi.stubGlobal('steward', stubApi())
-    const write = vi.fn()
-    ;(window.steward.terminals as unknown as { write: typeof write }).write = write
+    const runs: Array<[string, string]> = []
+    let finishRun: () => void = () => {}
+    const exitListeners: Array<(key: string, exitCode: number) => void> = []
+    Object.assign(window.steward.terminals, {
+      runCommand: (workspaceID: string, name: string) => {
+        runs.push([workspaceID, name])
+        return new Promise((resolve) => (finishRun = () => resolve('running')))
+      },
+      commandStatuses: () => Promise.resolve({}),
+      onExit: (cb: (key: string, exitCode: number) => void) => (exitListeners.push(cb), () => {}),
+    })
     const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
     document.body.append(panes.el)
-    panes.show(workspace({ path: '/code/steward' }))
+    panes.show(workspace())
+    const tab = (name: string): HTMLElement => getByRole(document, 'tab', { name })
 
-    panes.show(workspace({ path: '/code/steward-renamed' }))
-    getByRole(document, 'button', { name: 'build' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    tab('build').click()
+    expect(shellSideChildren()).toEqual(['command-bar', 'terminal-pane'])
+    finishRun()
+    await Promise.resolve()
+    await Promise.resolve()
 
-    expect(write).toHaveBeenCalledTimes(1)
-    expect(write.mock.calls[0]![1] as string).toContain('/code/steward-renamed')
-    expect(write.mock.calls[0]![1] as string).not.toContain('/code/steward\'')
+    expect(runs).toEqual([['ws-1', 'build']])
+    expect(shellSideChildren()).toEqual(['command-bar', 'terminal-pane', 'terminal-pane'])
+    const [shellEl] = document.querySelectorAll<HTMLElement>('.workspace-panes__shell-side > .terminal-pane')
+    expect(shellEl!.hidden).toBe(true)
+    expect(tab('build').getAttribute('aria-selected')).toBe('true')
+    expect(tab('build').dataset['status']).toBe('running')
+
+    for (const listener of exitListeners) listener('ws-1\u0000cmd:build', 3)
+    expect(tab('build').dataset['status']).toBe('failed')
+
+    tab('zsh').click()
+    expect(shellSideChildren()).toEqual(['command-bar', 'terminal-pane'])
+    expect(shellEl!.hidden).toBe(false)
+    expect(shellEl!.contains(document.activeElement)).toBe(true)
     panes.dispose()
   })
 
@@ -195,5 +218,138 @@ describe('WorkspacePanesView', () => {
 
     expect((getByRole(document, 'button', { name: 'Manage commands' }) as HTMLButtonElement).disabled).toBe(true)
     panes.dispose()
+  })
+
+  describe('command tabs', () => {
+    /** Command runs answered by hand, and every exit listener, so a test can play main's part. */
+    function commandApi(): {
+      runs: Array<{ workspaceID: string; name: string; resolve: (status: unknown) => void }>
+      exit: (key: string, code: number) => void
+    } {
+      vi.stubGlobal('steward', stubApi())
+      const runs: Array<{ workspaceID: string; name: string; resolve: (status: unknown) => void }> = []
+      const listeners: Array<(key: string, code: number) => void> = []
+      Object.assign(window.steward.terminals, {
+        runCommand: (workspaceID: string, name: string) =>
+          new Promise((resolve) => runs.push({ workspaceID, name, resolve })),
+        commandStatuses: () => Promise.resolve({ build: { exitCode: 0 } }),
+        onExit: (cb: (key: string, code: number) => void) => (listeners.push(cb), () => {}),
+      })
+      return { runs, exit: (key, code) => listeners.forEach((listener) => listener(key, code)) }
+    }
+
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 3; i += 1) await Promise.resolve()
+    }
+    const tab = (name: string): HTMLElement => getByRole(document, 'tab', { name })
+    const view = (): WorkspacePanesView => {
+      const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
+      document.body.append(panes.el)
+      return panes
+    }
+
+    it('shows the statuses main holds when the workspace is shown', async () => {
+      commandApi()
+      const panes = view()
+      panes.show(workspace())
+      await settle()
+
+      expect(tab('build').dataset['status']).toBe('succeeded')
+      panes.dispose()
+    })
+
+    // MUTATION: dropping the `status === 'idle'` return leaves this red — the pane would attach to no pty.
+    it('mounts no pane, and stops the spinner, when nothing ran', async () => {
+      const api = commandApi()
+      const panes = view()
+      panes.show(workspace({ commands: [{ name: 'test', command: 'make test', shortcut: null }] }))
+      tab('test').click()
+      expect(tab('test').dataset['status']).toBe('running')
+
+      api.runs[0]!.resolve('idle')
+      await settle()
+
+      expect(tab('test').dataset['status']).toBe('idle')
+      expect(shellSideChildren()).toEqual(['command-bar', 'terminal-pane'])
+      panes.dispose()
+    })
+
+    // MUTATION: always passing `fresh` to `showCommand` leaves this red.
+    it('keeps the view of a command that already runs when it is run again', async () => {
+      const api = commandApi()
+      const panes = view()
+      const test = { name: 'test', command: 'make test', shortcut: null }
+      panes.show(workspace({ commands: [test] }))
+      panes.runCommand(test)
+      api.runs[0]!.resolve('running')
+      await settle()
+      const first = document.querySelectorAll('.workspace-panes__shell-side > .terminal-pane')[1]
+
+      panes.runCommand(test)
+      api.runs[1]!.resolve('running')
+      await settle()
+
+      expect(document.querySelectorAll('.workspace-panes__shell-side > .terminal-pane')[1]).toBe(first)
+      panes.dispose()
+    })
+
+    it('stops the spinner when the run call fails', async () => {
+      commandApi()
+      Object.assign(window.steward.terminals, { runCommand: () => Promise.reject(new Error('gone')) })
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const panes = view()
+      panes.show(workspace({ commands: [{ name: 'test', command: 'make test', shortcut: null }] }))
+
+      tab('test').click()
+      await settle()
+
+      expect(tab('test').dataset['status']).toBe('idle')
+      expect(shellSideChildren()).toEqual(['command-bar', 'terminal-pane'])
+      panes.dispose()
+    })
+
+    it('drops a run reply that comes after a switch to another workspace', async () => {
+      const api = commandApi()
+      const panes = view()
+      panes.show(workspace({ commands: [{ name: 'test', command: 'make test', shortcut: null }] }))
+      tab('test').click()
+      panes.show(workspace({ id: 'ws-2', commands: [{ name: 'test', command: 'make test', shortcut: null }] }))
+
+      api.runs[0]!.resolve('running')
+      await settle()
+
+      expect(shellSideChildren()).toEqual(['command-bar', 'terminal-pane'])
+      expect(tab('test').dataset['status']).toBe('idle')
+      panes.dispose()
+    })
+
+    it("ignores another workspace's command exits", async () => {
+      const api = commandApi()
+      const panes = view()
+      panes.show(workspace({ commands: [{ name: 'test', command: 'make test', shortcut: null }] }))
+
+      api.exit('ws-2\u0000cmd:test', 1)
+
+      expect(tab('test').dataset['status']).toBe('idle')
+      api.exit('ws-1\u0000cmd:test', 1)
+      expect(tab('test').dataset['status']).toBe('failed')
+      panes.dispose()
+    })
+
+    it('goes back to the shell when a re-show drops the command on screen', async () => {
+      const api = commandApi()
+      const panes = view()
+      panes.show(workspace({ commands: [{ name: 'test', command: 'make test', shortcut: null }] }))
+      tab('test').click()
+      api.runs[0]!.resolve('running')
+      await settle()
+      expect(shellSideChildren()).toHaveLength(3)
+
+      panes.show(workspace({ commands: [] }))
+
+      expect(shellSideChildren()).toEqual(['command-bar', 'terminal-pane'])
+      expect(tab('zsh').getAttribute('aria-selected')).toBe('true')
+      panes.dispose()
+    })
   })
 })

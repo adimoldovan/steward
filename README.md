@@ -65,6 +65,10 @@ A workspace command can have its own shortcut. Set it in the workspace settings.
   its branch, pull request, checks and reviewers.
 - **Pull request.** A workspace with a pull request opens on its Pull Request tab the first time
   you select it. After that, it opens on the view you left.
+- **Commands.** Each workspace command is a tab beside the `zsh` tab, above the shell. The first
+  click on a tab runs its command in its own terminal. After that, a click shows the tab, and a
+  click on the shown tab runs the command again. The dot is a spinner while the command runs, then
+  green when it succeeds or red when it fails. Add commands with the **+**.
 
 ### Active, idle and parked
 
