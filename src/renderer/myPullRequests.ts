@@ -18,10 +18,13 @@ import type { GithubReadResult } from '../shared/githubCliResult.ts'
 
 const TITLES: Readonly<Record<MyPullRequestsSection, string>> = {
   created: 'Created by me',
-  review: 'Needs a review',
-  team: "Needs your team's review",
-  closed: 'Recently closed or merged',
+  review: 'Needs my review',
+  team: 'My teams',
+  closed: 'Recently closed',
 }
+
+/** The tabs' order: what waits on you first. */
+const TAB_ORDER: readonly MyPullRequestsSection[] = ['review', 'created', 'team', 'closed']
 
 const EMPTY: Readonly<Record<MyPullRequestsSection, string>> = {
   created: 'You have no open pull requests.',
@@ -77,7 +80,7 @@ export function metaLine(pullRequest: MyPullRequest, section: MyPullRequestsSect
  * Decoration: `alt=""`, since the text beside it names the same thing. A failed load removes it.
  * `no-referrer`, as the sidebar's logos: the avatar host has no business knowing who asked.
  */
-function avatar(url: string | null, round: boolean, block = 'my-pulls-row__avatar'): HTMLElement | null {
+function avatar(url: string | null, round: boolean, block: string): HTMLElement | null {
   if (url === null) return null
   const img = h('img', {
     class: `${block}${round ? ` ${block}--round` : ''}`,
@@ -90,20 +93,35 @@ function avatar(url: string | null, round: boolean, block = 'my-pulls-row__avata
   return img
 }
 
+/** Where it lives and who wrote it. When it last moved has its own column. */
 function metaRow(pullRequest: MyPullRequest, section: MyPullRequestsSection): HTMLElement {
-  const now = Date.now()
-  const parts: Array<HTMLElement | string> = [
-    h('span', {}, avatar(pullRequest.ownerAvatar, pullRequest.ownerIsUser), `${pullRequest.repository}#${pullRequest.number}`),
-  ]
-  if (pullRequest.author !== null) {
-    parts.push(h('span', {}, avatar(pullRequest.authorAvatar, true), pullRequest.author))
-  }
-  parts.push(lastMoved(pullRequest, now))
+  const where = h('span', { class: 'my-pulls-row__repo' }, `${pullRequest.repository}#${pullRequest.number}`)
   return h(
     'div',
-    { class: 'my-pulls-row__meta', title: `${metaLine(pullRequest, section, now)}\n${pullRequest.url}` },
-    ...parts.flatMap((part, index) => (index === 0 ? [part] : [' • ', part])),
+    { class: 'my-pulls-row__meta', title: `${metaLine(pullRequest, section)}\n${pullRequest.url}` },
+    where,
+    pullRequest.author === null ? null : ` • ${pullRequest.author}`,
   )
+}
+
+/** The author's picture, or their initials while there is none or it fails to load. */
+function authorAvatar(pullRequest: MyPullRequest): HTMLElement {
+  const initials = h('span', { class: 'my-pulls-row__initials', 'aria-hidden': 'true' }, (pullRequest.author ?? '').slice(0, 2).toUpperCase())
+  if (pullRequest.authorAvatar === null) return initials
+  const picture = h('img', {
+    class: 'my-pulls-row__avatar',
+    src: pullRequest.authorAvatar,
+    alt: '',
+    loading: 'lazy',
+    referrerpolicy: 'no-referrer',
+    onError: () => picture.replaceWith(initials),
+  })
+  return picture
+}
+
+/** "yesterday" for an open one, since the column is headed Updated; merged and closed say which. */
+function movedCell(pullRequest: MyPullRequest, now: number): string {
+  return pullRequest.state === 'OPEN' ? ago(pullRequest.updatedAt, now) : lastMoved(pullRequest, now)
 }
 
 /** The reason gets its own line: a long team list would push it past the meta line's ellipsis. */
@@ -113,16 +131,22 @@ function reasonRow(pullRequest: MyPullRequest, section: MyPullRequestsSection): 
 }
 
 /** The workspace pull requests pane's menu. The worktree items need an open pull request and a workspace that holds its repository. */
+function createWorktree(pullRequest: MyPullRequest, workspaceID: string | null, onRefusal: (message: string) => void, background: boolean, start: boolean): void {
+  if (workspaceID === null) return
+  const source = { kind: 'pullRequest', pullRequest: { number: pullRequest.number, worktreeName: pullRequestWorktreeName(pullRequest) } } as const
+  void window.steward.worktrees.create(workspaceID, source, '', background, start).then((refusal) => {
+    if (refusal !== null) onRefusal(refusal)
+  })
+}
+
+/** A merged pull request's head branch is often gone, and there is nothing left to review. */
+function canMakeWorktree(pullRequest: MyPullRequest, workspaceID: string | null): boolean {
+  return workspaceID !== null && pullRequest.state === 'OPEN'
+}
+
 function showMenu(event: MouseEvent, pullRequest: MyPullRequest, workspaceID: string | null, onRefusal: (message: string) => void): void {
-  const create = (background: boolean, start: boolean): void => {
-    if (workspaceID === null) return
-    const source = { kind: 'pullRequest', pullRequest: { number: pullRequest.number, worktreeName: pullRequestWorktreeName(pullRequest) } } as const
-    void window.steward.worktrees.create(workspaceID, source, '', background, start).then((refusal) => {
-      if (refusal !== null) onRefusal(refusal)
-    })
-  }
-  // A merged pull request's head branch is often gone, and there is nothing left to review.
-  const noWorktree = workspaceID === null || pullRequest.state !== 'OPEN'
+  const create = (background: boolean, start: boolean): void => createWorktree(pullRequest, workspaceID, onRefusal, background, start)
+  const noWorktree = !canMakeWorktree(pullRequest, workspaceID)
   openContextMenu(event, [
     { label: 'Open in Browser', run: () => window.steward.external.openURL(pullRequest.url) },
     'separator',
@@ -144,14 +168,35 @@ interface RowContext {
   readonly onOpenWorktree: (worktreeID: string) => void
 }
 
-function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
+/** The last column: go to the worktree that has the branch, or make one and start a review. */
+function worktreeCell(pullRequest: MyPullRequest, context: RowContext): HTMLElement | null {
+  const button = (label: string, run: () => void): HTMLElement =>
+    h(
+      'button',
+      {
+        type: 'button',
+        class: 'my-pulls-row__action',
+        // The row's click opens the pull request in the browser.
+        onClick: (event: Event) => {
+          event.stopPropagation()
+          run()
+        },
+      },
+      label,
+    )
+  const { worktreeID } = context
+  if (worktreeID !== null) return button('Open worktree', () => context.onOpenWorktree(worktreeID))
+  if (!canMakeWorktree(pullRequest, context.workspaceID)) return null
+  return button('Review in worktree', () => createWorktree(pullRequest, context.workspaceID, context.onRefusal, true, true))
+}
+
+function row(pullRequest: MyPullRequest, context: RowContext, now: number): HTMLElement {
   const { section } = context
   const open = (): void => window.steward.external.openURL(pullRequest.url)
   const checks = pullRequest.checks
   const decision = pullRequest.reviewDecision
   const review = decision === null ? null : `${REVIEW_LABELS[decision]} by ${pullRequest.reviewers.join(', ')}`
   const checkIcon = checks === null ? null : checks.state === 'success' ? 'check' : checks.state === 'failure' ? 'close' : 'circle-filled'
-  const { worktreeID } = context
   return h(
     'div',
     { class: 'my-pulls-row', role: 'link', tabindex: 0, title: pullRequest.url,
@@ -161,34 +206,22 @@ function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
         if (event instanceof MouseEvent) showMenu(event, pullRequest, context.workspaceID, context.onRefusal)
       },
     },
-    h('i', { class: `codicon codicon-${stateIcon(pullRequest)} my-pulls-row__icon` }),
     h(
       'div',
-      { class: 'my-pulls-row__text' },
+      { class: 'my-pulls-row__main' },
+      authorAvatar(pullRequest),
       h(
         'div',
-        { class: 'my-pulls-row__title-line' },
-        h('div', { class: 'my-pulls-row__title', role: 'heading', 'aria-level': '3' }, pullRequest.title),
-        worktreeID === null
-          ? null
-          : h(
-              'button',
-              {
-                type: 'button',
-                class: 'remote-list-chip remote-list-chip--neutral my-pulls-row__worktree-chip',
-                title: 'Open the worktree',
-                'aria-label': 'Open the worktree',
-                // The row's click opens the pull request in the browser.
-                onClick: (event: Event) => {
-                  event.stopPropagation()
-                  context.onOpenWorktree(worktreeID)
-                },
-              },
-              'Worktree',
-            ),
+        { class: 'my-pulls-row__text' },
+        h(
+          'div',
+          { class: 'my-pulls-row__title-line' },
+          h('i', { class: `codicon codicon-${stateIcon(pullRequest)} my-pulls-row__icon` }),
+          h('div', { class: 'my-pulls-row__title', role: 'heading', 'aria-level': '3' }, pullRequest.title),
+        ),
+        metaRow(pullRequest, section),
+        reasonRow(pullRequest, section),
       ),
-      metaRow(pullRequest, section),
-      reasonRow(pullRequest, section),
     ),
     h(
       'div',
@@ -203,7 +236,16 @@ function row(pullRequest: MyPullRequest, context: RowContext): HTMLElement {
         : h('i', { class: `codicon codicon-${checkIcon} my-pulls-row__checks-icon--${checks.state}` }),
       checks === null ? null : `${checks.passed}/${checks.total}`,
     ),
+    h('div', { class: 'my-pulls-row__updated' }, movedCell(pullRequest, now)),
+    h('div', { class: 'my-pulls-row__worktree' }, worktreeCell(pullRequest, context)),
   )
+}
+
+/** Case-blind, over what the row shows: the title, `owner/repo#number` and the author. */
+export function matchesSearch(pullRequest: MyPullRequest, search: string): boolean {
+  const needle = search.trim().toLowerCase()
+  if (needle === '') return true
+  return [pullRequest.title, `${pullRequest.repository}#${pullRequest.number}`, pullRequest.author ?? ''].some((text) => text.toLowerCase().includes(needle))
 }
 
 /** The Pull Requests screen. It covers the workspace columns, as Home does. */
@@ -212,6 +254,15 @@ export class MyPullRequestsView implements View {
   private readonly body = h('div', { class: 'my-pulls__body' })
   private readonly status = h('p', { class: 'my-pulls__status', role: 'status' }, 'Loading…')
   private readonly owners = h('div', { class: 'my-pulls__owners', role: 'group', 'aria-label': 'Repository owners', hidden: true })
+  private readonly tabs = h('div', { class: 'my-pulls__tabs', role: 'tablist', 'aria-label': 'Pull request lists' })
+  private readonly searchInput = h('input', {
+    class: 'my-pulls__search-input',
+    type: 'search',
+    placeholder: 'Search title, repo or author',
+    'aria-label': 'Search pull requests',
+    onInput: () => this.render(),
+  })
+  private activeTab: MyPullRequestsSection = 'review'
   private query: { created: MyPullRequestsSort; review: MyPullRequestsSort; excludedOwners: readonly string[] } = {
     created: 'updated',
     review: 'updated',
@@ -243,7 +294,23 @@ export class MyPullRequestsView implements View {
     this.el = h(
       'div',
       { class: 'my-pulls', role: 'region', 'aria-label': 'Pull Requests', hidden: true },
-      h('div', { class: 'my-pulls__content' }, h('h1', { class: 'home-view__title' }, 'Pull Requests'), this.owners, this.status, this.body),
+      h(
+        'header',
+        { class: 'my-pulls__header' },
+        h(
+          'div',
+          { class: 'my-pulls__title-row' },
+          h('h1', { class: 'my-pulls__title' }, 'Pull Requests'),
+          h('label', { class: 'my-pulls__search' }, h('i', { class: 'codicon codicon-search', 'aria-hidden': 'true' }), this.searchInput),
+          h(
+            'button',
+            { type: 'button', class: 'my-pulls__refresh', title: 'Refresh', 'aria-label': 'Refresh', onClick: () => this.show() },
+            h('i', { class: 'codicon codicon-refresh', 'aria-hidden': 'true' }),
+          ),
+        ),
+        h('div', { class: 'my-pulls__tab-row' }, this.tabs, this.owners),
+      ),
+      h('div', { class: 'my-pulls__content' }, this.status, this.body),
     )
     this.disposeOnRefresh = window.steward.remoteLists.onRefresh(() => {
       if (!this.el.hidden) this.show()
@@ -375,8 +442,39 @@ export class MyPullRequestsView implements View {
     for (const input of this.owners.querySelectorAll('input')) input.checked = !this.query.excludedOwners.includes(input.value)
   }
 
+  /** One tab per list, with the count GitHub gave, so a list can be judged before it is opened. */
+  private renderTabs(): void {
+    const focused = document.activeElement instanceof HTMLElement && this.tabs.contains(document.activeElement) ? document.activeElement.dataset['tab'] : undefined
+    this.tabs.replaceChildren(
+      ...TAB_ORDER.map((section) => {
+        const read = this.shown[section]?.read
+        const count = read?.status === 'ok' ? read.value.total : null
+        const selected = section === this.activeTab
+        const tab = h(
+          'button',
+          {
+            type: 'button',
+            class: 'my-pulls__tab',
+            role: 'tab',
+            'data-tab': section,
+            'aria-selected': String(selected),
+            onClick: () => {
+              this.activeTab = section
+              this.render()
+            },
+          },
+          TITLES[section],
+          count === null ? null : h('span', { class: `my-pulls__count${section === 'review' && count > 0 ? ' my-pulls__count--accent' : ''}` }, String(count)),
+        )
+        return tab
+      }),
+    )
+    if (focused !== undefined) this.tabs.querySelector<HTMLElement>(`[data-tab="${focused}"]`)?.focus()
+  }
+
   private render(): void {
     this.renderOwners()
+    this.renderTabs()
     const worktreeIDs = this.worktreeIDs()
     this.shownWorktrees = JSON.stringify([...worktreeIDs])
     this.body.replaceChildren(
@@ -393,7 +491,8 @@ export class MyPullRequestsView implements View {
     query: MyPullRequestsQuery,
     worktreeIDs: ReadonlyMap<string, string>,
   ): HTMLElement {
-    const items = read.status === 'ok' ? read.value.items : []
+    const fetched = read.status === 'ok' ? read.value.items : []
+    const items = fetched.filter((pullRequest) => matchesSearch(pullRequest, this.searchInput.value))
     const total = read.status === 'ok' ? read.value.total : 0
     const sortable = section === 'created' || section === 'review' ? section : null
     const sortPicker =
@@ -422,30 +521,33 @@ export class MyPullRequestsView implements View {
               class: 'panel-button my-pulls-section__more',
               onClick: () => window.steward.external.openURL(sectionBrowseURL(section, query)),
             },
-            `${total - items.length} more on GitHub`,
+            `${total - fetched.length} more on GitHub`,
           )
         : null
+    const now = Date.now()
+    const columns = h(
+      'div',
+      { class: 'my-pulls-section__columns', 'aria-hidden': 'true' },
+      ...['Pull request', 'Review', 'Checks', 'Updated', 'Worktree'].map((label) => h('span', {}, label)),
+    )
     return h(
       'section',
-      { class: 'my-pulls-section', 'data-section': section },
-      h(
-        'div',
-        { class: 'my-pulls-section__header' },
-        h('h2', { class: 'home-view__heading my-pulls-section__title' }, read.status === 'ok' ? `${TITLES[section]} (${total})` : TITLES[section]),
-        sortPicker,
-      ),
+      { class: 'my-pulls-section', role: 'tabpanel', 'aria-label': TITLES[section], 'data-section': section, hidden: section !== this.activeTab },
+      sortPicker === null ? null : h('div', { class: 'my-pulls-section__header' }, h('span', { class: 'my-pulls-section__sort-label' }, 'Sort'), sortPicker),
       read.status === 'unavailable'
         ? h('p', { class: 'my-pulls-section__empty' }, read.message)
-        : items.length === 0
+        : fetched.length === 0
         ? h('p', { class: 'my-pulls-section__empty' }, EMPTY[section])
-        : h('div', { class: 'my-pulls-section__rows' }, ...items.map((pullRequest) =>
+        : items.length === 0
+        ? h('p', { class: 'my-pulls-section__empty' }, 'No pull request matches the search.')
+        : h('div', { class: 'my-pulls-section__rows' }, columns, ...items.map((pullRequest) =>
               row(pullRequest, {
                 section,
                 workspaceID: this.repoWorkspaces[pullRequest.repository.toLowerCase()] ?? null,
                 worktreeID: worktreeIDs.get(pullRequest.url) ?? null,
                 onRefusal: this.onWorktreeRefusal,
                 onOpenWorktree: this.onOpenWorktree,
-              }),
+              }, now),
             )),
       more,
     )

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { metaLine, MyPullRequestsView, OWNER_FILTER_DELAY_MS } from '../../../src/renderer/myPullRequests.ts'
+import { matchesSearch, metaLine, MyPullRequestsView, OWNER_FILTER_DELAY_MS } from '../../../src/renderer/myPullRequests.ts'
 import type { PullRequestMapSource } from '../../../src/renderer/pullRequestMaps.ts'
 import type { PullRequestMap } from '../../../src/shared/worktreePullRequest.ts'
 import type { MyPullRequest, MyPullRequests, MyPullRequestsSection, MyPullRequestsQuery } from '../../../src/shared/myPullRequests.ts'
@@ -377,7 +377,7 @@ describe('MyPullRequestsView', () => {
     expect(opened[0]).toMatch(/^https:\/\/github\.com\/pulls\?q=is%3Apr%20is%3Aclosed/)
   })
 
-  it('shows a Worktree chip for a pull request a worktree has, and opens that worktree on click', async () => {
+  it('shows Open worktree for a pull request a worktree has, and opens that worktree on click', async () => {
     const listeners: Array<(map: PullRequestMap) => void> = []
     const worktrees = {
       value: {} as PullRequestMap,
@@ -394,7 +394,7 @@ describe('MyPullRequestsView', () => {
       review: list([]), team: list([]), closed: list([]),
     })
     await settle()
-    const chips = () => queryAllByRole(view.el, 'button', { name: 'Open the worktree' })
+    const chips = () => queryAllByRole(view.el, 'button', { name: 'Open worktree' })
     expect(chips()).toHaveLength(0)
 
     const detected = { url: 'https://github.com/o/r/pull/7' } as PullRequestMap[string]
@@ -460,36 +460,28 @@ describe('MyPullRequestsView', () => {
 })
 
 describe('avatars', () => {
-  it('draws the owner logo before the repository and the author picture before the author, and drops one that fails', async () => {
+  const avatarOf = (view: MyPullRequestsView) => sectionOf(view, 'created').querySelector('.my-pulls-row__main')!.firstElementChild as HTMLElement
+
+  it('leads the row with the author picture, and puts their initials in its place when it fails', async () => {
     const view = new MyPullRequestsView()
     view.show()
     reads[0]!.resolve(all([pullRequest({ ownerAvatar: 'https://a/owner', authorAvatar: 'https://a/ann' })]))
     await settle()
-    const meta = getByText(sectionOf(view, 'created'), META)
-    const images = [...meta.querySelectorAll('img')]
-    expect(images.map((img) => [img.getAttribute('src'), img.nextSibling?.textContent])).toEqual([
-      ['https://a/owner', 'O/R#7'],
-      ['https://a/ann', 'ann'],
-    ])
-    expect(images.every((img) => img.getAttribute('referrerpolicy') === 'no-referrer' && img.getAttribute('alt') === '')).toBe(true)
-    expect(meta.title).toBe(`${meta.textContent}\nhttps://github.com/o/r/pull/7`)
+    const picture = avatarOf(view)
+    expect([picture.getAttribute('src'), picture.getAttribute('referrerpolicy'), picture.getAttribute('alt')]).toEqual(['https://a/ann', 'no-referrer', ''])
+    // The owner's logo is in the filter chips, not in the row.
+    expect(sectionOf(view, 'created').querySelector('img[src="https://a/owner"]')).toBeNull()
 
-    images[1]!.dispatchEvent(new Event('error'))
-    expect(meta.querySelectorAll('img')).toHaveLength(1)
+    picture.dispatchEvent(new Event('error'))
+    expect(avatarOf(view).textContent).toBe('AN')
   })
 
-  it('draws a user owner round and an organisation owner square', async () => {
+  it('draws initials for an author with no picture', async () => {
     const view = new MyPullRequestsView()
     view.show()
-    reads[0]!.resolve({
-      created: list([pullRequest({ ownerAvatar: 'https://a/org' })]),
-      review: list([pullRequest({ ownerAvatar: 'https://a/user', ownerIsUser: true })]),
-      team: list([]), closed: list([]),
-    })
+    reads[0]!.resolve(all([pullRequest({ author: 'bob' })]))
     await settle()
-    const round = (section: MyPullRequestsSection) =>
-      sectionOf(view, section).querySelector('img')!.classList.contains('my-pulls-row__avatar--round')
-    expect([round('created'), round('review')]).toEqual([false, true])
+    expect(avatarOf(view).textContent).toBe('BO')
   })
 
   it('draws each owner logo in the filter, keeps it after the owner leaves the list, and drops one that fails', async () => {
@@ -522,15 +514,14 @@ describe('avatars', () => {
     expect(logos()).toEqual([null, 'https://a/ann', 'https://a/zed'])
   })
 
-  it('draws no author picture and no empty part for a deleted author', async () => {
+  it('draws no empty part for a deleted author', async () => {
     const view = new MyPullRequestsView()
     view.show()
-    reads[0]!.resolve(all([pullRequest({ author: null, authorAvatar: 'https://a/ghost', ownerAvatar: 'https://a/owner' })]))
+    reads[0]!.resolve(all([pullRequest({ author: null })]))
     await settle()
-    const meta = getByText(sectionOf(view, 'created'), META)
-    expect([...meta.querySelectorAll('img')].map((img) => img.getAttribute('src'))).toEqual(['https://a/owner'])
-    expect(meta.textContent).toMatch(/^O\/R#7 • Updated /)
-    expect(meta.title.split('\n')[0]).toBe(meta.textContent)
+    const meta = sectionOf(view, 'created').querySelector<HTMLElement>('.my-pulls-row__meta')!
+    expect(meta.textContent).toBe('O/R#7')
+    expect(meta.title.split('\n')[0]).toMatch(/^O\/R#7 • Updated /)
   })
 })
 
@@ -543,9 +534,9 @@ describe('the reason line', () => {
     await settle()
     const lines = (section: MyPullRequestsSection) =>
       queryAllByText(sectionOf(view, section), META).map((el) => el.textContent)
-    expect(lines('team')).toEqual(['O/R#7 • ann • Updated yesterday', 'Review requested from o/qa, o/design'])
-    expect(lines('review')).toEqual(['O/R#7 • ann • Updated yesterday', 'Review requested from you'])
-    expect(lines('created')).toEqual(['O/R#7 • ann • Updated yesterday'])
+    expect(lines('team')).toEqual(['O/R#7 • ann', 'Review requested from o/qa, o/design'])
+    expect(lines('review')).toEqual(['O/R#7 • ann', 'Review requested from you'])
+    expect(lines('created')).toEqual(['O/R#7 • ann'])
   })
 })
 
@@ -556,5 +547,86 @@ describe('metaLine', () => {
     expect(metaLine(pr, 'team', now)).toBe('o/r#7 • ann • Updated yesterday • Review requested from o/qa')
     expect(metaLine(pr, 'review', now)).toBe('o/r#7 • ann • Updated yesterday • Review requested from you')
     expect(metaLine({ ...pr, state: 'MERGED', closedAt: '2026-11-04T00:00:00Z' }, 'closed', now)).toBe('o/r#7 • ann • Merged yesterday')
+  })
+})
+
+describe('the tabs', () => {
+  const tabs = (view: MyPullRequestsView) => queryAllByRole(view.el, 'tab')
+
+  it('shows one list at a time, Needs my review first, with each count', async () => {
+    const view = new MyPullRequestsView()
+    view.show()
+    reads[0]!.resolve({ review: list([pullRequest()], 3), created: list([pullRequest()], 2), team: list([]), closed: list([pullRequest()], 11) })
+    await settle()
+
+    expect(tabs(view).map((tab) => [tab.textContent, tab.getAttribute('aria-selected')])).toEqual([
+      ['Needs my review3', 'true'],
+      ['Created by me2', 'false'],
+      ['My teams0', 'false'],
+      ['Recently closed11', 'false'],
+    ])
+    expect(tabs(view)[0]!.querySelector('.my-pulls__count--accent')).not.toBeNull()
+    const visible = () => (['review', 'created', 'team', 'closed'] as const).filter((section) => !sectionOf(view, section).hidden)
+    expect(visible()).toEqual(['review'])
+
+    tabs(view)[1]!.click()
+    expect(visible()).toEqual(['created'])
+    expect(tabs(view)[1]!.getAttribute('aria-selected')).toBe('true')
+  })
+})
+
+describe('the search field', () => {
+  const search = (view: MyPullRequestsView, text: string): void => {
+    const input = getByRole(view.el, 'searchbox', { name: 'Search pull requests' }) as HTMLInputElement
+    input.value = text
+    input.dispatchEvent(new Event('input'))
+  }
+
+  it('matches the title, the repository and number, and the author, ignoring case', () => {
+    const pr = pullRequest({ title: 'Fix the Dot', repository: 'acme/web', number: 12, author: 'Ann' })
+    expect(['dot', 'ACME/WEB#12', 'ann', '', '  '].map((text) => matchesSearch(pr, text))).toEqual([true, true, true, true, true])
+    expect(matchesSearch(pr, 'bob')).toBe(false)
+  })
+
+  it('narrows the rows without reading again, and says when nothing matches', async () => {
+    const view = new MyPullRequestsView()
+    view.show()
+    reads[0]!.resolve(all([pullRequest({ title: 'alpha' }), pullRequest({ title: 'beta', number: 8 })], 30))
+    await settle()
+
+    search(view, 'bet')
+    expect(titles(view, 'review')).toEqual(['beta'])
+    // What is left on GitHub does not change with what the search hides.
+    expect(moreButton(view, 'review')!.textContent).toBe('28 more on GitHub')
+    search(view, 'gamma')
+    expect(getByText(sectionOf(view, 'review'), 'No pull request matches the search.')).not.toBeNull()
+    expect(reads).toHaveLength(1)
+  })
+})
+
+describe('the header and row buttons', () => {
+  it('reads every list again on Refresh', async () => {
+    const view = new MyPullRequestsView()
+    view.show()
+    reads[0]!.resolve(all([]))
+    await settle()
+    ;(getByRole(view.el, 'button', { name: 'Refresh' }) as HTMLButtonElement).click()
+    expect(reads[1]!.sections).toEqual(['created', 'review', 'team', 'closed'])
+  })
+
+  it('offers Review in worktree for an open pull request a workspace holds, and starts the review without opening the browser', async () => {
+    const view = new MyPullRequestsView()
+    view.show()
+    reads[0]!.resolve({
+      review: list([pullRequest({ title: 'mapped' }), pullRequest({ title: 'elsewhere', number: 8, repository: 'x/y' })]),
+      created: list([]), team: list([]), closed: list([]),
+    })
+    await settle()
+    const buttons = queryAllByRole(sectionOf(view, 'review'), 'button', { name: 'Review in worktree' })
+    expect(buttons.map((button) => rowTitles(button.closest<HTMLElement>('[role="link"]')!)[0]!.textContent)).toEqual(['mapped'])
+
+    buttons[0]!.click()
+    expect(creates).toEqual([['ws-1', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: expect.any(String) } }, '', true, true]])
+    expect(opened).toEqual([])
   })
 })

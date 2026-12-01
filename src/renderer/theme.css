@@ -11,8 +11,9 @@
   --font-ui: ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, "Courier New", monospace;
 
-  /* Four steps, and the app uses no other size for body text. 10px is for captions that must
-     survive beside a 13px name — a path, a branch, a timestamp. */
+  /* A page title, then four steps, and the app uses no other size for body text. 10px is for
+     captions that must survive beside a 13px name — a path, a branch, a timestamp. */
+  --text-lg: 20px;
   --text-md: 15px;
   --font-size: 13px;
   --text-sm: 12px;
