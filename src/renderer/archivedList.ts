@@ -5,7 +5,7 @@ import type { Mutation } from '../shared/workspaceMutate.ts'
 import { toReferenceDate } from '../shared/configFile.ts'
 
 /**
- * The home view's Archived Worktrees section, which `View ▸ Show Archived Worktrees` scrolls to. Unarchive is a plain config mutation; `Delete…` is not — it runs
+ * The home view's Archived Worktrees section, which `View ▸ Show Archived Worktrees` scrolls to. Restore is a plain config mutation; `Delete…` is not — it runs
  * `WorktreeFlows.permanentlyDeleteWorktree` through `worktrees:delete`, which confirms and then
  * takes the worktree off disk with a non-force `git worktree remove`. Each row carries the
  * retention caption that says when the auto-purge will do
@@ -185,7 +185,7 @@ export class ArchivedWorktreesView implements View {
       ),
       pill === null ? null : h('span', { class: `archived-row__pill${pill.soon ? ' archived-row__pill--soon' : ''}` }, pill.text),
       // Both buttons give way to one spinner while the delete runs (`ArchivedWorktreesView.swift:133-140`),
-      // rather than staying clickable: `Delete…` would re-confirm and Unarchive would race the removal.
+      // rather than staying clickable: `Delete…` would re-confirm and Restore would race the removal.
       ...(removing
         ? [h('span', { class: 'archived-row__spinner', 'aria-hidden': 'true' })]
         : [
@@ -196,12 +196,12 @@ export class ArchivedWorktreesView implements View {
                 type: 'button',
                 onClick: () => this.mutate({ op: 'unarchive', id: worktree.id }),
               },
-              'Unarchive',
+              'Restore',
             ),
             h(
               'button',
               {
-                // Quieter than Unarchive on purpose: one of these two is reversible and the other is not.
+                // Quieter than Restore on purpose: one of these two is reversible and the other is not.
                 class: 'archived-row__delete',
                 type: 'button',
                 // The ellipsis stays: it always confirms first.

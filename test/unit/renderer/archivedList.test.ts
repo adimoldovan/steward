@@ -161,7 +161,7 @@ describe('ArchivedWorktreesView', () => {
     more()!.click()
     expect(rowNames(view)).toHaveLength(25)
     expect(more()).toBeNull()
-    expect(document.activeElement, 'then moves to the first new row').toBe(buttonIn(view, 20, 'Unarchive'))
+    expect(document.activeElement, 'then moves to the first new row').toBe(buttonIn(view, 20, 'Restore'))
 
     // A config:changed redraw keeps what was loaded.
     fireConfigChanged()
@@ -184,7 +184,7 @@ describe('ArchivedWorktreesView', () => {
   it('unarchives without confirming, and drops the row on the next config:changed', async () => {
     const view = await openList(fixture)
 
-    buttonIn(view, 0, 'Unarchive').dispatchEvent(new Event('click', { bubbles: true }))
+    buttonIn(view, 0, 'Restore').dispatchEvent(new Event('click', { bubbles: true }))
 
     expect(harness.mutations).toEqual([{ op: 'unarchive', id: 'new' }])
     expect(harness.remove).not.toHaveBeenCalled()
@@ -228,7 +228,7 @@ describe('ArchivedWorktreesView', () => {
   })
 
   // `ArchivedWorktreesView.swift:133-140`: while the delete runs, one spinner stands in for both
-  // buttons — `Delete…` would re-confirm and Unarchive would race the removal.
+  // buttons — `Delete…` would re-confirm and Restore would race the removal.
   it('replaces both buttons with a spinner while the row is in removingIDs, and restores them after', async () => {
     const view = await openList(fixture)
 

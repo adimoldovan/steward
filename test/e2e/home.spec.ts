@@ -78,7 +78,7 @@ test('Home counts the workspaces and lists the archived worktrees, and the View 
     await expect(archived).toBeInViewport()
     await expect(window.locator('.archived-modal')).toHaveCount(0)
 
-    await archived.getByRole('button', { name: 'Unarchive' }).click()
+    await archived.getByRole('button', { name: 'Restore' }).click()
     await expect(archivedRows).toHaveCount(0)
     await expect(archived.getByRole('heading', { level: 3 })).toHaveText('No Archived Worktrees')
     await expect(stats).toHaveText(['5', '3', '0', /^\d+$/])
