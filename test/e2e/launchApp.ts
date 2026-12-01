@@ -558,7 +558,13 @@ export function workspaceRow(window: Page, name: string): Locator {
 }
 
 export function pane(window: Page, kind: PaneKind): Locator {
-  return window.locator('.terminal-pane').nth(kind === 'claude' ? 0 : kind === 'shell' ? 1 : 2)
+  const name = kind === 'claude' ? 'Claude' : kind === 'shell' ? 'Shell' : / command$/
+  return window.getByRole('region', { name, exact: true, includeHidden: true })
+}
+
+/** Every terminal pane of the shown workspace, hidden ones too. */
+export function terminalPanes(window: Page): Locator {
+  return window.getByRole('region', { name: /^(Claude|Shell|.+ command)$/, includeHidden: true })
 }
 
 /**

@@ -69,7 +69,7 @@ const columns = new WorkspaceColumnsView({
 
 // The window has no native title bar (`titleBarStyle: 'hiddenInset'`), so this row is the only
 // place the window can be dragged from. Its CSS carries `-webkit-app-region: drag`.
-const windowTitle = h('span', { class: 'titlebar__title' }, 'Steward')
+const windowTitle = h('span', { class: 'titlebar__title', role: 'heading', 'aria-level': '1' }, 'Steward')
 let sidebarVisible = true
 const sidebarToggleIcon = h('span', { class: 'codicon codicon-layout-sidebar-left' })
 const sidebarToggle = h(
@@ -112,7 +112,7 @@ const switcherButton = h(
 )
 const titleBar = h(
   'div',
-  { class: 'titlebar' },
+  { class: 'titlebar', role: 'banner' },
   sidebarToggle,
   windowTitle,
   h('div', { class: 'titlebar__tools' }, switcherButton, searchButton),

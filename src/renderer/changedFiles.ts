@@ -2,11 +2,10 @@ import { h, onEnterOrSpace, onlyMouse, type View } from './dom.ts'
 import { CommitHistory } from './commitHistory.ts'
 import { openContextMenu, type MenuItem } from './fileTreeMenu.ts'
 import { alertElement, type AlertSpec } from './viewerAlerts.ts'
-import { BADGE_CLASS, BADGE_LETTER, secondaryLine } from './changedFileRow.ts'
+import { changedFileRow } from './changedFileRow.ts'
 import {
   absolutePath,
   displayName,
-  isDiffViewable,
   isOpenable,
   paneState,
   type GitBranchStatus,
@@ -453,8 +452,8 @@ export class ChangedFilesView implements View {
       h('i', { class: `codicon codicon-chevron-${expanded ? 'down' : 'right'} changed-files-section__chevron` }),
       h('span', {}, `${title} (${files.length})`),
     )
-    const rows = expanded ? files.map((status) => this.row(status, side)) : []
-    return h('div', { class: 'changed-files-section' }, header, ...rows)
+    const rows = expanded ? h('div', { role: 'list', 'aria-label': title }, ...files.map((status) => this.row(status, side))) : null
+    return h('div', { class: 'changed-files-section' }, header, rows)
   }
 
   private toggle(side: DiffSide): void {
@@ -463,30 +462,10 @@ export class ChangedFilesView implements View {
   }
 
   private row(status: GitFileStatus, side: DiffSide): HTMLElement {
-    // Half opacity and no actions for a row `isDiffViewable` refuses — a non-UTF-8 path or an
-    // untracked-directory entry — matching `GitFileStatus`'s own diff-viewability, not a re-derived rule.
-    const dim = !isDiffViewable(status)
-    const secondary = secondaryLine(status)
-    return h(
-      'div',
-      {
-        class: `changed-file-row${dim ? ' changed-file-row--dim' : ''}`,
-        'data-path': status.path,
-        'data-side': side,
-        title: status.originalPath !== null ? `${status.originalPath} → ${status.path}` : status.path,
-        onClick: dim ? null : () => this.callbacks.onOpenDiff(status.path, side),
-        // The whole menu is attached only for a valid UTF-8 path — not merely disabled,
-        // absent — even for an otherwise-dim untracked-directory row (stage/discard still apply to it).
-        onContextmenu: status.pathIsValid ? onlyMouse((event) => this.showContextMenu(event, status, side)) : null,
-      },
-      h('span', { class: `changed-file-row__badge ${BADGE_CLASS[status.kind]}` }, BADGE_LETTER[status.kind]),
-      h(
-        'div',
-        { class: 'changed-file-row__main' },
-        h('span', { class: 'changed-file-row__name' }, displayName(status)),
-        secondary !== null ? h('span', { class: 'changed-file-row__secondary' }, secondary) : null,
-      ),
-    )
+    // The whole menu is attached only for a valid UTF-8 path — not merely disabled,
+    // absent — even for an otherwise-dim untracked-directory row (stage/discard still apply to it).
+    const menu = status.pathIsValid ? onlyMouse((event) => this.showContextMenu(event, status, side)) : null
+    return changedFileRow(status, side, () => this.callbacks.onOpenDiff(status.path, side), menu)
   }
 
   private showContextMenu(event: MouseEvent, status: GitFileStatus, side: DiffSide): void {

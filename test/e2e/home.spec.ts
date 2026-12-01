@@ -32,7 +32,7 @@ test('Home shows while nothing is selected, and the settings button opens Stewar
     await expect(frontendRow).toHaveAttribute('aria-current', 'true')
     await expect(home).toBeHidden()
     await expect(homeButton).toHaveAttribute('aria-current', 'false')
-    await expect(window.locator('.titlebar__title')).toHaveText('frontend')
+    await expect(window.getByRole('banner').getByRole('heading', { level: 1 })).toHaveText('frontend')
     await expect.poll(nativeTitle).toBe('frontend')
 
     // From a workspace too, the gear leaves it for Home's settings.

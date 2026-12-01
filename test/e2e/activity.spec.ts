@@ -17,7 +17,7 @@ test('opening a git workspace records a runGit call the Activity pane can show',
 
     await app.window.getByRole('button', { name: 'Activity', exact: true }).click()
     const log = app.window.getByRole('region', { name: 'Activity log' })
-    await expect(log.locator('.activity-pane__path')).toContainText('/activity/')
+    await expect(log.getByRole('note', { name: 'Log file' })).toContainText('/activity/')
     await expect(log.locator('pre')).toContainText(' status --porcelain')
   } finally {
     await app.close()

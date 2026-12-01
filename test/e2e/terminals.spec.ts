@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { expectPaneText, expectPaneTextUnwrapped, expectPaneVisible, focusPane, launchApp, openedExternally, pane, paneText, runInPane, stubOpenExternal, tokenColor, UNSANDBOXED, withClipboard, workspaceRow } from './launchApp.ts'
+import { expectPaneText, expectPaneTextUnwrapped, expectPaneVisible, focusPane, launchApp, terminalPanes, openedExternally, pane, paneText, runInPane, stubOpenExternal, tokenColor, UNSANDBOXED, withClipboard, workspaceRow } from './launchApp.ts'
 
 // `echo MARK''ER` prints `MARKER` while the line the shell echoes back keeps the quotes, so a
 // match on the marker is a match on the command's *output*, never on the keystrokes.
@@ -11,7 +11,7 @@ test('both panes run in the workspace directory, and a live workspace reads runn
 
   try {
     await workspaceRow(window, 'frontend').click()
-    await expect(window.locator('.terminal-pane')).toHaveCount(2)
+    await expect(terminalPanes(window)).toHaveCount(2)
 
     await expectPaneVisible(window, 'claude')
     await expectPaneVisible(window, 'shell')

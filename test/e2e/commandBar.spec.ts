@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { expectPaneText, launchApp, pane, paneText, runInPane, workspaceRow } from './launchApp.ts'
+import { expectPaneText, launchApp, pane, paneText, runInPane, terminalPanes, workspaceRow } from './launchApp.ts'
 
 // The shell's tab strip, and its commands' keyboard shortcuts.
 // `frontend` (alpha1) carries the palette's own fixture command with no shortcut, so it is what
@@ -26,7 +26,7 @@ test('a command tab runs its command in its own pane, shows its status, and zsh 
 
     await tabs.getByRole('tab', { name: 'zsh' }).click()
     await expect(pane(window, 'shell')).toBeVisible()
-    await expect(window.locator('.terminal-pane')).toHaveCount(2)
+    await expect(terminalPanes(window)).toHaveCount(2)
     // Fresh output first: xterm does not repaint a hidden pane, so its rows may still be the old ones.
     await runInPane(window, 'shell', "echo SHELL''-BACK")
     await expectPaneText(window, 'shell', 'SHELL-BACK')

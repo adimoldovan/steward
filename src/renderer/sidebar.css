@@ -481,16 +481,16 @@
   color: var(--fg-muted);
 }
 
-.sidebar-row--worktree.sidebar-row--working .sidebar-row__icon,
-.sidebar-row--workspace.sidebar-row--working::before,
-.sidebar-row--working .sidebar-logo {
+.sidebar-row--worktree[data-working] .sidebar-row__icon,
+.sidebar-row--workspace[data-working]::before,
+[data-working] .sidebar-logo {
   animation: sidebar-icon-pulse 1.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-row--worktree.sidebar-row--working .sidebar-row__icon,
-  .sidebar-row--workspace.sidebar-row--working::before,
-  .sidebar-row--working .sidebar-logo {
+  .sidebar-row--worktree[data-working] .sidebar-row__icon,
+  .sidebar-row--workspace[data-working]::before,
+  [data-working] .sidebar-logo {
     animation: none;
     /* An outline takes no room, so the row does not shift. */
     outline: 1px solid var(--accent);

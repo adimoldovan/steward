@@ -1,9 +1,9 @@
 import { h, onEnterOrSpace, onlyMouse } from './dom.ts'
 import { formatRelative } from './relativeTime.ts'
 import { openContextMenu, type MenuItem } from './fileTreeMenu.ts'
-import { BADGE_CLASS, BADGE_LETTER, secondaryLine } from './changedFileRow.ts'
+import { changedFileRow } from './changedFileRow.ts'
 import { COMMIT_PAGE_SIZE, MAX_COMMIT_LIMIT, type GitCommit, type GitLog } from '../shared/gitLog.ts'
-import { displayName, isDiffViewable, isOpenable, type GitFileStatus } from '../shared/gitStatus.ts'
+import { isOpenable, type GitFileStatus } from '../shared/gitStatus.ts'
 
 export interface CommitHistoryOptions {
   /** Something drawn or removed: the owner renders again. */
@@ -94,7 +94,7 @@ export class CommitHistory {
     if (expanded) {
       for (const commit of log.commits) {
         rows.push(this.commitRow(commit, log))
-        if (this.expanded.has(commit.hash)) rows.push(...this.fileRows(commit.hash))
+        if (this.expanded.has(commit.hash)) rows.push(this.fileRows(commit.hash))
       }
       if (log.hasMore && this.limit + COMMIT_PAGE_SIZE <= MAX_COMMIT_LIMIT) rows.push(this.moreRow())
     }
@@ -192,29 +192,16 @@ export class CommitHistory {
       })
   }
 
-  private fileRows(hash: string): HTMLElement[] {
-    return (this.files.get(hash) ?? []).map((status) => {
-      const dim = !isDiffViewable(status)
-      const secondary = secondaryLine(status)
-      return h(
-        'div',
-        {
-          class: `changed-file-row${dim ? ' changed-file-row--dim' : ''}`,
-          'data-path': status.path,
-          'data-side': 'commit',
-          title: status.originalPath !== null ? `${status.originalPath} → ${status.path}` : status.path,
-          onClick: dim ? null : () => this.options.onOpenCommitDiff(hash, status.path),
-          onContextmenu: isOpenable(status) ? onlyMouse((event) => this.showMenu(event, status)) : null,
-        },
-        h('span', { class: `changed-file-row__badge ${BADGE_CLASS[status.kind]}` }, BADGE_LETTER[status.kind]),
-        h(
-          'div',
-          { class: 'changed-file-row__main' },
-          h('span', { class: 'changed-file-row__name' }, displayName(status)),
-          secondary !== null ? h('span', { class: 'changed-file-row__secondary' }, secondary) : null,
-        ),
-      )
-    })
+  private fileRows(hash: string): HTMLElement {
+    const rows = (this.files.get(hash) ?? []).map((status) =>
+      changedFileRow(
+        status,
+        'commit',
+        () => this.options.onOpenCommitDiff(hash, status.path),
+        isOpenable(status) ? onlyMouse((event) => this.showMenu(event, status)) : null,
+      ),
+    )
+    return h('div', { role: 'list', 'aria-label': `Files in ${hash.slice(0, 7)}` }, ...rows)
   }
 
   private showMenu(event: MouseEvent, status: GitFileStatus): void {

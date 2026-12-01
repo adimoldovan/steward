@@ -144,11 +144,11 @@ test('the Browser view loads a local page in a locked-down guest, under DOM over
 
     await go(window, 'file:///etc/hosts')
     await expect(visiblePane(window).getByRole('heading', { level: 2 })).toHaveText('Not a Valid Address')
-    await expect(visiblePane(window).locator('.browser-pane__failure-message')).toHaveText('Steward can’t open “file:///etc/hosts”.')
+    await expect(visiblePane(window).getByRole('alert').getByText('Steward can’t open “file:///etc/hosts”.', { exact: true })).toBeVisible()
     await visiblePane(window).getByRole('button', { name: 'Dismiss' }).click()
 
     await go(window, `127.0.0.1:${port}`)
-    await expect(visiblePane(window).locator('.browser-pane__failure')).toBeHidden({ timeout: 20_000 })
+    await expect(visiblePane(window).getByRole('alert')).toBeHidden({ timeout: 20_000 })
     await expect.poll(() => inGuest(app, 'document.body.innerText'), { timeout: 20_000 }).toContain(MARKER)
     const requestsBeforeSwitch = requests
 

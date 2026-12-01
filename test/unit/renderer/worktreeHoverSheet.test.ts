@@ -63,6 +63,15 @@ describe('checkSummary', () => {
 })
 
 describe('worktreeHoverSheet', () => {
+  it('names each section once: the visible label is hidden from screen readers', () => {
+    const branch = getByRole(worktreeHoverSheet(details()), 'group', { name: 'Branch' })
+    expect(getByText(branch, 'Branch').getAttribute('aria-hidden')).toBe('true')
+  })
+
+  it('gives the name heading a level', () => {
+    expect(getByRole(worktreeHoverSheet(details()), 'heading').getAttribute('aria-level')).toBe('2')
+  })
+
   it('puts the pull request ahead of the branch', () => {
     const el = worktreeHoverSheet(details())
     expect(queryAllByRole(el, 'group').map((group) => group.getAttribute('aria-label')).filter((label) => label !== 'Checks')).toEqual(['Pull request', 'Branch'])

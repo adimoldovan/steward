@@ -9,7 +9,7 @@ const { STEWARD_CONFIG_DIR: _config, STEWARD_TASKS_DIR: _tasks, ...TOOL_ENV } = 
 test('a task added on the Tasks page is read by the steward tool and starts a worktree', async () => {
   const { window, configDir, close } = await launchApp()
   try {
-    const page = window.locator('.tasks-page')
+    const page = window.getByRole('region', { name: 'Tasks', exact: true })
     const tasksButton = window.getByRole('navigation').getByRole('button', { name: 'Tasks', exact: true })
     await tasksButton.click()
     await expect(page).toBeVisible()
@@ -41,7 +41,7 @@ test('a task added on the Tasks page is read by the steward tool and starts a wo
     steward('task', 'update', '1', '--status', 'in-progress')
     await window.evaluate(() => globalThis.dispatchEvent(new Event('focus')))
     await expect(page.getByLabel('Status', { exact: true })).toHaveValue('in-progress')
-    await expect(page.locator('.tasks-group--in-progress').getByTestId('task-1')).toBeVisible()
+    await expect(page.getByRole('group', { name: 'In progress' }).getByTestId('task-1')).toBeVisible()
 
     await row.click({ button: 'right' })
     await window.getByRole('menuitem', { name: 'Implement in New Worktree' }).click()
@@ -53,10 +53,10 @@ test('a task added on the Tasks page is read by the steward tool and starts a wo
     await page.getByLabel('Name', { exact: true }).fill('Second')
     await page.getByRole('button', { name: 'Add Task' }).click()
     const second = page.getByTestId('task-2')
-    await expect(page.locator('.tasks-group--todo').getByTestId('task-2')).toBeVisible()
+    await expect(page.getByRole('group', { name: 'To do' }).getByTestId('task-2')).toBeVisible()
     await second.click({ button: 'right' })
     await window.getByRole('menuitem', { name: 'Open in New Worktree in Background' }).click()
-    await expect(page.locator('.tasks-group--in-progress').getByTestId('task-2')).toBeVisible()
+    await expect(page.getByRole('group', { name: 'In progress' }).getByTestId('task-2')).toBeVisible()
   } finally {
     await close()
   }

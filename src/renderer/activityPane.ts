@@ -102,7 +102,7 @@ export class ActivityPaneView implements View {
     }
     const atBottom = this.contentEl.scrollTop + this.contentEl.clientHeight >= this.contentEl.scrollHeight - 4
     this.contentEl.replaceChildren(
-      h('div', { class: 'activity-pane__path' }, this.log.path),
+      h('div', { class: 'activity-pane__path', role: 'note', 'aria-label': 'Log file' }, this.log.path),
       this.log.text.length === 0
         ? h('div', { class: 'activity-pane__empty' }, 'Nothing run yet.')
         : h('pre', { class: 'activity-pane__log' }, this.log.text),

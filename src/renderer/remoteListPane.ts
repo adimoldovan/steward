@@ -102,7 +102,7 @@ export class RemoteListPaneView<T> implements View {
   constructor(private readonly cache: RemoteListCache = remoteListCache) {
     this.headerEl = h('div', { class: 'remote-list__header' })
     this.contentEl = h('div', { class: 'remote-list__content' })
-    this.el = h('div', { class: 'remote-list' }, this.headerEl, this.contentEl)
+    this.el = h('div', { class: 'remote-list', role: 'region' }, this.headerEl, this.contentEl)
     this.disposers.push(window.steward.remoteLists.onRefresh(() => this.refresh()))
   }
 
@@ -192,19 +192,21 @@ export class RemoteListPaneView<T> implements View {
   private render(): void {
     const source = this.source
     if (source === null) {
+      this.el.removeAttribute('aria-label')
       this.headerEl.replaceChildren()
       this.contentEl.replaceChildren()
       return
     }
     const { presentation } = source
+    this.el.setAttribute('aria-label', presentation.title)
     const canFetch = source.fetch !== null
     const items = this.result?.status === 'ok' ? this.result.items : null
     const browseURL = this.browseURL
     const header: Array<HTMLElement | null> = [
       h('i', { class: `codicon codicon-${presentation.icon} remote-list__icon` }),
-      h('span', { class: 'remote-list__title', role: 'heading' }, presentation.title),
+      h('span', { class: 'remote-list__title', role: 'heading', 'aria-level': '2' }, presentation.title),
       canFetch && items !== null && items.length > 0
-        ? h('span', { class: 'remote-list__count', role: 'status' }, presentation.countLabel(items.length))
+        ? h('span', { class: 'remote-list__count' }, presentation.countLabel(items.length))
         : null,
       h('span', { class: 'remote-list__spacer' }),
       browseURL === null
@@ -304,7 +306,7 @@ export function remoteListRow(parts: RemoteListRowParts): HTMLElement {
       },
     },
     h('i', { class: `codicon ${parts.stateClass} remote-list-row__state`, role: 'img', 'aria-label': parts.stateLabel }),
-    h('div', { class: 'remote-list-row__text' }, h('div', { class: 'remote-list-row__title' }, parts.title), parts.secondLine),
+    h('div', { class: 'remote-list-row__text' }, h('div', { class: 'remote-list-row__title', role: 'heading', 'aria-level': '3' }, parts.title), parts.secondLine),
     h(
       'button',
       {

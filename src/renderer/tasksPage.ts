@@ -178,8 +178,8 @@ export class TasksPageView implements View {
       .catch(() => undefined)
     this.el = h(
       'div',
-      { class: 'tasks-page', hidden: true },
-      h('div', { class: 'tasks-page__header' }, h('h1', { class: 'tasks-page__title' }, 'Tasks'), this.filters, h('span', { class: 'tasks-detail__spacer' }), newTask),
+      { class: 'tasks-page', role: 'region', 'aria-labelledby': 'tasks-page-title', hidden: true },
+      h('div', { class: 'tasks-page__header' }, h('h1', { class: 'tasks-page__title', id: 'tasks-page-title' }, 'Tasks'), this.filters, h('span', { class: 'tasks-detail__spacer' }), newTask),
       this.split.el,
     )
     // The `steward` command line tool writes the same database, and nothing announces its writes.
@@ -295,12 +295,12 @@ export class TasksPageView implements View {
       ...groupedTasks(this.tasks, this.filter).map(([status, group]) =>
         h(
           'div',
-          { class: `tasks-group tasks-group--${status}` },
+          { class: `tasks-group tasks-group--${status}`, role: 'group', 'aria-labelledby': `tasks-group-${status}` },
           h(
             'div',
             { class: 'tasks-group__header' },
             h('span', { class: 'tasks-group__dot', 'aria-hidden': 'true' }),
-            h('h3', { class: 'tasks-group__title' }, STATUS_LABEL[status]),
+            h('h3', { class: 'tasks-group__title', id: `tasks-group-${status}` }, STATUS_LABEL[status]),
             h('span', { class: 'tasks-group__count' }, String(group.length)),
           ),
           ...group.map((task) => this.row(task)),

@@ -8,7 +8,7 @@ import {
   type RemoteListSource,
 } from '../../../src/renderer/remoteListPane.ts'
 import type { RemoteListRead } from '../../../src/shared/remoteList.ts'
-import { getByRole, getByText, queryAllByRole, queryByRole } from '../helpers/query.ts'
+import { getByRole, getByText, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -146,7 +146,7 @@ describe('content states, in branch order', () => {
     fetches[0]!.resolve({ status: 'ok', items: [] })
     await tick()
     expect(getByText(view.el, 'No Things')).not.toBeNull()
-    expect(queryByRole(view.el, 'status')).toBeNull()
+    expect(queryByText(view.el, /^n=/)).toBeNull()
     expect(q(view, '.remote-list__spinner')).toBeNull()
   })
 
@@ -156,7 +156,7 @@ describe('content states, in branch order', () => {
     fetches[0]!.resolve({ status: 'ok', items: ['one', 'two'] })
     await tick()
     expect(rows(view)).toEqual(['one', 'two'])
-    expect(queryByRole(view.el, 'status')?.textContent).toBe('n=2')
+    expect(queryByText(view.el, 'n=2')).not.toBeNull()
     expect(refreshButton(view)!.disabled).toBe(false)
   })
 

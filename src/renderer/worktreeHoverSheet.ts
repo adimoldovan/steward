@@ -80,7 +80,7 @@ export function checkSummary(counts: CheckCounts): string {
 }
 
 function section(label: string, ...children: (Node | string | null)[]): HTMLElement {
-  return h('div', { class: 'worktree-sheet__section', role: 'group', 'aria-label': label }, h('div', { class: 'worktree-sheet__label', role: 'term' }, label), ...children)
+  return h('div', { class: 'worktree-sheet__section', role: 'group', 'aria-label': label }, h('div', { class: 'worktree-sheet__label', 'aria-hidden': 'true' }, label), ...children)
 }
 
 function checksRow(counts: CheckCounts): HTMLElement {
@@ -134,7 +134,7 @@ export function worktreeHoverSheet(details: WorktreeHoverDetails): HTMLElement {
   return h(
     'div',
     { class: 'worktree-sheet', role: 'tooltip' },
-    h('div', { class: 'worktree-sheet__name', role: 'heading' }, details.name),
+    h('div', { class: 'worktree-sheet__name', role: 'heading', 'aria-level': '2' }, details.name),
     details.claudeMessage === null ? null : section('Claude', h('div', { class: 'worktree-sheet__claude', role: 'definition' }, details.claudeMessage)),
     // The pull request ahead of the branch: once there is one, it is what the worktree is for.
     details.pullRequest === null

@@ -4,7 +4,7 @@ import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import { copyToClipboard as defaultCopyToClipboard } from './clipboard.ts'
 import { h, themeValue, type View } from './dom.ts'
-import type { SessionKey } from '../shared/session.ts'
+import { parseSessionKey, type SessionKey } from '../shared/session.ts'
 
 /** xterm's palette, read back out of the theme — all sixteen slots, none left to chance. */
 function terminalTheme(): NonNullable<ConstructorParameters<typeof Terminal>[0]>['theme'] {
@@ -43,6 +43,13 @@ const SHIFT_RETURN = '\x1b\r'
  */
 const REPAINT_SHRINK_MS = 100
 
+function paneLabel(key: SessionKey): string {
+  const parsed = parseSessionKey(key)
+  if (parsed === null) return 'Terminal'
+  if ('command' in parsed) return `${parsed.command} command`
+  return parsed.pane === 'claude' ? 'Claude' : 'Shell'
+}
+
 /** One xterm view over one pty. The pty outlives it: this is the half that gets thrown away. */
 export class TerminalPaneView implements View {
   readonly el: HTMLElement
@@ -68,7 +75,7 @@ export class TerminalPaneView implements View {
     /** A ⏎ in the dead pane respawned it. */
     private readonly onRestarted: () => void = () => {},
   ) {
-    this.el = h('div', { class: 'terminal-pane' })
+    this.el = h('div', { class: 'terminal-pane', role: 'region', 'aria-label': paneLabel(key) })
     this.term = new Terminal({
       allowProposedApi: false,
       scrollback: 5000,

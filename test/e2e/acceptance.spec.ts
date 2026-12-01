@@ -67,12 +67,12 @@ function gitInit(path: string, remote: string | null): void {
 }
 
 function listPane(window: Page, title: string): Locator {
-  return window.locator('.remote-list').filter({ has: window.getByRole('heading', { name: title }) })
+  return window.getByRole('region', { name: title, exact: true })
 }
 
 /** Each row's `#<number> <title>`, split so numbers can be printed on a mismatch and titles never are. */
 async function paneRows(pane: Locator): Promise<Array<{ number: number | null; title: string }>> {
-  const texts = await pane.locator('.remote-list-row__title').evaluateAll((elements) => elements.map((element) => element.textContent ?? ''))
+  const texts = await pane.getByRole('heading', { level: 3 }).evaluateAll((elements) => elements.map((element) => element.textContent ?? ''))
   return texts.map((text) => {
     const match = /^#(\d+) ([\s\S]*)$/.exec(text)
     return match === null ? { number: null, title: text } : { number: Number(match[1]), title: match[2]! }

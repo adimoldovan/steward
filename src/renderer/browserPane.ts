@@ -156,7 +156,7 @@ export class BrowserPaneView implements View {
     class: 'browser-pane__resize codicon codicon-arrow-down-right',
     title: 'Drag to resize the viewport',
   })
-  private readonly overlayEl = h('div', { class: 'browser-pane__failure' })
+  private readonly overlayEl = h('div', { class: 'browser-pane__failure', role: 'alert' })
   private closeMenu: (() => void) | null = null
   private readonly unsubscribe: () => void
   private shown = false

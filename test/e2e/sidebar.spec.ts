@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { launchApp, tokenColor, workspaceRow } from './launchApp.ts'
+import { launchApp, terminalPanes, tokenColor, workspaceRow } from './launchApp.ts'
 
 test('the sidebar renders fixture order and nesting, hides archived rows, and responds to clicks and the Next Workspace menu item', async () => {
   const { app, window, workspaces, close } = await launchApp()
@@ -49,7 +49,7 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
 
     const frontendRow = workspaceRow(window, 'frontend')
     await frontendRow.click()
-    await expect(window.locator('.terminal-pane')).toHaveCount(2)
+    await expect(terminalPanes(window)).toHaveCount(2)
     await expect(frontendRow).toHaveAttribute('aria-current', 'true')
 
     const selectedColor = await frontendRow

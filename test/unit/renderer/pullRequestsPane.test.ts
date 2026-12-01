@@ -267,7 +267,7 @@ describe('PullRequestsPaneView', () => {
   it('shows the count, 100+ once the list reaches the limit', async () => {
     bridge.pulls = Array.from({ length: 100 }, (_, index) => pull({ number: index + 1, url: `https://github.com/o/r/pull/${index + 1}` }))
     const { pane } = await shown(workspace())
-    expect(getByRole(pane.el, 'status').textContent).toBe('100+')
+    expect(getByText(pane.el, '100+')).not.toBeNull()
     pane.dispose()
   })
 

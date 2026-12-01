@@ -170,8 +170,8 @@ describe('WorkspacePanesView', () => {
 
     expect(runs).toEqual([['ws-1', 'build']])
     expect(shellSideChildren()).toEqual(['command-bar', 'terminal-pane', 'terminal-pane'])
-    const [shellEl] = document.querySelectorAll<HTMLElement>('.workspace-panes__shell-side > .terminal-pane')
-    expect(shellEl!.hidden).toBe(true)
+    const shellEl = getByRole(document.body, 'region', { name: 'Shell' })
+    expect(shellEl.hidden).toBe(true)
     expect(tab('build').getAttribute('aria-selected')).toBe('true')
     expect(tab('build').dataset['status']).toBe('running')
 
@@ -283,13 +283,13 @@ describe('WorkspacePanesView', () => {
       panes.runCommand(test)
       api.runs[0]!.resolve('running')
       await settle()
-      const first = document.querySelectorAll('.workspace-panes__shell-side > .terminal-pane')[1]
+      const first = getByRole(document.body, 'region', { name: 'test command' })
 
       panes.runCommand(test)
       api.runs[1]!.resolve('running')
       await settle()
 
-      expect(document.querySelectorAll('.workspace-panes__shell-side > .terminal-pane')[1]).toBe(first)
+      expect(getByRole(document.body, 'region', { name: 'test command' })).toBe(first)
       panes.dispose()
     })
 

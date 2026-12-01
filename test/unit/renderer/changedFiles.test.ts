@@ -473,18 +473,18 @@ describe('row content', () => {
   // colour groups (orange, green, red, blue, secondary) — copied/renamed share blue and
   // modified/typeChanged share orange and deleted/conflicted share red, so each expectation below
   // is independent of the others in the same group.
-  const badges: ReadonlyArray<{ kind: GitFileKind; letter: string; colorClass: string }> = [
-    { kind: 'modified', letter: 'M', colorClass: 'changed-file-row__badge--modified' },
-    { kind: 'added', letter: 'A', colorClass: 'changed-file-row__badge--added' },
-    { kind: 'deleted', letter: 'D', colorClass: 'changed-file-row__badge--deleted' },
-    { kind: 'renamed', letter: 'R', colorClass: 'changed-file-row__badge--renamed' },
-    { kind: 'copied', letter: 'C', colorClass: 'changed-file-row__badge--renamed' },
-    { kind: 'typeChanged', letter: 'T', colorClass: 'changed-file-row__badge--modified' },
-    { kind: 'untracked', letter: '?', colorClass: 'changed-file-row__badge--untracked' },
-    { kind: 'conflicted', letter: '!', colorClass: 'changed-file-row__badge--deleted' },
+  const badges: ReadonlyArray<{ kind: GitFileKind; label: string; letter: string; colorClass: string }> = [
+    { kind: 'modified', label: 'Modified', letter: 'M', colorClass: 'changed-file-row__badge--modified' },
+    { kind: 'added', label: 'Added', letter: 'A', colorClass: 'changed-file-row__badge--added' },
+    { kind: 'deleted', label: 'Deleted', letter: 'D', colorClass: 'changed-file-row__badge--deleted' },
+    { kind: 'renamed', label: 'Renamed', letter: 'R', colorClass: 'changed-file-row__badge--renamed' },
+    { kind: 'copied', label: 'Copied', letter: 'C', colorClass: 'changed-file-row__badge--renamed' },
+    { kind: 'typeChanged', label: 'Type changed', letter: 'T', colorClass: 'changed-file-row__badge--modified' },
+    { kind: 'untracked', label: 'Untracked', letter: '?', colorClass: 'changed-file-row__badge--untracked' },
+    { kind: 'conflicted', label: 'Conflicted', letter: '!', colorClass: 'changed-file-row__badge--deleted' },
   ]
 
-  it.each(badges)('shows "$letter" with class $colorClass for a $kind row', async ({ kind, letter, colorClass }) => {
+  it.each(badges)('shows "$letter" with class $colorClass for a $kind row', async ({ kind, label, letter, colorClass }) => {
     const stubs = makeStubs(() =>
       Promise.resolve(status({ staged: [], unstaged: [file({ kind, path: 'f.txt' })] })),
     )
@@ -493,7 +493,7 @@ describe('row content', () => {
     view.show(workspace())
     await tick()
 
-    const badge = getByText(view.el, letter)
+    const badge = getByRole(view.el, 'img', { name: label })
     expect(badge.textContent).toBe(letter)
     expect(badge.className).toContain(colorClass)
 

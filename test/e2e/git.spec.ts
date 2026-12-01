@@ -34,8 +34,8 @@ async function paneRows(window: Page): Promise<readonly string[]> {
     const lines: string[] = []
     for (const section of document.querySelectorAll('.changed-files-section')) {
       lines.push(section.querySelector('.changed-files-section__header span')?.textContent ?? '')
-      for (const row of section.querySelectorAll('.changed-file-row')) {
-        const badge = row.querySelector('.changed-file-row__badge')?.textContent ?? ''
+      for (const row of section.querySelectorAll('[role="listitem"]')) {
+        const badge = row.querySelector('[role="img"]')?.textContent ?? ''
         const name = row.querySelector('.changed-file-row__name')?.textContent ?? ''
         lines.push(`  ${badge} ${name}`)
       }

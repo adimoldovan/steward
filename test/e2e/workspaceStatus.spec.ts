@@ -30,10 +30,10 @@ test('a worktree shows working, blocked and done from the status reports of its 
     await expectPaneText(window, 'claude', 'STATUS-REPLY')
     await focusPane(window, 'claude')
     await expect(name).toHaveAttribute('data-state', 'running')
-    await expect(row).not.toHaveClass(/sidebar-row--working/)
+    await expect(row).not.toHaveAttribute('data-working')
 
     await window.keyboard.press('w')
-    await expect(row).toHaveClass(/sidebar-row--working/)
+    await expect(row).toHaveAttribute('data-working')
     await expect.poll(() => icon.evaluate((el) => el.getAnimations().length)).toBeGreaterThan(0)
     await expect(row.locator('.sidebar-row-spinner')).toHaveCount(0)
     await expect(icon).toHaveCSS('outline-style', 'none')
@@ -45,11 +45,11 @@ test('a worktree shows working, blocked and done from the status reports of its 
     await window.keyboard.press('t')
     await expectPaneText(window, 'claude', 'TASK-SENT')
     await expect(name).not.toHaveAttribute('data-state', 'attention')
-    await expect(row).toHaveClass(/sidebar-row--working/)
+    await expect(row).toHaveAttribute('data-working')
 
     await window.keyboard.press('b')
     await expect(name).toHaveAttribute('data-state', 'attention')
-    await expect(row).not.toHaveClass(/sidebar-row--working/)
+    await expect(row).not.toHaveAttribute('data-working')
 
     // `blocked` stays through a visit: looking at a question does not answer it.
     await workspaceRow(window, 'frontend').click()
@@ -65,7 +65,7 @@ test('a worktree shows working, blocked and done from the status reports of its 
     await focusPane(window, 'claude')
     await window.keyboard.press('d')
     await expect(name).toHaveAttribute('data-state', 'running')
-    await expect(row).not.toHaveClass(/sidebar-row--working/)
+    await expect(row).not.toHaveAttribute('data-working')
 
     const runningColour = await name.evaluate((el) => getComputedStyle(el).color)
     await workspaceRow(window, 'frontend').click()
@@ -76,7 +76,7 @@ test('a worktree shows working, blocked and done from the status reports of its 
     )
     await expect(name).toHaveAttribute('data-state', 'done')
     await expect(name).toHaveCSS('color', runningColour)
-    await expect(row).not.toHaveClass(/sidebar-row--working/)
+    await expect(row).not.toHaveAttribute('data-working')
     await row.click()
     await expect(name).toHaveAttribute('data-state', 'running')
 

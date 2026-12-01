@@ -422,22 +422,22 @@ describe('SidebarView', () => {
     pushState({ running: ['a', 'a1'], attention: [], working: [], done: [], messages: {} })
     const top = rowsOf(sidebar, 'workspace')[0]!
     const worktree = rowsOf(sidebar, 'worktree')[0]!
-    expect(top.classList.contains('sidebar-row--working')).toBe(false)
+    expect(top.hasAttribute('data-working')).toBe(false)
 
     pushState({ running: ['a', 'a1'], attention: [], working: ['a', 'a1'], done: [], messages: {} })
     expect(rowsOf(sidebar, 'workspace')[0]).toBe(top)
     expect(rowsOf(sidebar, 'worktree')[0]).toBe(worktree)
-    expect(top.classList.contains('sidebar-row--working')).toBe(true)
-    expect(worktree.classList.contains('sidebar-row--working')).toBe(true)
+    expect(top.hasAttribute('data-working')).toBe(true)
+    expect(worktree.hasAttribute('data-working')).toBe(true)
     expect(worktree.querySelector('.sidebar-row-spinner')).toBeNull()
 
     pushState({ running: ['a', 'a1'], attention: ['a'], working: ['a1'], done: [], messages: {} })
     const rebuilt = rowsOf(sidebar, 'workspace')[0]!
     expect(rebuilt).not.toBe(top)
-    expect(rebuilt.classList.contains('sidebar-row--working')).toBe(false)
+    expect(rebuilt.hasAttribute('data-working')).toBe(false)
 
     pushState({ running: ['a', 'a1'], attention: [], working: ['a'], done: [], messages: {} })
-    expect(rowsOf(sidebar, 'workspace')[0]!.classList.contains('sidebar-row--working')).toBe(true)
+    expect(rowsOf(sidebar, 'workspace')[0]!.hasAttribute('data-working')).toBe(true)
     sidebar.dispose()
   })
 

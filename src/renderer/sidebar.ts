@@ -441,7 +441,7 @@ export class SidebarView implements View {
     this.rebuild()
   }
 
-  /** Every input `buildRow` reads. A row whose key is unchanged keeps its element; `rebuild` then sets `sidebar-row--working` on it. */
+  /** Every input `buildRow` reads. A row whose key is unchanged keeps its element; `rebuild` then sets `data-working` on it. */
   private rowKey(item: SidebarItem): string {
     if (item.kind === 'group') {
       return JSON.stringify([
@@ -809,10 +809,10 @@ export class SidebarView implements View {
       (item) => this.rowKey(item),
       (item) => this.buildRow(item),
     )
-    // A class on the row, not an input to its key: `working` changes on every turn, and replacing a
+    // An attribute on the row, not an input to its key: `working` changes on every turn, and replacing a
     // row drops its keyboard focus and the `dragend` of a drag that started on it.
     for (const [id, row] of this.rows) {
-      row.view.el.classList.toggle('sidebar-row--working', this.workingWorkspaceIDs.has(id))
+      row.view.el.toggleAttribute('data-working', this.workingWorkspaceIDs.has(id))
     }
     this.renderFilterEmpty()
     // After the reconcile, so an open card re-anchors onto the row this pass produced rather than
