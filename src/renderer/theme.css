@@ -4,9 +4,8 @@
  * The app's one palette. Every colour, radius, font and elevation in the renderer comes from a
  * token here — no stylesheet writes a literal colour, so retinting the app is this file alone.
  *
- * Warm dark neutrals rather than the blue-grey of a default editor theme: the browns carry a
- * single ember accent that marks focus, selection and anything in flight, and nothing else
- * competes with it.
+ * Near-black neutrals with a faint cool cast, and one warm accent that marks the agent at work
+ * and the primary action, and nothing else competes with it.
  */
 :root {
   --font-ui: ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif;
@@ -20,41 +19,54 @@
   --text-xs: 11px;
   --text-2xs: 10px;
 
-  /* Surfaces, darkest first: the working area, the chrome around it, and whatever floats above. */
-  --bg: #151110;
-  --bg-sidebar: #1a1716;
-  --bg-elevated: #201e1c;
-  --surface: #2a2827;
-  --input-bg: #201e1c;
-  --border: #2a2827;
+  /* Surfaces, darkest first: the terminals, the working area, the side panels, the chrome around
+     them, and whatever floats above. */
+  --bg-terminal: #0f0f11;
+  --bg: #111113;
+  --bg-panel: #141417;
+  --bg-sidebar: #161619;
+  --bg-elevated: #18181c;
+  --surface: #26262c;
+  --input-bg: #1c1c21;
 
-  --fg: #eae8e6;
-  --fg-muted: #a8a5a3;
+  /* Three weights of line: between regions, around a control, and around anything that floats. */
+  --border: #222227;
+  --border-control: #2a2a31;
+  --border-popover: #2e2e36;
+
+  --fg: #ededef;
+  --fg-soft: #d6d6db;
+  --fg-muted: #a9a9b2;
+  /* The dimmest grey that still passes for text: section labels, counts, captions. */
+  --fg-subtle: #8e8e98;
 
   /* Row fills are washes of the foreground rather than fixed greys, so they hold their weight on
-     any of the three surfaces above. */
-  --fill-hover: color-mix(in oklab, var(--fg) 7%, transparent);
-  --fill-selected: color-mix(in oklab, var(--fg) 18%, transparent);
+     any of the surfaces above. */
+  --fill-hover: color-mix(in oklab, var(--fg) 5%, transparent);
+  --fill-selected: color-mix(in oklab, var(--fg) 9%, transparent);
 
-  /* The one accent. It means focus, selection or work in flight, and is spent on nothing else. */
-  --accent: #e07850;
-  --accent-fg: #151110;
+  /* The one accent. It means the agent at work, focus, or the primary action, and is spent on
+     nothing else. */
+  --accent: #e5874f;
+  --accent-fg: #16161a;
+  --accent-soft: rgba(229, 135, 79, 0.12);
 
-  --link: #61afef;
-  --danger: #e88888;
+  --link: #9cc2ff;
+  --success: #5bc88a;
+  --danger: #f08a80;
   --danger-bg: #3a1f1f;
   --danger-border: #cc4444;
-  --warning: #e5c07b;
+  --warning: #e8b95a;
 
   /* Status hues: the file icons, the PR icon's CI tint, the PR badges and the diff badges. */
-  --hue-red: #dc6b6b;
-  --hue-blue: #61afef;
-  --hue-yellow: #e5c07b;
-  --hue-orange: #e07850;
-  --hue-green: #5fb37f;
-  --hue-purple: #c678dd;
+  --hue-red: #f08a80;
+  --hue-blue: #9cc2ff;
+  --hue-yellow: #e8b95a;
+  --hue-orange: #e5874f;
+  --hue-green: #5bc88a;
+  --hue-purple: #c7b8ff;
 
-  /* Git's brand orange, muted to sit with the warm neutrals, on the sidebar's git badge. The one
+  /* Git's brand orange, muted to sit with the neutrals, on the sidebar's git badge. The one
      decorative colour here. */
   --git-logo: #b0604c;
 
@@ -70,24 +82,27 @@
   /* Selected text, in the terminal and the editor alike. Eight-digit hex rather than a `color-mix`
      on the accent, because xterm and Monaco parse this value themselves and understand only a
      literal colour — the same reason the sixteen ANSI slots below are spelled out. */
-  --selection: #e0785047;
+  --selection: #e5874f47;
   /* The editor's other find matches, beside the current one that `--selection` marks. */
-  --find-match: #e0785024;
-  --diff-inserted: #5fb37f26;
-  --diff-removed: #dc6b6b26;
+  --find-match: #e5874f24;
+  --diff-inserted: #5bc88a26;
+  --diff-removed: #f08a8026;
+  /* Two syntax colours restated over Monaco's own: keys and strings. */
+  --syntax-key: #9cc2ff;
+  --syntax-string: #b7dfa9;
 
   /* The terminal's palette, kept here with every other colour in the app: `terminalPane.ts` reads
      it back through `themeValue`, so a retint is still this file and nothing else. Left to itself
      xterm falls back to the harsh primaries of a VGA terminal. */
-  --term-black: #151110;
+  --term-black: #0f0f11;
   --term-red: #dc6b6b;
   --term-green: #7ec699;
   --term-yellow: #e5c07b;
   --term-blue: #61afef;
   --term-magenta: #c678dd;
   --term-cyan: #56b6c2;
-  --term-white: #eae8e6;
-  --term-bright-black: #5c5856;
+  --term-white: #ededef;
+  --term-bright-black: #5c5c66;
   --term-bright-red: #e88888;
   --term-bright-green: #98d1a8;
   --term-bright-yellow: #ecd08f;

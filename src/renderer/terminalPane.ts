@@ -9,10 +9,10 @@ import type { SessionKey } from '../shared/session.ts'
 /** xterm's palette, read back out of the theme — all sixteen slots, none left to chance. */
 function terminalTheme(): NonNullable<ConstructorParameters<typeof Terminal>[0]>['theme'] {
   return {
-    background: themeValue('--bg'),
+    background: themeValue('--bg-terminal'),
     foreground: themeValue('--fg'),
     cursor: themeValue('--accent'),
-    cursorAccent: themeValue('--bg'),
+    cursorAccent: themeValue('--bg-terminal'),
     selectionBackground: themeValue('--selection'),
     black: themeValue('--term-black'),
     red: themeValue('--term-red'),

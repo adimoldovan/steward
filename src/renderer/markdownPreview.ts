@@ -25,13 +25,13 @@ export const FRAME_CSP =
  * The fallbacks are what the app's own theme sets, for a shell built before the stylesheet applies.
  */
 export const FRAME_TOKENS: ReadonlyArray<readonly [string, string]> = [
-  ['--bg', '#151110'],
-  ['--fg', '#eae8e6'],
-  ['--fg-muted', '#a8a5a3'],
-  ['--bg-elevated', '#201e1c'],
-  ['--surface', '#2a2827'],
-  ['--border', '#2a2827'],
-  ['--link', '#61afef'],
+  ['--bg', '#111113'],
+  ['--fg', '#ededef'],
+  ['--fg-muted', '#a9a9b2'],
+  ['--bg-elevated', '#18181c'],
+  ['--surface', '#26262c'],
+  ['--border', '#222227'],
+  ['--link', '#9cc2ff'],
   ['--radius-sm', '6px'],
   ['--text-md', '15px'],
   ['--font-ui', 'ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, "Segoe UI", sans-serif'],

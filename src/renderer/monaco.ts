@@ -30,9 +30,8 @@ export const EDITOR_THEME = 'steward-dark'
 
 /**
  * `vs-dark` over the app's own surfaces: its editor is a lighter grey than anything else in the
- * window, and the seam shows against the panes either side of it. Only the chrome is restated —
- * the syntax colours are Monaco's, which read well enough on a warm ground and are not worth a
- * token apiece.
+ * window, and the seam shows against the panes either side of it. The chrome is restated, and of
+ * the syntax colours only keys and strings (`SYNTAX_RULES`); the rest are Monaco's.
  *
  * Deferred rather than run at import: `themeValue` reads the stylesheet, which is bundled
  * separately and need not have been applied when this module first evaluates.
@@ -62,6 +61,15 @@ const EDITOR_COLORS: ReadonlyArray<readonly [string, string]> = [
   ['diffEditor.removedTextBackground', '--diff-removed'],
 ]
 
+/** Monaco token scopes over theme tokens. A rule takes a colour without its `#`. */
+const SYNTAX_RULES: ReadonlyArray<readonly [string, string]> = [
+  ['key', '--syntax-key'],
+  ['attribute.name', '--syntax-key'],
+  ['string.key.json', '--syntax-key'],
+  ['string', '--syntax-string'],
+  ['string.value.json', '--syntax-string'],
+]
+
 let defined = false
 export function ensureEditorTheme(): void {
   if (defined) return
@@ -73,7 +81,11 @@ export function ensureEditorTheme(): void {
     const value = themeValue(name)
     if (value !== undefined) colors[key] = value
   }
-  monaco.editor.defineTheme(EDITOR_THEME, { base: 'vs-dark', inherit: true, rules: [], colors })
+  const rules = SYNTAX_RULES.flatMap(([token, name]) => {
+    const value = themeValue(name)
+    return value === undefined ? [] : [{ token, foreground: value.replace('#', '') }]
+  })
+  monaco.editor.defineTheme(EDITOR_THEME, { base: 'vs-dark', inherit: true, rules, colors })
 }
 
 export { monaco }
