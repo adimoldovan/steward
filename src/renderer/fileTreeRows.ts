@@ -89,6 +89,8 @@ export function fileRow(entry: FlatEntry, options: FileRowOptions): View {
     {
       class: 'file-row__copy',
       type: 'button',
+      // The tree is one Tab stop (roving tabindex on the rows), so the per-row button stays out of the Tab order.
+      tabindex: -1,
       title: 'Copy path (Shift for absolute)',
       'aria-label': `Copy path of ${entry.name}`,
       onClick: onlyMouse((event) => {

@@ -324,6 +324,104 @@ describe('FileTreeView expansion', () => {
   })
 })
 
+describe('FileTreeView keyboard', () => {
+  async function mounted(onOpen: (path: string) => void = () => {}): Promise<FileTreeView> {
+    vi.stubGlobal('steward', stubApi(basicTree))
+    const view = new FileTreeView({ onOpen, onOpenPinned: () => {} })
+    document.body.append(view.el)
+    view.show(workspace())
+    await tick()
+    return view
+  }
+
+  function press(key: string): void {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+  }
+
+  function tabStops(view: FileTreeView): string[] {
+    return [...view.el.querySelectorAll<HTMLElement>('[tabindex="0"], button:not([tabindex])')].map((el) => el.dataset.path ?? el.outerHTML)
+  }
+
+  it('is one Tab stop: the first row until a row is selected, then the selected row', async () => {
+    const view = await mounted()
+    expect(tabStops(view)).toEqual(['/root/empty'])
+    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    expect(tabStops(view)).toEqual(['/root/a.txt'])
+    rowFor(view, '/root/empty')!.focus()
+    expect(tabStops(view)).toEqual(['/root/empty'])
+    view.dispose()
+  })
+
+  it('falls back to the first row as the Tab stop when the selected row is collapsed away', async () => {
+    const view = await mounted()
+    view.reveal('/root/src/index.ts')
+    await tick()
+    expect(tabStops(view)).toEqual(['/root/src/index.ts'])
+    twistyOf(view, '/root/src').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(tabStops(view)).toEqual(['/root/empty'])
+    view.dispose()
+  })
+
+  it('ignores keys with a modifier, and keys under an open alert', async () => {
+    const view = await mounted()
+    rowFor(view, '/root/empty')!.focus()
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', metaKey: true, bubbles: true }))
+    expect(document.activeElement).toBe(rowFor(view, '/root/empty'))
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    clickMenuItem('Move to Trash')
+    alertOf(view)
+    press('ArrowDown')
+    expect(document.activeElement).toBe(rowFor(view, '/root/empty'))
+    dismissAlert(view, 'Cancel')
+    press('ArrowDown')
+    expect(document.activeElement).toBe(rowFor(view, '/root/src'))
+    view.dispose()
+  })
+
+  it('moves between visible rows with Up and Down, stopping at the ends', async () => {
+    const view = await mounted()
+    rowFor(view, '/root/empty')!.focus()
+    press('ArrowUp')
+    expect(document.activeElement).toBe(rowFor(view, '/root/empty'))
+    press('ArrowDown')
+    press('ArrowDown')
+    expect(document.activeElement).toBe(rowFor(view, '/root/a.txt'))
+    expect(rowFor(view, '/root/a.txt')!.getAttribute('aria-selected')).toBe('true')
+    press('ArrowDown')
+    expect(document.activeElement).toBe(rowFor(view, '/root/a.txt'))
+    view.dispose()
+  })
+
+  it('opens a folder with Right, then steps into it; Left steps out to the parent, then closes it', async () => {
+    const view = await mounted()
+    rowFor(view, '/root/src')!.focus()
+    press('ArrowRight')
+    expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('true')
+    expect(document.activeElement).toBe(rowFor(view, '/root/src'))
+    press('ArrowRight')
+    expect(document.activeElement).toBe(rowFor(view, '/root/src/index.ts'))
+    press('ArrowLeft')
+    expect(document.activeElement).toBe(rowFor(view, '/root/src'))
+    press('ArrowLeft')
+    expect(rowFor(view, '/root/src/index.ts')).toBeNull()
+    expect(document.activeElement).toBe(rowFor(view, '/root/src'))
+    view.dispose()
+  })
+
+  it('opens a file with Enter, and toggles a folder', async () => {
+    const opened: string[] = []
+    const view = await mounted((path) => opened.push(path))
+    rowFor(view, '/root/a.txt')!.focus()
+    press('Enter')
+    expect(opened).toEqual(['/root/a.txt'])
+    rowFor(view, '/root/src')!.focus()
+    press('Enter')
+    expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
+    expect(opened).toEqual(['/root/a.txt'])
+    view.dispose()
+  })
+})
+
 describe('FileTreeView reveal', () => {
   const deepTree: Tree = {
     ...basicTree,

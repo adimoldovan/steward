@@ -69,6 +69,8 @@ export class FileTreeView implements View {
    */
   private readonly expandedByWorkspace = new Map<string, Set<string>>()
   private rows = new Map<string, RowEntry>()
+  /** The rows on screen, in order — what the arrow keys walk. */
+  private visible: FlatEntry[] = []
   private selected: string | null = null
   /** Set by `reveal` until that row is drawn, which can take one listing per collapsed ancestor. */
   private scrollTo: string | null = null
@@ -92,7 +94,7 @@ export class FileTreeView implements View {
       if (this.selected !== null && isWithin(this.selected, path)) this.selected = null
       closeTabsUnder(path)
     }
-    this.listEl = h('div', { class: 'file-tree-list', role: 'tree' })
+    this.listEl = h('div', { class: 'file-tree-list', role: 'tree', onKeydown: this.onTreeKeyDown, onFocusin: this.applyTabStop })
     this.el = h('div', { class: 'file-tree' }, this.listEl)
     this.el.addEventListener('contextmenu', this.onBackgroundContextMenu)
     // The root drop zone: a row's own dragover/drop stop propagation before reaching here
@@ -147,6 +149,54 @@ export class FileTreeView implements View {
     if (cancel === undefined) return
     event.preventDefault()
     cancel.run()
+  }
+
+  /** The WAI-ARIA tree pattern, keyed off the focused row rather than the selection: a click on a folder focuses it without selecting it. */
+  private readonly onTreeKeyDown = (event: Event): void => {
+    if (!(event instanceof KeyboardEvent) || event.metaKey || event.ctrlKey || event.altKey || this.alert !== null) return
+    const target = event.target
+    if (!(target instanceof HTMLElement) || target.getAttribute('role') !== 'treeitem') return
+    const index = this.visible.findIndex((row) => row.path === target.dataset.path)
+    const entry = this.visible[index]
+    if (entry === undefined) return
+    let next: FlatEntry | undefined
+    switch (event.key) {
+      case 'ArrowDown':
+        next = this.visible[index + 1]
+        break
+      case 'ArrowUp':
+        next = this.visible[index - 1]
+        break
+      case 'ArrowRight':
+        if (!entry.hasChildren) return
+        if (!entry.expanded) this.toggle(entry.path)
+        else next = this.visible[index + 1]
+        break
+      case 'ArrowLeft':
+        if (entry.hasChildren && entry.expanded) this.toggle(entry.path)
+        else next = this.visible.slice(0, index).reverse().find((row) => row.depth < entry.depth)
+        break
+      case 'Enter':
+        if (!entry.isDirectory) this.open(entry)
+        else if (entry.hasChildren) this.toggle(entry.path)
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    if (next === undefined) return
+    this.selected = next.path
+    this.scrollTo = next.path
+    this.applySelection()
+    this.rows.get(next.path)?.view.el.focus()
+  }
+
+  private open(entry: FlatEntry): void {
+    this.selected = entry.path
+    this.applySelection()
+    this.callbacks.onOpen(entry.path)
+    // A symlink to a file outside the workspace, or to nothing, also reads as missing.
+    if (!entry.isSymlink) this.refreshIfMissing(entry.path)
   }
 
   /**
@@ -332,9 +382,18 @@ export class FileTreeView implements View {
   private render(): void {
     if (this.disposed) return
     const root = this.root
+    const focused = this.listEl.contains(document.activeElement)
+      ? document.activeElement?.closest<HTMLElement>('[role="treeitem"]')?.dataset.path
+      : undefined
+    this.visible = this.flatten()
     // flatten() returns [] whenever root is null, so the placeholder root never reaches fileRow.
-    this.reconcile(this.flatten(), root ?? '')
+    this.reconcile(this.visible, root ?? '')
     this.applySelection()
+    // A toggled row is rebuilt (`rowKey` holds `expanded`), and removing its element drops focus to the body.
+    if (focused !== undefined && !this.listEl.contains(document.activeElement)) {
+      const target = this.rows.get(focused)?.view.el ?? this.listEl.querySelector<HTMLElement>('[tabindex="0"]')
+      target?.focus()
+    }
     const rootResult = root === null ? undefined : this.cache.get(root)
     if (rootResult === undefined) this.setMessage(null)
     else if (rootResult.kind === 'unavailable') this.setMessage({ title: 'Folder Unavailable', detail: root ?? undefined })
@@ -363,6 +422,7 @@ export class FileTreeView implements View {
       row.view.el.classList.toggle('file-row--selected', path === this.selected)
       row.view.el.setAttribute('aria-selected', String(path === this.selected))
     }
+    this.applyTabStop()
     const target = this.scrollTo === null ? undefined : this.rows.get(this.scrollTo)
     if (target === undefined) {
       // Nothing left to load means the row is not coming (an ignored folder, a deleted file), and a
@@ -372,6 +432,18 @@ export class FileTreeView implements View {
     }
     this.scrollTo = null
     target.view.el.scrollIntoView({ block: 'nearest' })
+  }
+
+  /**
+   * Roving tabindex: the tree is one Tab stop — the focused row, else the selected one, else the
+   * first. Focus comes first because a click on a folder, a twisty or a drag focuses a row without
+   * selecting it, and a second `tabindex="0"` would make Tab land back inside the tree.
+   */
+  private readonly applyTabStop = (): void => {
+    const active = document.activeElement
+    const focused = active instanceof HTMLElement && this.listEl.contains(active) ? active.closest<HTMLElement>('[role="treeitem"]')?.dataset.path : undefined
+    const tabStop = [focused, this.selected].find((path) => path != null && this.rows.has(path)) ?? this.visible[0]?.path
+    for (const [path, row] of this.rows) row.view.el.setAttribute('tabindex', path === tabStop ? '0' : '-1')
   }
 
   private rowKey(entry: FlatEntry): string {
@@ -398,13 +470,7 @@ export class FileTreeView implements View {
     const options: FileRowOptions = {
       root,
       onToggle: (path) => this.toggle(path),
-      onOpen: (path) => {
-        this.selected = path
-        this.applySelection()
-        this.callbacks.onOpen(path)
-        // A symlink to a file outside the workspace, or to nothing, also reads as missing.
-        if (!entry.isSymlink) this.refreshIfMissing(path)
-      },
+      onOpen: () => this.open(entry),
       onOpenPinned: this.callbacks.onOpenPinned,
       copyToClipboard: this.copyToClipboard,
       onContextMenu: (event, contextEntry) => this.showContextMenu(event, contextEntry, root),
