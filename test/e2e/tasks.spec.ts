@@ -17,7 +17,7 @@ test('a task added on the Tasks page is read by the steward tool and starts a wo
     await expect(window.getByRole('region', { name: 'Home' })).toBeHidden()
     await expect(page).toContainText('No tasks.')
 
-    await page.getByLabel('Project', { exact: true }).selectOption({ label: 'scratch' })
+    await page.getByLabel('Workspace', { exact: true }).selectOption({ label: 'scratch' })
     await page.getByLabel('Name', { exact: true }).fill('Fix the row')
     await page.getByLabel('Description', { exact: true }).fill('It is wrong.')
     await page.getByRole('button', { name: 'Add Task' }).click()
@@ -40,7 +40,8 @@ test('a task added on the Tasks page is read by the steward tool and starts a wo
     // A write by the tool shows after the window gets focus again.
     steward('task', 'update', '1', '--status', 'in-progress')
     await window.evaluate(() => globalThis.dispatchEvent(new Event('focus')))
-    await expect(row.getByLabel('Status of s-1')).toHaveValue('in-progress')
+    await expect(page.getByLabel('Status', { exact: true })).toHaveValue('in-progress')
+    await expect(page.locator('.tasks-group--in-progress').getByTestId('task-1')).toBeVisible()
 
     await row.click({ button: 'right' })
     await window.getByRole('menuitem', { name: 'Implement in New Worktree' }).click()
@@ -52,10 +53,10 @@ test('a task added on the Tasks page is read by the steward tool and starts a wo
     await page.getByLabel('Name', { exact: true }).fill('Second')
     await page.getByRole('button', { name: 'Add Task' }).click()
     const second = page.getByTestId('task-2')
-    await expect(second.getByLabel('Status of s-2')).toHaveValue('todo')
+    await expect(page.locator('.tasks-group--todo').getByTestId('task-2')).toBeVisible()
     await second.click({ button: 'right' })
     await window.getByRole('menuitem', { name: 'Open in New Worktree in Background' }).click()
-    await expect(second.getByLabel('Status of s-2')).toHaveValue('in-progress')
+    await expect(page.locator('.tasks-group--in-progress').getByTestId('task-2')).toBeVisible()
   } finally {
     await close()
   }

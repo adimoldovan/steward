@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AUTOSAVE_DELAY, changedFields, orderedTasks, TasksPageView } from '../../../src/renderer/tasksPage.ts'
+import { AUTOSAVE_DELAY, changedFields, groupedTasks, TasksPageView } from '../../../src/renderer/tasksPage.ts'
 import type { Task, TaskChanges } from '../../../src/shared/tasks.ts'
 import { getByLabel, getByRole, getByText, queryAllByRole } from '../helpers/query.ts'
 
@@ -97,6 +97,7 @@ beforeEach(() => {
       },
     },
     workspaces: { read: () => Promise.resolve({ ok: true, workspaces }) },
+    uiState: { startCommands: () => Promise.resolve({ issue: '', pullRequest: '', handover: '' }) },
     worktrees: { create: () => Promise.resolve(createAnswer) },
   })
 })
@@ -109,10 +110,20 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('orderedTasks', () => {
-  it('puts done tasks last and keeps each part in id order', () => {
-    const ordered = orderedTasks([task({ id: 3 }), task({ id: 1, status: 'done' }), task({ id: 2, status: 'in-progress' })])
-    expect(ordered.map((each) => each.id)).toEqual([2, 3, 1])
+describe('groupedTasks', () => {
+  it('groups by status in status order, keeps each group in id order, and leaves out empty groups and other workspaces', () => {
+    const all = [task({ id: 3 }), task({ id: 1, status: 'done' }), task({ id: 2 }), task({ id: 4, project: 'w2', status: 'in-progress' })]
+    const ids = (workspace: string | null): Array<[string, number[]]> =>
+      groupedTasks(all, workspace).map(([status, group]) => [status, group.map((each) => each.id)])
+    expect(ids(null)).toEqual([
+      ['todo', [2, 3]],
+      ['in-progress', [4]],
+      ['done', [1]],
+    ])
+    expect(ids('w1')).toEqual([
+      ['todo', [2, 3]],
+      ['done', [1]],
+    ])
   })
 })
 
@@ -172,7 +183,7 @@ describe('TasksPageView', () => {
   it('offers no project that is gone in the add form', async () => {
     workspaces = [...workspaces, workspace('w2', 'other')]
     await shown()
-    const project = field<HTMLSelectElement>('Project')
+    const project = field<HTMLSelectElement>('Workspace')
     project.value = 'w2'
     workspaces = [workspace('w1', 'project')]
     window.dispatchEvent(new Event('focus'))
@@ -225,7 +236,7 @@ describe('TasksPageView', () => {
     row(1).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     const name = nameField()
     expect(name.value).toBe('First')
-    expect(field<HTMLSelectElement>('Project').value).toBe('gone')
+    expect(field<HTMLSelectElement>('Workspace').value).toBe('gone')
     expect(getByRole(form(), 'heading').textContent).toBe('s-1')
     expect(submitButton().hidden).toBe(true)
     expect(row(1).getAttribute('aria-current')).toBe('true')
@@ -304,7 +315,7 @@ describe('TasksPageView', () => {
     window.dispatchEvent(new Event('focus'))
     await settle()
     expect(name.value).toBe('Mine')
-    expect(field<HTMLSelectElement>('Project').value).toBe('w2')
+    expect(field<HTMLSelectElement>('Workspace').value).toBe('w2')
     expect(field<HTMLTextAreaElement>('Description').value).toBe('new plan')
     await change(name)
     expect(updates).toEqual([[1, { name: 'Mine' }]])
@@ -327,13 +338,13 @@ describe('TasksPageView', () => {
   it('adds one Unknown project option however often the task is opened, and New Task takes it away', async () => {
     tasks = [task({ project: 'gone' })]
     await shown()
-    const options = (): string[] => [...field<HTMLSelectElement>('Project').options].map((option) => option.value)
+    const options = (): string[] => [...field<HTMLSelectElement>('Workspace').options].map((option) => option.value)
     row(1).click()
     row(1).click()
     expect(options()).toEqual(['w1', 'gone'])
     getByRole(view!.el, 'button', { name: 'New Task' }).click()
     expect(options()).toEqual(['w1'])
-    expect(field<HTMLSelectElement>('Project').value).toBe('w1')
+    expect(field<HTMLSelectElement>('Workspace').value).toBe('w1')
     expect(getByRole(form(), 'heading').textContent).toBe('New task')
     expect(row(1).getAttribute('aria-current')).toBe('false')
   })
@@ -352,23 +363,23 @@ describe('TasksPageView', () => {
     expect(problem().hidden).toBe(true)
   })
 
-  it('gives focus back to what had it after a redraw: the row, or its status menu', async () => {
+  it('gives focus back to what had it after a redraw: the row, or its checkbox', async () => {
     await shown()
     row(1).focus()
     window.dispatchEvent(new Event('focus'))
     await settle()
     expect(document.activeElement).toBe(row(1))
 
-    getByLabel(row(1), 'Status of s-1').focus()
+    getByLabel(row(1), 's-1 done').focus()
     window.dispatchEvent(new Event('focus'))
     await settle()
-    expect(document.activeElement).toBe(getByLabel(row(1), 'Status of s-1'))
+    expect(document.activeElement).toBe(getByLabel(row(1), 's-1 done'))
   })
 
-  it('opens the edit form for Space on the row, and not for a key on its status menu', async () => {
+  it('opens the edit form for Space on the row, and not for a key on its checkbox', async () => {
     await shown()
     const name = field<HTMLInputElement>('Name')
-    getByLabel(row(1), 'Status of s-1').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    getByLabel(row(1), 's-1 done').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
     expect(name.value).toBe('')
     row(1).dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }))
     expect(name.value).toBe('First')
@@ -396,10 +407,69 @@ describe('TasksPageView', () => {
   it('says so when the task it changes is gone', async () => {
     await shown()
     tasks = []
-    const status = getByLabel(row(1), 'Status of s-1') as HTMLSelectElement
-    status.value = 'done'
-    status.dispatchEvent(new Event('change'))
+    const done = getByLabel(row(1), 's-1 done') as HTMLInputElement
+    done.checked = true
+    done.dispatchEvent(new Event('change'))
     await settle()
     expect(problem().textContent).toBe('That task is gone. Another program deleted it.')
+  })
+
+  it('marks a task done and back to todo with its checkbox, and opens no row for the click', async () => {
+    tasks = [task({ status: 'in-progress' })]
+    await shown()
+    const done = (): HTMLInputElement => getByLabel(row(1), 's-1 done') as HTMLInputElement
+    expect(done().checked).toBe(false)
+    done().click()
+    await settle()
+    expect(updates).toEqual([[1, { status: 'done' }]])
+    expect(done().checked).toBe(true)
+    expect(nameField().value).toBe('')
+    done().click()
+    await settle()
+    expect(updates.at(-1)).toEqual([1, { status: 'todo' }])
+  })
+
+  it('shows the groups with their counts, and filters by workspace with a chip', async () => {
+    workspaces = [...workspaces, workspace('w2', 'other')]
+    tasks = [task(), task({ id: 2, status: 'done' }), task({ id: 3, project: 'w2' })]
+    await shown()
+    const headings = (): string[] => [...view!.el.querySelectorAll('h3')].map((each) => `${each.textContent} ${each.nextElementSibling?.textContent}`)
+    expect(headings()).toEqual(['To do 2', 'Done 1'])
+    const chip = (name: string): HTMLElement => getByRole(view!.el, 'button', { name })
+    expect(chip('All workspaces').getAttribute('aria-pressed')).toBe('true')
+    chip('other').click()
+    expect(chip('other').getAttribute('aria-pressed')).toBe('true')
+    expect(headings()).toEqual(['To do 1'])
+    expect(queryAllByRole(view!.el, 'button', { name: TASK_ROW }).map((each) => each.getAttribute('data-testid'))).toEqual(['task-3'])
+    chip('All workspaces').click()
+    expect(queryAllByRole(view!.el, 'button', { name: TASK_ROW })).toHaveLength(3)
+  })
+
+  it('shows the status, the worktree and the command Implement sends for the open task, and runs it', async () => {
+    let created: unknown[] = []
+    ;(window.steward.worktrees as { create: unknown }).create = (...args: unknown[]) => {
+      created = args
+      return Promise.resolve(null)
+    }
+    await shown()
+    expect(getByRole(view!.el, 'button', { name: 'Implement in New Worktree' }).hidden).toBe(true)
+    row(1).click()
+    expect(field<HTMLSelectElement>('Status').value).toBe('todo')
+    expect(view!.el.textContent).toContain('None yet')
+    expect(view!.el.textContent).toContain('Sends /implement s-1 to Claude')
+    const status = field<HTMLSelectElement>('Status')
+    status.value = 'in-progress'
+    status.dispatchEvent(new Event('change', { bubbles: true }))
+    await settle()
+    expect(updates).toEqual([[1, { status: 'in-progress' }]])
+
+    workspaces = [...workspaces, workspace('w9', 'task-s-1', 'w1')]
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(view!.el.textContent).toContain('task-s-1')
+    expect(view!.el.textContent).not.toContain('None yet')
+    getByRole(view!.el, 'button', { name: 'Implement in New Worktree' }).click()
+    await settle()
+    expect(created).toEqual(['w1', { kind: 'issue', issue: { worktreeName: 'task-s-1' } }, '', true, true])
   })
 })

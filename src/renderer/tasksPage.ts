@@ -1,21 +1,16 @@
 import { copyToClipboard } from './clipboard.ts'
 import { h, onEnterOrSpace, type View } from './dom.ts'
 import { openContextMenu } from './fileTreeMenu.ts'
+import { DEFAULT_START_COMMANDS, startCommand, type StartCommands } from '../shared/startCommands.ts'
 import { TASK_STATUSES, taskWorktreeName, type NewTask, type Task, type TaskChanges, type TaskStatus } from '../shared/tasks.ts'
 import { isArchived, rootWorkspaces, type Workspace } from '../shared/workspace.ts'
 
 const STATUS_LABEL: Record<TaskStatus, string> = { todo: 'To do', 'in-progress': 'In progress', done: 'Done' }
-const STATUS_ICON: Record<TaskStatus, string> = { todo: 'circle-large-outline', 'in-progress': 'play-circle', done: 'pass' }
 const GONE = 'That task is gone. Another program deleted it.'
 const NOT_SAVED = 'Not saved. The project must be a workspace, and the task must still be there.'
 /** How long the form waits after the last key before it saves. A field that loses focus saves at once. */
 export const AUTOSAVE_DELAY = 600
 const SAVED_NOTICE_TIME = 2000
-
-/** Open work first, done tasks last, each by id. */
-export function orderedTasks(tasks: readonly Task[]): Task[] {
-  return [...tasks].sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done') || a.id - b.id)
-}
 
 function messageOf(error: unknown): string {
   return `The tasks database gave an error: ${error instanceof Error ? error.message : String(error)}`
@@ -33,22 +28,50 @@ export function changedFields(task: Task, fields: NewTask): TaskChanges {
   }
 }
 
+/** The tasks that pass the workspace filter, in groups by status and each group by id. */
+export function groupedTasks(tasks: readonly Task[], workspace: string | null): Array<[TaskStatus, Task[]]> {
+  const shown = tasks.filter((task) => workspace === null || task.project === workspace).sort((a, b) => a.id - b.id)
+  return TASK_STATUSES.map((status): [TaskStatus, Task[]] => [status, shown.filter((task) => task.status === status)]).filter(
+    ([, group]) => group.length > 0,
+  )
+}
+
 /**
  * The Tasks page: every task in `tasks.db` in a list on the left, and one form on the right. The form
  * holds the task of the selected row and saves by itself; with no row selected it adds a task.
  */
 export class TasksPageView implements View {
   readonly el: HTMLElement
-  private readonly project = h('select', { class: 'tasks-detail__field tasks-detail__project', 'aria-label': 'Project' })
-  private readonly name = h('input', { class: 'tasks-detail__field tasks-detail__name', type: 'text', placeholder: 'Task name', 'aria-label': 'Name' })
+  private readonly project = h('select', { class: 'tasks-detail__select', 'aria-label': 'Workspace' })
+  private readonly status = h(
+    'select',
+    { class: 'tasks-detail__select', 'aria-label': 'Status' },
+    ...TASK_STATUSES.map((value) => h('option', { value }, STATUS_LABEL[value])),
+  )
+  private readonly worktree = h('span', { class: 'tasks-detail__value' })
+  private readonly name = h('input', { class: 'tasks-detail__name', type: 'text', placeholder: 'Task name', 'aria-label': 'Name' })
   private readonly description = h('textarea', {
-    class: 'tasks-detail__field tasks-detail__description',
-    placeholder: 'Description',
+    class: 'tasks-detail__description',
+    rows: 7,
+    placeholder: 'What done looks like, files to touch, links. Claude gets this with the task.',
     'aria-label': 'Description',
   })
-  private readonly heading = h('h2', { class: 'home-view__heading tasks-detail__heading' }, 'New task')
+  private readonly heading = h('h2', { class: 'tasks-detail__heading' }, 'New task')
   private readonly saved = h('span', { class: 'tasks-detail__saved', role: 'status', hidden: true }, 'Saved')
-  private readonly submit = h('button', { type: 'submit', class: 'panel-button panel-button--primary' }, 'Add Task')
+  private readonly more = h(
+    'button',
+    { type: 'button', class: 'tasks-detail__more', 'aria-label': 'More actions', title: 'More actions', hidden: true },
+    h('i', { class: 'codicon codicon-kebab-vertical' }),
+  )
+  private readonly submit = h('button', { type: 'submit', class: 'panel-button panel-button--primary tasks-detail__primary' }, 'Add Task')
+  private readonly implement = h(
+    'button',
+    { type: 'button', class: 'panel-button panel-button--primary tasks-detail__primary', hidden: true },
+    h('i', { class: 'codicon codicon-git-branch' }),
+    'Implement in New Worktree',
+  )
+  private readonly sends = h('p', { class: 'tasks-detail__sends', hidden: true })
+  private readonly filters = h('div', { class: 'tasks-page__filters', role: 'group', 'aria-label': 'Workspaces', hidden: true })
   private readonly rows = h('div', { class: 'tasks-page__rows', hidden: true })
   /** Hidden until a read answers: a database that cannot be read is not an empty list. */
   private readonly empty = h('p', { class: 'my-pulls-section__empty', hidden: true }, 'No tasks.')
@@ -56,6 +79,11 @@ export class TasksPageView implements View {
   private readonly problem = h('p', { class: 'my-pulls__status', role: 'alert', hidden: true })
   private tasks: readonly Task[] = []
   private projects: readonly Workspace[] = []
+  /** Every workspace, worktrees too: the form names the worktree its task started. */
+  private workspaces: readonly Workspace[] = []
+  private commands: StartCommands = DEFAULT_START_COMMANDS
+  /** The workspace whose tasks the list shows, or `null` for all of them. */
+  private filter: string | null = null
   /**
    * The task in the form, as the database had it at the last read or save. A save sends only the
    * fields the form changed from it, so a field another program wrote meanwhile is not written back.
@@ -88,36 +116,59 @@ export class TasksPageView implements View {
         },
         onChange: () => this.autosave(),
       },
-      h('div', { class: 'tasks-detail__header' }, this.heading, this.saved),
-      this.name,
-      this.project,
-      this.description,
-      this.submit,
+      h(
+        'div',
+        { class: 'tasks-detail__body' },
+        h('div', { class: 'tasks-detail__header' }, this.heading, this.saved, h('span', { class: 'tasks-detail__spacer' }), this.more),
+        this.name,
+        h(
+          'div',
+          { class: 'tasks-detail__facts' },
+          h('span', { class: 'tasks-detail__label tasks-detail__status-row' }, 'Status'),
+          h('span', { class: 'tasks-detail__status-row' }, this.status),
+          h('span', { class: 'tasks-detail__label' }, 'Workspace'),
+          h('span', {}, this.project),
+          h('span', { class: 'tasks-detail__label tasks-detail__status-row' }, 'Worktree'),
+          h('span', { class: 'tasks-detail__status-row' }, this.worktree),
+        ),
+        h('div', { class: 'tasks-detail__field' }, h('span', { class: 'tasks-detail__label' }, 'Description'), this.description),
+      ),
+      h('div', { class: 'tasks-detail__footer' }, this.submit, this.implement, this.sends),
     )
+    this.status.addEventListener('change', (event) => {
+      // Not the form's change: a status is its own write, not part of the text the form saves.
+      event.stopPropagation()
+      if (this.editing !== null) void this.setStatus(this.editing.id, this.status.value as TaskStatus)
+    })
+    this.more.addEventListener('click', () => {
+      const task = this.editing
+      if (task === null) return
+      const box = this.more.getBoundingClientRect()
+      const at = new MouseEvent('contextmenu', { clientX: box.left, clientY: box.bottom })
+      this.showMenu(at, task, this.projectOf(task))
+    })
+    this.implement.addEventListener('click', () => {
+      const task = this.editing
+      if (task !== null) void this.startWork(task, this.projectOf(task), true, true)
+    })
     const newTask = h(
       'button',
       {
         type: 'button',
-        class: 'panel-button',
+        class: 'panel-button panel-button--primary tasks-page__new',
         onClick: () => {
           this.edit(null)
           this.name.focus()
         },
       },
+      h('i', { class: 'codicon codicon-add' }),
       'New Task',
     )
     this.el = h(
       'div',
       { class: 'tasks-page', hidden: true },
-      h(
-        'div',
-        { class: 'tasks-page__list' },
-        h('div', { class: 'tasks-page__header' }, h('h1', { class: 'home-view__title' }, 'Tasks'), newTask),
-        this.problem,
-        this.empty,
-        this.rows,
-      ),
-      form,
+      h('div', { class: 'tasks-page__header' }, h('h1', { class: 'tasks-page__title' }, 'Tasks'), this.filters, h('span', { class: 'tasks-detail__spacer' }), newTask),
+      h('div', { class: 'tasks-page__body' }, h('section', { class: 'tasks-page__list', 'aria-label': 'Task list' }, this.problem, this.empty, this.rows), form),
     )
     // The `steward` command line tool writes the same database, and nothing announces its writes.
     window.addEventListener('focus', this.onFocus)
@@ -134,6 +185,8 @@ export class TasksPageView implements View {
     this.showProblem(null)
     // Its rows go too: a read of the new folder can fail, and their ids would name other tasks there.
     this.tasks = []
+    this.filter = null
+    this.filters.hidden = true
     this.rows.replaceChildren()
     this.rows.hidden = true
     this.empty.hidden = true
@@ -146,12 +199,18 @@ export class TasksPageView implements View {
     await saves
     if (sequence !== this.sequence) return
     try {
-      const [tasks, read] = await Promise.all([window.steward.tasks.list(), window.steward.workspaces.read()])
+      const [tasks, read, commands] = await Promise.all([
+        window.steward.tasks.list(),
+        window.steward.workspaces.read(),
+        window.steward.uiState.startCommands(),
+      ])
       if (sequence !== this.sequence) return
       // A save queued during the read may have landed after it, so its answer may be older than the form.
       if (saves !== this.pendingSave) return await this.load()
       this.tasks = tasks
-      this.projects = read.ok ? rootWorkspaces(read.workspaces) : []
+      this.workspaces = read.ok ? read.workspaces : []
+      this.projects = rootWorkspaces(this.workspaces)
+      this.commands = commands
       if (this.readFailed) this.showProblem(null)
       this.refreshForm()
       this.render()
@@ -203,26 +262,83 @@ export class TasksPageView implements View {
     return this.projects.some((workspace) => workspace.id === id) ? id : ''
   }
 
+  private projectOf(task: Task): Workspace | undefined {
+    return this.projects.find((workspace) => workspace.id === task.project)
+  }
+
   private render(): void {
-    // A redraw replaces the rows, so the row or the status menu that had focus gets it back.
+    // A redraw replaces the rows, so the row or the checkbox that had focus gets it back.
     const active = document.activeElement
     const focused = active instanceof HTMLElement && this.rows.contains(active) ? active.closest('[data-testid]') : null
     const focusedID = focused?.getAttribute('data-testid') ?? null
-    const onStatus = active instanceof HTMLSelectElement
+    const onCheckbox = active instanceof HTMLInputElement
     // The add form never offers a workspace that is gone. An edit keeps its task's project, gone or not.
     this.setProjects(this.editing === null ? this.knownProject(this.project.value) : this.project.value)
+    const used = [...new Set(this.tasks.map((task) => task.project))]
+    if (this.filter !== null && !used.includes(this.filter)) this.filter = null
+    this.renderFilters(used)
     this.empty.hidden = this.tasks.length > 0
     this.rows.hidden = this.tasks.length === 0
-    this.rows.replaceChildren(...orderedTasks(this.tasks).map((task) => this.row(task)))
+    this.rows.replaceChildren(
+      ...groupedTasks(this.tasks, this.filter).map(([status, group]) =>
+        h(
+          'div',
+          { class: `tasks-group tasks-group--${status}` },
+          h(
+            'div',
+            { class: 'tasks-group__header' },
+            h('span', { class: 'tasks-group__dot', 'aria-hidden': 'true' }),
+            h('h3', { class: 'tasks-group__title' }, STATUS_LABEL[status]),
+            h('span', { class: 'tasks-group__count' }, String(group.length)),
+          ),
+          ...group.map((task) => this.row(task)),
+        ),
+      ),
+    )
     if (focusedID !== null) {
-      this.rows.querySelector<HTMLElement>(`[data-testid="${focusedID}"]${onStatus ? ' select' : ''}`)?.focus()
+      this.rows.querySelector<HTMLElement>(`[data-testid="${focusedID}"]${onCheckbox ? ' input' : ''}`)?.focus()
     }
     this.markSelected()
+    this.refreshFacts()
+  }
+
+  /** One chip per workspace that has a task, and none while every task is in the same one. */
+  private renderFilters(used: readonly string[]): void {
+    this.filters.hidden = used.length < 2
+    const chip = (id: string | null, label: string): HTMLElement =>
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'tasks-page__filter',
+          'aria-pressed': String(this.filter === id),
+          onClick: () => {
+            this.filter = id
+            this.render()
+          },
+        },
+        label,
+      )
+    const named = used.map((id) => [id, this.projects.find((workspace) => workspace.id === id)?.name ?? 'Unknown project'] as const)
+    this.filters.replaceChildren(chip(null, 'All workspaces'), ...named.map(([id, name]) => chip(id, name)))
+  }
+
+  /** The parts of the form that come from the database, not from what the user types. */
+  private refreshFacts(): void {
+    const task = this.editing
+    const id = task === null ? null : taskWorktreeName(task.id)
+    const made = this.workspaces.find((workspace) => workspace.parentID === task?.project && workspace.name === id && !isArchived(workspace))
+    this.worktree.textContent = made?.name ?? 'None yet'
+    this.worktree.classList.toggle('tasks-detail__value--none', made === undefined)
+    if (task === null) return
+    if (document.activeElement !== this.status) this.status.value = task.status
+    this.implement.disabled = this.projectOf(task) === undefined
+    this.sends.replaceChildren('Sends ', h('code', {}, `${startCommand(this.commands, 'issue')} s-${task.id}`), ' to Claude')
   }
 
   private markSelected(): void {
     const selected = this.editing === null ? null : `task-${this.editing.id}`
-    for (const row of this.rows.children) {
+    for (const row of this.rows.querySelectorAll('.tasks-row')) {
       const isSelected = row.getAttribute('data-testid') === selected
       row.classList.toggle('tasks-row--selected', isSelected)
       row.setAttribute('aria-current', String(isSelected))
@@ -242,17 +358,15 @@ export class TasksPageView implements View {
   }
 
   private row(task: Task): HTMLElement {
-    const project = this.projects.find((workspace) => workspace.id === task.project)
-    const status = h(
-      'select',
-      {
-        class: 'my-pulls-section__sort',
-        'aria-label': `Status of s-${task.id}`,
-        onClick: (event: Event) => event.stopPropagation(),
-        onChange: () => void this.setStatus(task.id, status.value as TaskStatus),
-      },
-      ...TASK_STATUSES.map((value) => h('option', { value, selected: value === task.status }, STATUS_LABEL[value])),
-    )
+    const project = this.projectOf(task)
+    const done = h('input', {
+      type: 'checkbox',
+      class: 'tasks-row__check',
+      checked: task.status === 'done',
+      'aria-label': `s-${task.id} done`,
+      onClick: (event: Event) => event.stopPropagation(),
+      onChange: () => void this.setStatus(task.id, done.checked ? 'done' : 'todo'),
+    })
     return h(
       'div',
       {
@@ -267,14 +381,11 @@ export class TasksPageView implements View {
           if (event instanceof MouseEvent) this.showMenu(event, task, project)
         },
       },
-      h('i', { class: `codicon codicon-${STATUS_ICON[task.status]} tasks-row__icon` }),
-      h(
-        'div',
-        { class: 'my-pulls-row__text' },
-        h('div', { class: 'my-pulls-row__title' }, `s-${task.id} ${task.name}`),
-        h('div', { class: 'my-pulls-row__meta' }, project?.name ?? 'Unknown project'),
-      ),
-      status,
+      done,
+      h('span', { class: 'tasks-row__id' }, `s-${task.id}`),
+      ' ',
+      h('span', { class: 'tasks-row__name' }, task.name),
+      h('span', { class: 'tasks-row__workspace' }, project?.name ?? 'Unknown project'),
     )
   }
 
@@ -345,8 +456,11 @@ export class TasksPageView implements View {
     this.description.value = task?.description ?? ''
     this.heading.textContent = task === null ? 'New task' : `s-${task.id}`
     this.submit.hidden = task !== null
+    for (const el of [this.implement, this.sends, this.more]) el.hidden = task === null
+    for (const el of this.el.querySelectorAll<HTMLElement>('.tasks-detail__status-row')) el.hidden = task === null
     this.saved.hidden = true
     this.markSelected()
+    this.refreshFacts()
     if (task !== null) this.name.focus()
   }
 
