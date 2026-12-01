@@ -4,7 +4,6 @@ import { MyPullRequestsView } from './myPullRequests.ts'
 import { TasksPageView } from './tasksPage.ts'
 import { openCommandPalette } from './commandPalette.ts'
 import { openWorkspaceSwitcher } from './workspaceSwitcher.ts'
-import { openContextMenu } from './fileTreeMenu.ts'
 import { bindCommandShortcuts, isBareCommandKeydown } from './commandShortcuts.ts'
 import { DiffEditorView } from './diffEditor.ts'
 import { createMonacoBuffer, EditorView } from './editor.ts'
@@ -220,12 +219,7 @@ const sidebar = new SidebarView((workspace) => {
   if (workspace !== null) window.steward.workspaces.activated(workspace.id)
 }, gitRepoIDs)
 
-/** The gear's menu. Both settings handlers close it first: they refuse while any overlay is up, and
- * a File-menu pick sends no click that would close it on its own. */
-let closeSettingsMenu: (() => void) | null = null
-
 const openWorkspaceSettings = (): void => {
-  closeSettingsMenu?.()
   sidebar.closeCurrentOverlay()
   // A file-tree prompt may still be up, and a second scrim over it would take both down on one click.
   if (isOverlayOpen()) return
@@ -236,7 +230,6 @@ window.steward.menu.on('menu:openSettings', openWorkspaceSettings)
 // Steward ▸ Settings…: the app-wide settings are a section of Home. Not while an overlay is up,
 // for the reason Show Archived Worktrees gives below.
 const openAppSettings = (): void => {
-  closeSettingsMenu?.()
   if (isOverlayOpen()) return
   showPage('home', false)
   home.showSettings()
@@ -248,18 +241,9 @@ const settingsButton: HTMLElement = h(
   {
     type: 'button',
     class: 'sidebar-nav-item sidebar-nav-item--icon',
-    title: 'Settings',
+    title: 'Steward Settings',
     'aria-label': 'Settings',
-    onClick: () => {
-      if (isOverlayOpen()) return
-      // Anchored beside the button, since a keyboard click carries no pointer position. Not on it:
-      // the menu would cover the gear, and a double-click's second press would pick an item.
-      const { right, top } = settingsButton.getBoundingClientRect()
-      closeSettingsMenu = openContextMenu(new MouseEvent('click', { clientX: right + 4, clientY: top }), [
-        { label: 'Workspace Settings…', disabled: selectedWorkspace === null, run: openWorkspaceSettings },
-        { label: 'Steward Settings…', run: openAppSettings },
-      ])
-    },
+    onClick: openAppSettings,
   },
   h('i', { class: 'codicon codicon-settings-gear', 'aria-hidden': 'true' }),
 )

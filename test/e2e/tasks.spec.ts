@@ -66,7 +66,6 @@ test('the Tasks Folder setting moves the database and the tool to a shared folde
   try {
     const shared = join(configDir, 'shared', 'steward')
     await window.getByRole('button', { name: 'Settings', exact: true }).click()
-    await window.getByRole('menuitem', { name: 'Steward Settings…' }).click()
     const folder = window.getByLabel('Tasks Folder', { exact: true })
     await expect(folder).toBeEnabled()
     await folder.fill(shared)
