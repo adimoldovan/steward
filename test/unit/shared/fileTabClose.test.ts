@@ -12,7 +12,6 @@ import {
   type CloseState,
 } from '../../../src/shared/fileTabClose.ts'
 
-const clean = () => false
 const dirty = () => true
 
 describe('requestClose', () => {
@@ -28,9 +27,13 @@ describe('requestClose', () => {
     expect(result.state.pending).toEqual({ kind: 'close', url: '/a.ts' })
   })
 
-  it.each(['close', 'saveConflict'] as const)('ignores a second close while a %s alert is pending', (kind) => {
+  it.each([
+    ['requestClose', 'close'],
+    ['requestClose', 'saveConflict'],
+    ['requestCloseMany', 'close'],
+  ] as const)('%s is ignored while a %s alert is pending', (fn, kind) => {
     const pending: CloseState = { ...emptyCloseState, pending: { kind, url: '/a.ts' } }
-    const result = requestClose(pending, '/b.ts', false)
+    const result = fn === 'requestClose' ? requestClose(pending, '/b.ts', false) : requestCloseMany(pending, ['/b.ts'], () => false)
     expect(result.toClose).toEqual([])
     expect(result.state).toBe(pending)
   })
@@ -45,119 +48,62 @@ describe('requestCloseMany', () => {
     expect(result.state.pendingBulk).toEqual(['/d.ts'])
   })
 
-  it('is ignored while an alert is already pending', () => {
-    const pending: CloseState = { ...emptyCloseState, pending: { kind: 'close', url: '/x.ts' } }
-    const result = requestCloseMany(pending, ['/a.ts'], clean)
-    expect(result.toClose).toEqual([])
-    expect(result.state).toBe(pending)
-  })
-
-  it('re-checks dirtiness on every pop, dropping a file that was saved or closed while queued', () => {
-    const dirtyUrls = new Set(['/a.ts', '/b.ts', '/c.ts'])
+  it('re-checks dirtiness on every pop, dropping files saved while queued, until the queue drains', () => {
+    const dirtyUrls = new Set(['/a.ts', '/b.ts', '/c.ts', '/d.ts'])
     const isDirty = (url: string) => dirtyUrls.has(url)
-
-    const started = requestCloseMany(emptyCloseState, ['/a.ts', '/b.ts', '/c.ts'], isDirty)
-    expect(started.state.pending).toEqual({ kind: 'close', url: '/a.ts' })
-    expect(started.state.pendingBulk).toEqual(['/b.ts', '/c.ts'])
+    const started = requestCloseMany(emptyCloseState, ['/a.ts', '/b.ts', '/c.ts', '/d.ts'], isDirty)
 
     dirtyUrls.delete('/b.ts')
-    const resolved = dontSaveAndClose(started.state, '/a.ts', isDirty)
-    expect(resolved.toClose).toEqual(['/a.ts'])
-    expect(resolved.state.pending).toEqual({ kind: 'close', url: '/c.ts' })
-    expect(resolved.state.pendingBulk).toEqual([])
-  })
+    const second = dontSaveAndClose(started.state, '/a.ts', isDirty)
+    expect(second.toClose).toEqual(['/a.ts'])
+    expect(second.state.pending).toEqual({ kind: 'close', url: '/c.ts' })
+    expect(second.state.pendingBulk).toEqual(['/d.ts'])
 
-  it('drains a multi-item queue to empty when every remaining entry comes back clean', () => {
-    const dirtyUrls = new Set(['/a.ts', '/b.ts', '/c.ts'])
-    const isDirty = (url: string) => dirtyUrls.has(url)
-
-    const started = requestCloseMany(emptyCloseState, ['/x.ts', '/a.ts', '/b.ts', '/c.ts'], isDirty)
-    expect(started.toClose).toEqual(['/x.ts'])
-    expect(started.state.pending).toEqual({ kind: 'close', url: '/a.ts' })
-    expect(started.state.pendingBulk).toEqual(['/b.ts', '/c.ts'])
-
-    dirtyUrls.delete('/b.ts')
-    dirtyUrls.delete('/c.ts')
-
-    const resolved = dontSaveAndClose(started.state, '/a.ts', isDirty)
-    expect(resolved.toClose).toEqual(['/a.ts'])
-    expect(resolved.state.pending).toBeNull()
-    expect(resolved.state.pendingBulk).toEqual([])
+    dirtyUrls.delete('/d.ts')
+    const done = dontSaveAndClose(second.state, '/c.ts', isDirty)
+    expect(done.toClose).toEqual(['/c.ts'])
+    expect(done.state).toEqual(emptyCloseState)
   })
 })
 
 describe('the confirm-alert buttons', () => {
-  it('saveAndClose written closes and advances the bulk queue', () => {
-    const state: CloseState = { pending: { kind: 'close', url: '/a.ts' }, pendingBulk: ['/b.ts'] }
-    const result = saveAndClose(state, '/a.ts', 'written', dirty)
+  const closeAlert: CloseState = { pending: { kind: 'close', url: '/a.ts' }, pendingBulk: ['/b.ts', '/c.ts'] }
+  const conflictAlert: CloseState = { pending: { kind: 'saveConflict', url: '/a.ts' }, pendingBulk: ['/b.ts', '/c.ts'] }
+
+  it.each([
+    ['Save (written)', () => saveAndClose(closeAlert, '/a.ts', 'written', dirty)],
+    ["Don't Save", () => dontSaveAndClose(closeAlert, '/a.ts', dirty)],
+    ['Overwrite (written)', () => overwriteAndClose(conflictAlert, '/a.ts', 'written', dirty)],
+    ['Keep Disk Version', () => discardChangesAndClose(conflictAlert, '/a.ts', dirty)],
+  ])('%s closes the file and advances the bulk queue', (_name, press) => {
+    const result = press()
     expect(result.toClose).toEqual(['/a.ts'])
-    expect(result.state.pending).toEqual({ kind: 'close', url: '/b.ts' })
+    expect(result.state).toEqual({ pending: { kind: 'close', url: '/b.ts' }, pendingBulk: ['/c.ts'] })
   })
 
-  it('saveAndClose conflict opens the save-conflict alert, leaves the tab open, and does not touch the bulk queue', () => {
-    const state: CloseState = { pending: { kind: 'close', url: '/a.ts' }, pendingBulk: ['/b.ts'] }
-    const result = saveAndClose(state, '/a.ts', 'conflict', dirty)
+  it.each([
+    ['Cancel on the close alert', () => cancelClose(closeAlert)],
+    ['Cancel on the conflict alert', () => cancelSaveConflict(conflictAlert)],
+  ])('%s closes nothing and abandons the whole bulk queue', (_name, press) => {
+    const result = press()
     expect(result.toClose).toEqual([])
-    expect(result.state.pending).toEqual({ kind: 'saveConflict', url: '/a.ts' })
-    expect(result.state.pendingBulk).toEqual(['/b.ts'])
+    expect(result.state).toEqual(emptyCloseState)
   })
 
-  it('saveAndClose failed reports the failure and leaves the tab open and dirty', () => {
-    const state: CloseState = { pending: { kind: 'close', url: '/a.ts' }, pendingBulk: ['/b.ts'] }
-    const result = saveAndClose(state, '/a.ts', 'failed', dirty)
+  it('Save (conflict) opens the save-conflict alert, leaves the tab open, and keeps the bulk queue', () => {
+    const result = saveAndClose(closeAlert, '/a.ts', 'conflict', dirty)
     expect(result.toClose).toEqual([])
-    expect(result.reportFailure).toBe('/a.ts')
-    expect(result.state.pendingBulk).toEqual([])
-    expect(result.state.pending).toBeNull()
+    expect(result.state).toEqual({ pending: { kind: 'saveConflict', url: '/a.ts' }, pendingBulk: ['/b.ts', '/c.ts'] })
   })
 
-  it('dontSaveAndClose closes and advances the bulk queue', () => {
-    const state: CloseState = { pending: { kind: 'close', url: '/a.ts' }, pendingBulk: ['/b.ts'] }
-    const result = dontSaveAndClose(state, '/a.ts', dirty)
-    expect(result.toClose).toEqual(['/a.ts'])
-    expect(result.state.pending).toEqual({ kind: 'close', url: '/b.ts' })
-  })
-
-  it('cancelClose clears the pending confirm and abandons the whole bulk queue', () => {
-    const state: CloseState = { pending: { kind: 'close', url: '/a.ts' }, pendingBulk: ['/b.ts', '/c.ts'] }
-    const result = cancelClose(state)
-    expect(result.toClose).toEqual([])
-    expect(result.state.pending).toBeNull()
-    expect(result.state.pendingBulk).toEqual([])
-  })
-
-  it('overwriteAndClose written closes and advances the bulk queue', () => {
-    const state: CloseState = { pending: { kind: 'saveConflict', url: '/a.ts' }, pendingBulk: ['/b.ts'] }
-    const result = overwriteAndClose(state, '/a.ts', 'written', dirty)
-    expect(result.toClose).toEqual(['/a.ts'])
-    expect(result.state.pending).toEqual({ kind: 'close', url: '/b.ts' })
-  })
-
-  it('overwriteAndClose failed reports the failure, clears the conflict alert, and leaves the tab open', () => {
-    const state: CloseState = { pending: { kind: 'saveConflict', url: '/a.ts' }, pendingBulk: ['/b.ts'] }
-    const result = overwriteAndClose(state, '/a.ts', 'failed', dirty)
+  it.each([
+    ['Save', () => saveAndClose(closeAlert, '/a.ts', 'failed', dirty)],
+    ['Overwrite', () => overwriteAndClose(conflictAlert, '/a.ts', 'failed', dirty)],
+  ])('a failed %s reports the failure, leaves the tab open, and clears the alert', (_name, press) => {
+    const result = press()
     expect(result.toClose).toEqual([])
     expect(result.reportFailure).toBe('/a.ts')
-    expect(result.state.pendingBulk).toEqual([])
-    expect(result.state.pending).toBeNull()
-
-    // Regression: requestClose used to be ignored forever after this, since the conflict alert
-    // never cleared on a failed overwrite.
-    const after = requestClose(result.state, '/c.ts', false)
-    expect(after.toClose).toEqual(['/c.ts'])
-  })
-
-  it('discardChangesAndClose closes, dropping edits, and advances the bulk queue', () => {
-    const state: CloseState = { pending: { kind: 'saveConflict', url: '/a.ts' }, pendingBulk: ['/b.ts'] }
-    const result = discardChangesAndClose(state, '/a.ts', dirty)
-    expect(result.toClose).toEqual(['/a.ts'])
-    expect(result.state.pending).toEqual({ kind: 'close', url: '/b.ts' })
-  })
-
-  it('cancelSaveConflict clears the pending conflict and abandons the whole bulk queue', () => {
-    const state: CloseState = { pending: { kind: 'saveConflict', url: '/a.ts' }, pendingBulk: ['/b.ts'] }
-    const result = cancelSaveConflict(state)
-    expect(result.state.pending).toBeNull()
-    expect(result.state.pendingBulk).toEqual([])
+    expect(result.state).toEqual(emptyCloseState)
+    expect(requestClose(result.state, '/c.ts', false).toClose).toEqual(['/c.ts'])
   })
 })

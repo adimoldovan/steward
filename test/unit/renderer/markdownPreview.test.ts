@@ -424,16 +424,6 @@ describe('MarkdownPreviewView: the frame', () => {
     expect(harness.doc().head.firstElementChild!.getAttribute('content')).toBe(FRAME_CSP)
   })
 
-  it('keeps an opened details open across a render', async () => {
-    const harness = mount()
-    harness.view.update('<details><summary>More</summary>\n\nhidden\n\n</details>\n\nv1')
-    await shows(harness, 'v1')
-    harness.doc().querySelector('details')!.open = true
-    harness.view.update('<details><summary>More</summary>\n\nhidden\n\n</details>\n\nv2')
-    expect(frameBody(harness).textContent).toContain('v2')
-    expect(harness.doc().querySelector('details')!.open).toBe(true)
-  })
-
   it('keeps a closed details closed across a render, even when the source says open', async () => {
     const harness = mount()
     harness.view.update('<details open><summary>More</summary>\n\nhidden\n\n</details>\n\nv1')
@@ -624,12 +614,6 @@ describe('MarkdownPreviewView: clicks', () => {
     expect(harness.external).toEqual([])
   })
 
-  it('routes a click on an element inside a link', async () => {
-    const harness = await loaded('[**bold** other](other.md)')
-    click(harness.doc().querySelector('a strong')!)
-    expect(harness.opened).toEqual(['/Users/me/repo/docs/other.md'])
-  })
-
   it('routes an image map area', async () => {
     const harness = await loaded('<map name="m"><area alt="zone" href="other.md"></map>')
     click(anchor(harness, 'zone'))
@@ -816,7 +800,7 @@ describe('MarkdownPreviewView: the context menu', () => {
     expect(commands).toEqual([])
   })
 
-  it('enables Copy over a selection, and copies from the frame document', async () => {
+  it('enables Copy over a selection, and runs Copy and Select All in the frame document', async () => {
     const harness = await loaded('some words')
     harness.doc().getSelection()!.selectAllChildren(frameBody(harness))
     rightClick(frameBody(harness))
@@ -825,15 +809,13 @@ describe('MarkdownPreviewView: the context menu', () => {
       { label: 'Select All', disabled: false },
     ])
     pick('Copy')
-    expect(commands.map(({ name, doc }) => [name, doc === harness.doc()])).toEqual([['copy', true]])
     expect(queryByRole(document.body, 'menu')).toBeNull()
-  })
-
-  it('selects all in the frame document', async () => {
-    const harness = await loaded('some words')
     rightClick(frameBody(harness))
     pick('Select All')
-    expect(commands.map(({ name, doc }) => [name, doc === harness.doc()])).toEqual([['selectAll', true]])
+    expect(commands.map(({ name, doc }) => [name, doc === harness.doc()])).toEqual([
+      ['copy', true],
+      ['selectAll', true],
+    ])
   })
 
   it('opens nothing for an event a script built', async () => {

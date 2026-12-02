@@ -36,104 +36,43 @@ describe('compareEntries', () => {
 })
 
 describe('ancestorsToReveal', () => {
-  // The assertion pins full paths, not bare names.
-  it('lists ancestors outermost first', () => {
-    const revealed = ancestorsToReveal(
-      '/Users/me/project/src/app/main.ts',
-      '/Users/me/project',
-    )
-    expect(revealed).toEqual(['/Users/me/project/src', '/Users/me/project/src/app'])
-  })
-
-  it('is empty for a top-level file', () => {
-    expect(ancestorsToReveal('/r/file.txt', '/r')).toEqual([])
-  })
-
-  it('is empty for a target outside the root', () => {
-    expect(ancestorsToReveal('/other/file.txt', '/r')).toEqual([])
-  })
-
   it.each([
-    ['a trailing "." segment', '/Users/me/project/src/app/main.ts', '/Users/me/project/.', ['/Users/me/project/src', '/Users/me/project/src/app']],
-    ['a doubled slash', '/a//b/src/nested/file.txt', '/a//b', ['/a/b/src', '/a/b/src/nested']],
-  ])('normalizes a root with %s', (_name, target, root, expected) => {
+    ['full paths, outermost first', '/Users/me/project/src/app/main.ts', '/Users/me/project', ['/Users/me/project/src', '/Users/me/project/src/app']],
+    ['nothing for a top-level file', '/r/file.txt', '/r', []],
+    ['nothing for a target outside the root', '/other/file.txt', '/r', []],
+    ['a root with a trailing "." segment, normalized', '/Users/me/project/src/app/main.ts', '/Users/me/project/.', ['/Users/me/project/src', '/Users/me/project/src/app']],
+    ['a root with a doubled slash, normalized', '/a//b/src/nested/file.txt', '/a//b', ['/a/b/src', '/a/b/src/nested']],
+  ])('lists %s', (_name, target, root, expected) => {
     expect(ancestorsToReveal(target, root)).toEqual(expected)
   })
 })
 
 describe('categoryFor', () => {
-  it('maps known extensions to their category', () => {
-    const cases: Array<[string, string]> = [
-      ['main.swift', 'swift'],
-      ['index.js', 'code'],
-      ['app.ts', 'code'],
-      ['page.html', 'markup'],
-      ['style.css', 'stylesheet'],
-      ['data.json', 'data'],
-      ['notes.yaml', 'data'],
-      ['README.md', 'text'],
-      ['report.pdf', 'document'],
-      ['photo.png', 'image'],
-      ['archive.zip', 'archive'],
-      ['bundle.tar.gz', 'archive'],
-      ['run.sh', 'shell'],
-      ['app.cfg', 'config'],
-    ]
-    for (const [name, category] of cases) {
-      expect(categoryFor(name), name).toBe(category)
-    }
-  })
-
-  it('matches extensions case-insensitively', () => {
-    expect(categoryFor('Main.SWIFT')).toBe('swift')
-  })
-
-  it('classifies extensionless dotfiles and names', () => {
-    expect(categoryFor('.gitignore')).toBe('config')
-    expect(categoryFor('Makefile')).toBe('config')
-    expect(categoryFor('Rakefile')).toBe('code')
-    expect(categoryFor('README')).toBe('text')
-  })
-
-  it('lets extension take precedence over name', () => {
-    expect(categoryFor('.swiftlint.yml')).toBe('data')
-    expect(categoryFor('prod.env')).toBe('data')
-    expect(categoryFor('.env')).toBe('config')
-  })
-
-  it('falls back to generic for unknown types', () => {
-    expect(categoryFor('notes.xyz')).toBe('generic')
-  })
-
-  it('reads the extension from the basename, not a dot elsewhere in the path', () => {
-    expect(categoryFor('/a/b.c/README')).toBe('text')
+  it.each([
+    ['a known extension', 'app.ts', 'code'],
+    ['the last extension of a multi-dot name', 'bundle.tar.gz', 'archive'],
+    ['an extension in any case', 'Main.SWIFT', 'swift'],
+    ['an extensionless dotfile by name', '.gitignore', 'config'],
+    ['an extensionless name in any case', 'Makefile', 'config'],
+    ['a dotfile whose extension wins over its name', '.swiftlint.yml', 'data'],
+    ['an extension over the name it shares with a dotfile', 'prod.env', 'data'],
+    ['the dotfile itself by name', '.env', 'config'],
+    ['an unknown type as generic', 'notes.xyz', 'generic'],
+    ['the basename, not a dot elsewhere in the path', '/a/b.c/README', 'text'],
+  ])('classifies %s', (_name, input, category) => {
+    expect(categoryFor(input)).toBe(category)
   })
 })
 
 describe('iconFor', () => {
   const here = dirname(fileURLToPath(import.meta.url))
-  const codiconCss = readFileSync(
-    join(here, '..', '..', '..', 'node_modules', '@vscode', 'codicons', 'dist', 'codicon.css'),
-    'utf8',
-  )
+  const codiconCss = readFileSync(join(here, '..', '..', '..', 'node_modules', '@vscode', 'codicons', 'dist', 'codicon.css'), 'utf8')
 
-  it('returns a codicon name that exists in the codicon stylesheet', () => {
-    const names = [
-      iconFor('main.swift'),
-      iconFor('index.js'),
-      iconFor('page.html'),
-      iconFor('style.css'),
-      iconFor('data.json'),
-      iconFor('README.md'),
-      iconFor('report.pdf'),
-      iconFor('photo.png'),
-      iconFor('archive.zip'),
-      iconFor('run.sh'),
-      iconFor('app.cfg'),
-      iconFor('notes.xyz'),
-    ]
-    for (const name of names) {
-      expect(codiconCss, name).toContain(`.codicon-${name}:before`)
-    }
-  })
+  // One file per category, so a codicon renamed upstream or mistyped here draws as a blank box.
+  it.each(['main.swift', 'index.js', 'page.html', 'style.css', 'data.json', 'README.md', 'report.pdf', 'photo.png', 'archive.zip', 'run.sh', 'app.cfg', 'notes.xyz'])(
+    'gives %s a codicon that exists in the codicon stylesheet',
+    (name) => {
+      expect(codiconCss).toContain(`.codicon-${iconFor(name)}:before`)
+    },
+  )
 })

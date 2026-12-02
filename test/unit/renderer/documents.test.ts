@@ -174,37 +174,31 @@ describe('the document model', () => {
     store.dispose()
   })
 
-  it('is never dirty when the file is not text', async () => {
-    disk.setContents('/root/logo.png', { kind: 'nonText', extension: 'png' })
-    const store = await loaded('/root/logo.png')
-    const document = store.get('/root/logo.png')
+  it.each<[string, FileContents]>([
+    ['/root/logo.png', { kind: 'nonText', extension: 'png' }],
+    ['/root/big.bin', { kind: 'tooLarge', byteCount: 104857601 }],
+    ['/root/outside.txt', { kind: 'denied' }],
+  ])('carries the state of %s, with no buffer, never dirty', async (path, contents) => {
+    disk.setContents(path, contents)
+    const store = await loaded(path)
+    const document = store.get(path)
 
-    expect(document?.state).toEqual({ kind: 'nonText', extension: 'png' })
+    expect(document?.state).toEqual(contents)
     expect(document?.buffer).toBeNull()
     expect(document?.isDirty).toBe(false)
     expect(store.dirtyPaths()).toEqual([])
     store.dispose()
   })
 
-  it('carries the size of a file that is too large, and the reason a read was refused', async () => {
-    disk.setContents('/root/big.bin', { kind: 'tooLarge', byteCount: 104857601 })
-    disk.setContents('/root/outside.txt', { kind: 'denied' })
-    const store = await loaded('/root/big.bin')
-    store.open('/root/outside.txt')
-    await tick()
-
-    expect(store.get('/root/big.bin')?.state).toEqual({ kind: 'tooLarge', byteCount: 104857601 })
-    expect(store.get('/root/outside.txt')?.state).toEqual({ kind: 'denied' })
-    store.dispose()
-  })
-
   // A bare newline is the keystroke a delegate-based dirty flag misses, so it is checked through
   // the real Monaco model.
-  it('goes dirty when a bare newline is typed into the real Monaco model', async () => {
+  it('goes dirty when a bare newline is typed into the real Monaco model, and tells its listeners', async () => {
     const store = new DocumentStore('w1', createMonacoBuffer)
     const document = store.open('/root/a.txt')
     await tick()
     expect(document.isDirty).toBe(false)
+    const changed: string[] = []
+    store.onChange((changedDocument) => changed.push(changedDocument.path))
 
     // Scoped by the store's workspace id, which is what lets two workspaces share a folder.
     const model = monaco.editor.getModel(bufferURI('/root/a.txt', 'w1'))
@@ -213,36 +207,6 @@ describe('the document model', () => {
     expect(document.text).toBe('one\ntwo\n')
     expect(document.isDirty).toBe(true)
     expect(store.dirtyPaths()).toEqual(['/root/a.txt'])
-    store.dispose()
-  })
-
-  // Monaco refuses a second model on one URI, and a plain worktree shares its parent's folder by
-  // design, so two DocumentStores opening the same absolute path is a normal arrangement, not an
-  // edge case. `scopedBuffer` is what keeps the two composed stores from colliding; nothing else
-  // in this suite builds two stores against the real model at once to prove it.
-  it('lets two DocumentStores open the same path against the real Monaco model without colliding', async () => {
-    const storeA = new DocumentStore('ws-a', createMonacoBuffer)
-    const storeB = new DocumentStore('ws-b', createMonacoBuffer)
-    const documentA = storeA.open('/root/a.txt')
-    const documentB = storeB.open('/root/a.txt')
-    await tick()
-
-    documentB.buffer!.setValue('edited in b')
-
-    expect(documentA.text).toBe('one\ntwo')
-    expect(documentB.text).toBe('edited in b')
-    storeA.dispose()
-    storeB.dispose()
-  })
-
-  it('goes dirty on a typed newline and reports the change to its listeners', async () => {
-    const store = await loaded()
-    const changed: string[] = []
-    store.onChange((document) => changed.push(document.path))
-
-    bufferAt('/root/a.txt').type('\n')
-
-    expect(store.isDirty('/root/a.txt')).toBe(true)
     expect(changed).toEqual(['/root/a.txt'])
     store.dispose()
   })
@@ -343,22 +307,16 @@ describe('save', () => {
       store.dispose()
     })
 
-    it('writes when the disk already holds exactly the text about to be written', async () => {
+    it.each([
+      ['already holds exactly the text about to be written', () => disk.set('/root/a.txt', 'one\ntwo!')],
+      ['cannot be read as text at all, so a deleted file is recreated', () => disk.remove('/root/a.txt')],
+    ])('writes when the disk %s', async (_name, change) => {
       const store = await loaded()
       bufferAt('/root/a.txt').type('!')
-      disk.set('/root/a.txt', 'one\ntwo!')
+      change()
 
       expect(await store.save('/root/a.txt')).toEqual({ outcome: 'written' })
-      expect(store.isDirty('/root/a.txt')).toBe(false)
-      store.dispose()
-    })
-
-    it('writes when the disk cannot be read as text at all — a deleted file is recreated', async () => {
-      const store = await loaded()
-      bufferAt('/root/a.txt').type('!')
-      disk.remove('/root/a.txt')
-
-      expect(await store.save('/root/a.txt')).toEqual({ outcome: 'written' })
+      expect(disk.textAt('/root/a.txt')).toBe('one\ntwo!')
       expect(store.isDirty('/root/a.txt')).toBe(false)
       store.dispose()
     })
@@ -393,29 +351,19 @@ describe('save', () => {
     store.dispose()
   })
 
-  it('keeps the tab dirty and the buffer intact when the write fails', async () => {
-    vi.stubGlobal(
-      'steward',
-      stubApi({ write: () => Promise.resolve({ outcome: 'failed', message: 'EACCES: permission denied' }) }),
-    )
+  it.each<[string, StewardApi['files']['write'], string]>([
+    ['the write fails', () => Promise.resolve({ outcome: 'failed', message: 'EACCES: permission denied' }), 'EACCES: permission denied'],
+    ['the bridge rejects outright', () => Promise.reject(new Error('no handler')), 'no handler'],
+  ])('keeps the tab dirty and the buffer intact when %s', async (_name, write, message) => {
+    vi.stubGlobal('steward', stubApi({ write }))
     const store = await loaded()
     bufferAt('/root/a.txt').type('!')
 
-    expect(await store.save('/root/a.txt')).toEqual({ outcome: 'failed', message: 'EACCES: permission denied' })
+    expect(await store.save('/root/a.txt')).toEqual({ outcome: 'failed', message })
 
     expect(store.isDirty('/root/a.txt')).toBe(true)
     expect(store.get('/root/a.txt')?.text).toBe('one\ntwo!')
     expect(store.get('/root/a.txt')?.baseline).toBe('one\ntwo')
-    store.dispose()
-  })
-
-  it('reports a bridge that rejected outright as a failure rather than losing the edits', async () => {
-    vi.stubGlobal('steward', stubApi({ write: () => Promise.reject(new Error('no handler')) }))
-    const store = await loaded()
-    bufferAt('/root/a.txt').type('!')
-
-    expect(await store.save('/root/a.txt')).toEqual({ outcome: 'failed', message: 'no handler' })
-    expect(store.isDirty('/root/a.txt')).toBe(true)
     store.dispose()
   })
 

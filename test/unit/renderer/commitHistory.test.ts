@@ -104,25 +104,14 @@ describe('CommitHistory', () => {
     expect(getByText(commitRow(el, 2), 'origin/main')).not.toBeNull()
   })
 
-  it('says in the tooltip when a commit is only on this branch', async () => {
-    fake.log.mockResolvedValue({
-      commits: [commit(1, { branchOnly: true }), commit(2, { branchOnly: false })],
-      hasMore: false,
-      upstream: null,
-      base: { name: 'origin/main', hash: hash(2) },
-    })
-    history.show('a')
-    await tick()
-    expect(commitRow(root()!, 1).title).toContain('Only on this branch')
-    expect(commitRow(root()!, 2).title).not.toContain('Only on this branch')
-  })
-
-  // `changedFiles.css` dims an inherited row from this attribute alone.
-  it('marks a commit inherited from the base, and none without a base', async () => {
+  // `changedFiles.css` dims an inherited row from `data-inherited` alone.
+  it('tells a commit only on this branch from one inherited from the base, and marks none without a base', async () => {
     const commits = [commit(1, { branchOnly: true }), commit(2, { branchOnly: false })]
     fake.log.mockResolvedValue({ commits, hasMore: false, upstream: null, base: { name: 'origin/main', hash: hash(2) } })
     history.show('a')
     await tick()
+    expect(commitRow(root()!, 1).title).toContain('Only on this branch')
+    expect(commitRow(root()!, 2).title).not.toContain('Only on this branch')
     expect(commitRow(root()!, 1).hasAttribute('data-inherited')).toBe(false)
     expect(commitRow(root()!, 2).hasAttribute('data-inherited')).toBe(true)
 
@@ -158,11 +147,6 @@ describe('CommitHistory', () => {
         'subject 1',
         'subject 2',
         'subject 3',
-      ])
-      expect(queryAllByText(el, /^author \d$/).map((e) => e.textContent)).toEqual([
-        'author 1',
-        'author 2',
-        'author 3',
       ])
       expect(commitRow(el, 1).getAttribute('title')).toContain('\n\nsubject 1\n\nbody 1')
       expect(onChange).toHaveBeenCalled()

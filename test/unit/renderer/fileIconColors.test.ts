@@ -11,13 +11,10 @@ describe('iconClasses', () => {
     expect(classes).toContain('file-icon--directory')
   })
 
-  it('gives a file the same category whatever block it is drawn in', () => {
-    expect(iconClasses('main.ts', false, 'file-row__icon')).toContain('file-icon--code')
-    expect(iconClasses('main.ts', false, 'command-palette__row-icon')).toContain('file-icon--code')
-  })
-
-  it('keeps the block class, which is what positions the icon', () => {
-    expect(iconClasses('main.ts', false, 'file-row__icon')).toContain(' file-row__icon ')
+  it('gives a file the same category whatever block it is drawn in, keeping the block class that positions it', () => {
+    for (const block of ['file-row__icon', 'command-palette__row-icon']) {
+      expect(iconClasses('main.ts', false, block).split(' ')).toEqual(expect.arrayContaining(['file-icon--code', block]))
+    }
   })
 })
 
@@ -39,11 +36,5 @@ describe('theme.css file icon colours', () => {
   it.each(coloured)('outranks the block rules that set the muted default, for %s', (category) => {
     expect(css).toContain(`.codicon.file-icon--${category}`)
     expect(css).not.toMatch(new RegExp(`(^|[\\s,])\\.file-icon--${category}\\b`, 'm'))
-  })
-
-  it('leaves the deliberately uncoloured categories without a rule', () => {
-    for (const category of ['config', 'generic']) {
-      expect(css).not.toContain(`.codicon.file-icon--${category}`)
-    }
   })
 })

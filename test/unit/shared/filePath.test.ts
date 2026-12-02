@@ -38,21 +38,11 @@ describe('displayName', () => {
 })
 
 describe('copyText', () => {
-  it('is the relative path by default', () => {
-    expect(copyText('/Users/me/project/src/file.txt', '/Users/me/project', false)).toBe(
-      'src/file.txt',
-    )
-  })
-
-  it('is the raw path when absolute is requested', () => {
-    expect(copyText('/Users/me/project/src/file.txt', '/Users/me/project', true)).toBe(
-      '/Users/me/project/src/file.txt',
-    )
-  })
-
-  it('falls back to the absolute path when outside the root', () => {
-    expect(copyText('/Users/me/other/file.txt', '/Users/me/project', false)).toBe(
-      '/Users/me/other/file.txt',
-    )
+  it.each([
+    ['is the relative path by default', '/Users/me/project/src/file.txt', false, 'src/file.txt'],
+    ['is the raw path when absolute is requested', '/Users/me/project/src/file.txt', true, '/Users/me/project/src/file.txt'],
+    ['falls back to the absolute path when outside the root', '/Users/me/other/file.txt', false, '/Users/me/other/file.txt'],
+  ])('%s', (_name, path, absolute, expected) => {
+    expect(copyText(path, '/Users/me/project', absolute)).toBe(expected)
   })
 })

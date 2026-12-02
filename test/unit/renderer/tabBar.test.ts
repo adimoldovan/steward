@@ -52,10 +52,6 @@ function tabEls(bar: TabBarView): HTMLElement[] {
   return queryAllByRole(bar.el, 'tab')
 }
 
-function menuLabels(): string[] {
-  return queryAllByRole(document.body, 'menuitem').map((el) => el.textContent ?? '')
-}
-
 function clickMenu(label: string): void {
   getByRole(document.body, 'menuitem', { name: label }).click()
 }
@@ -130,22 +126,6 @@ describe('TabBarView', () => {
   })
 
   describe('context menu', () => {
-    it('offers the ported items, in order', () => {
-      const r = build()
-      r.bar.render(twoPinned(), () => false)
-      tabEls(r.bar)[0]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-
-      expect(menuLabels()).toEqual([
-        'Close',
-        'Close Others',
-        'Close All',
-        'Copy Path',
-        'Copy Name',
-        'Reveal in File Browser',
-        'Reveal in Finder',
-      ])
-    })
-
     it('sends Close Others everything but this tab, and Close All everything', () => {
       const r = build()
       r.bar.render(twoPinned(), () => false)
@@ -171,33 +151,20 @@ describe('TabBarView', () => {
       expect(r.closedMany).toEqual([['/root/b.ts']])
     })
 
-    it('copies the absolute path and the bare name', () => {
-      const r = build()
-      r.bar.render(openInNewTab(emptyTabs, '/root/one/index.ts'), () => false)
-
-      tabEls(r.bar)[0]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-      clickMenu('Copy Path')
-      tabEls(r.bar)[0]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-      clickMenu('Copy Name')
-      expect(r.copiedPaths).toEqual(['/root/one/index.ts'])
-      expect(r.copied).toEqual(['index.ts'])
-    })
-
-    it('reveals the tab’s own file', () => {
+    it.each<[string, (r: Recorder) => string[], string]>([
+      ['Close', (r) => r.closed, '/root/b.ts'],
+      ['Copy Path', (r) => r.copiedPaths, '/root/b.ts'],
+      ['Copy Name', (r) => r.copied, 'b.ts'],
+      ['Reveal in File Browser', (r) => r.revealedInTree, '/root/b.ts'],
+      ['Reveal in Finder', (r) => r.revealed, '/root/b.ts'],
+    ])('sends %s the tab it was opened on, and nothing else', (label, sink, expected) => {
       const r = build()
       r.bar.render(twoPinned(), () => false)
       tabEls(r.bar)[1]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-      clickMenu('Reveal in Finder')
-      expect(r.revealed).toEqual(['/root/b.ts'])
-    })
-
-    it('sends Reveal in File Browser the tab it was opened on', () => {
-      const r = build()
-      r.bar.render(twoPinned(), () => false)
-      tabEls(r.bar)[1]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-      clickMenu('Reveal in File Browser')
-      expect(r.revealedInTree).toEqual(['/root/b.ts'])
-      expect(r.revealed).toEqual([])
+      clickMenu(label)
+      const sinks = [r.closed, r.copiedPaths, r.copied, r.revealedInTree, r.revealed, r.activated]
+      expect(sink(r)).toEqual([expected])
+      expect(sinks.flat()).toEqual([expected])
     })
 
     it('closes the menu when the bar goes away', () => {

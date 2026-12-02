@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { FileTreeView } from '../../../src/renderer/fileTree.ts'
+import { FileTreeView, type FileTreeCallbacks } from '../../../src/renderer/fileTree.ts'
 import { COPY_RESET_MS, FILE_DRAG_TYPE } from '../../../src/renderer/fileTreeRows.ts'
 import type { DirectoryEntry, ListResult, WatchSignal } from '../../../src/shared/fileSystem.ts'
 import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../../../src/shared/fileOperations.ts'
@@ -9,8 +9,7 @@ import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { getByRole, getByText, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 
-/** Finds a menu item by its exact label and clicks it — the menu is a flat list, so
- * a label is a stabler handle than a positional index once items reorder. */
+/** Finds a menu item by its exact label and clicks it. */
 function clickMenuItem(label: string): void {
   const items = queryAllByRole(document.body, 'menuitem')
   const item = items.find((candidate) => candidate.textContent === label)
@@ -34,6 +33,11 @@ function dismissAlert(view: FileTreeView, label: string): void {
   getByRole(alertOf(view), 'button', { name: label }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
 }
 
+function expectFailure(view: FileTreeView, message: string): void {
+  expect(nameOf(alertOf(view))).toBe('Operation Failed')
+  expect(queryByText(alertOf(view), message)).not.toBeNull()
+}
+
 /** Waits for every pending microtask (including chained ones) to drain before the next assertion. */
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -54,6 +58,10 @@ function fireChanged(workspaceID: string, signal: WatchSignal): void {
   for (const handler of [...changedHandlers]) handler(workspaceID, signal)
 }
 
+function treeChanged(workspaceID = 'a'): void {
+  fireChanged(workspaceID, { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
+}
+
 /** A fixture directory tree: each key is a path `list()` might be called with. Missing from the
  * map, like `'unavailable'`, means "nothing listable there" — a dead mount or a missing path. */
 type Tree = Record<string, DirectoryEntry[] | 'unavailable'>
@@ -64,7 +72,7 @@ function listResultFor(tree: Tree, dirPath: string): ListResult {
   return { kind: 'ok', entries: value }
 }
 
-/** Overridable results for the three disk operations — defaults are the ordinary success shape. */
+/** Overridable results for the disk operations — defaults are the ordinary success shape. */
 interface FileOps {
   readonly create?: (workspaceID: string, directory: string, kind: 'file' | 'folder', name: string) => Promise<CreateOutcome>
   readonly rename?: (workspaceID: string, filePath: string, newName: string) => Promise<RenameOutcome>
@@ -117,6 +125,23 @@ const basicTree: Tree = {
   '/root/empty': [],
 }
 
+const views: FileTreeView[] = []
+
+/** A view on `api`, attached to the document, showing the `/root` workspace once its first listings land. */
+async function mount(
+  api: StewardApi = stubApi(basicTree),
+  callbacks: Partial<FileTreeCallbacks> = {},
+  overrides: Partial<Workspace> = {},
+): Promise<FileTreeView> {
+  vi.stubGlobal('steward', api)
+  const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, ...callbacks })
+  views.push(view)
+  document.body.append(view.el)
+  view.show(workspace(overrides))
+  await tick()
+  return view
+}
+
 beforeEach(() => {
   revealCalls.length = 0
   createCalls.length = 0
@@ -127,6 +152,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const view of views.splice(0)) view.dispose()
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
@@ -135,18 +161,32 @@ function rowFor(view: FileTreeView, path: string): HTMLElement | null {
   return view.el.querySelector(`[data-path="${path}"]`)
 }
 
+function selected(view: FileTreeView): string[] {
+  return [...view.el.querySelectorAll<HTMLElement>('[aria-selected="true"]')].map((row) => row.dataset.path ?? '')
+}
+
 /** A mouse-only glyph inside a treeitem: the row's `aria-expanded` carries its state, so it has no role. */
-function twistyOf(view: FileTreeView, path: string): HTMLElement {
-  return rowFor(view, path)!.querySelector<HTMLElement>('[data-twisty="toggle"]')!
+function clickTwisty(view: FileTreeView, path: string): void {
+  rowFor(view, path)!.querySelector('[data-twisty="toggle"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
 }
 
 /** The row's name, which sits in its click target. */
-function rowName(view: FileTreeView, path: string): HTMLElement {
-  return getByText(rowFor(view, path)!, path.slice(path.lastIndexOf('/') + 1))
+function clickName(view: FileTreeView, path: string, detail = 1): void {
+  getByText(rowFor(view, path)!, path.slice(path.lastIndexOf('/') + 1)).dispatchEvent(new MouseEvent('click', { bubbles: true, detail }))
 }
 
 function copyButtonOf(view: FileTreeView, path: string): HTMLElement {
   return getByRole(rowFor(view, path)!, 'button', { name: `Copy path of ${path.slice(path.lastIndexOf('/') + 1)}` })
+}
+
+function rowMenu(view: FileTreeView, path: string, label: string): void {
+  rowFor(view, path)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  clickMenuItem(label)
+}
+
+function backgroundMenu(view: FileTreeView, label: string): void {
+  view.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
+  clickMenuItem(label)
 }
 
 /** A minimal `DataTransfer` stand-in, backed by a plain object so a test can both set data (as a
@@ -171,141 +211,95 @@ function dragEvent(type: string, transfer: DataTransfer): Event {
   return event
 }
 
+function drop(target: Element, source: string): Event {
+  const event = dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], { [FILE_DRAG_TYPE]: source }))
+  target.dispatchEvent(event)
+  return event
+}
+
 describe('FileTreeView row rendering', () => {
-  it('renders one row per entry, sorted directories-first, and indents children one step deeper', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+  it('renders one row per entry, sorted directories-first, a twisty only on a non-empty folder, and children one step deeper', async () => {
+    const view = await mount()
 
     const rootRows = queryAllByRole(view.el, 'treeitem')
     expect(rootRows.map((row) => row.getAttribute('data-path'))).toEqual(['/root/empty', '/root/src', '/root/a.txt'])
     for (const row of rootRows) expect(row.getAttribute('aria-level')).toBe('1')
-
-    twistyOf(view, '/root/src').dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    const childRow = rowFor(view, '/root/src/index.ts')
-    expect(childRow).not.toBeNull()
-    expect(childRow!.getAttribute('aria-level')).toBe('2')
-    // `aria-level` is not what draws the indent: the inline padding is, so a deeper row must have more.
-    expect(parseFloat(childRow!.style.paddingLeft)).toBeGreaterThan(parseFloat(rowFor(view, '/root/src')!.style.paddingLeft))
-
-    view.dispose()
-  })
-
-  it('shows a twisty for a directory with a child, and none for an empty directory', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
     expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('false')
     expect(rowFor(view, '/root/empty')!.hasAttribute('aria-expanded')).toBe(false)
 
-    view.dispose()
+    clickTwisty(view, '/root/src')
+    const childRow = rowFor(view, '/root/src/index.ts')!
+    expect(childRow.getAttribute('aria-level')).toBe('2')
+    // `aria-level` is not what draws the indent: the inline padding is, so a deeper row must have more.
+    expect(parseFloat(childRow.style.paddingLeft)).toBeGreaterThan(parseFloat(rowFor(view, '/root/src')!.style.paddingLeft))
   })
 
   it('shows an Empty Folder message for a root with no entries, and clears it once a tree-change signal brings one in', async () => {
     const tree: Tree = { '/root': [] }
-    vi.stubGlobal('steward', stubApi(tree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+    const view = await mount(stubApi(tree))
 
     expect(queryByRole(view.el, 'heading')?.textContent).toBe('Empty Folder')
     expect(queryByRole(view.el, 'treeitem')).toBeNull()
 
     tree['/root'] = [{ path: '/root/a.txt', name: 'a.txt', isDirectory: false }]
-    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
+    treeChanged()
     await tick()
 
     expect(queryByRole(view.el, 'heading')).toBeNull()
     expect(rowFor(view, '/root/a.txt')).not.toBeNull()
-
-    view.dispose()
   })
 
-  it('shows Folder Unavailable, with the root path, for a root that is missing or not a directory — distinct from an empty one', async () => {
-    vi.stubGlobal('steward', stubApi({ '/dead-mount': 'unavailable' }))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ path: '/dead-mount' }))
-    await tick()
+  it('shows Folder Unavailable, with the root path, for a root that is missing or not a directory', async () => {
+    const view = await mount(stubApi({ '/dead-mount': 'unavailable' }), {}, { path: '/dead-mount' })
 
     expect(queryByRole(view.el, 'heading')?.textContent).toBe('Folder Unavailable')
     expect(queryByText(view.el, '/dead-mount')).not.toBeNull()
     expect(queryByRole(view.el, 'treeitem')).toBeNull()
-
-    view.dispose()
   })
 
-  it('renders a non-root unavailable directory as an ordinary leaf, with no special message — only the root is distinguished', async () => {
-    const tree: Tree = {
-      '/root': [{ path: '/root/gone', name: 'gone', isDirectory: true }],
-      '/root/gone': 'unavailable',
-    }
-    vi.stubGlobal('steward', stubApi(tree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+  it('renders a non-root unavailable directory as an ordinary leaf, with no message — only the root is distinguished', async () => {
+    const view = await mount(stubApi({ '/root': [{ path: '/root/gone', name: 'gone', isDirectory: true }], '/root/gone': 'unavailable' }))
 
     expect(queryByRole(view.el, 'heading')).toBeNull()
     expect(rowFor(view, '/root/gone')!.hasAttribute('aria-expanded')).toBe(false)
-
-    view.dispose()
   })
 })
 
 describe('FileTreeView expansion', () => {
-  it('toggles a directory open and shut by its exact listed path, without touching unrelated rows', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+  it('toggles a directory open and shut, reusing the unaffected rows so a click on one is never interrupted', async () => {
+    const view = await mount()
+    const sibling = rowFor(view, '/root/a.txt')
 
-    const twisty = twistyOf(view, '/root/src')
-    expect(rowFor(view, '/root/src/index.ts')).toBeNull()
-
-    twisty.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    clickTwisty(view, '/root/src')
     expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
     expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('true')
+    expect(rowFor(view, '/root/a.txt')).toBe(sibling)
 
-    twisty.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    clickTwisty(view, '/root/src')
     expect(rowFor(view, '/root/src/index.ts')).toBeNull()
     expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('false')
-
-    view.dispose()
   })
 
-  it("remembers a workspace's expansion across a switch away and back, in memory only", async () => {
-    const otherTree: Tree = { '/other': [] }
-    vi.stubGlobal('steward', stubApi({ ...basicTree, ...otherTree }))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
-    twistyOf(view, '/root/src').dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
+  it("remembers a workspace's expansion across a switch away and back, and drops its selection and menu on the switch", async () => {
+    const view = await mount(stubApi({ ...basicTree, '/other': [] }), {}, { id: 'w1' })
+    clickTwisty(view, '/root/src')
+    view.reveal('/root/a.txt')
+    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    expect(queryByRole(document.body, 'menu')).not.toBeNull()
 
     view.show(workspace({ id: 'w2', path: '/other' }))
+    expect(queryByRole(document.body, 'menu')).toBeNull()
     await tick()
     expect(queryByRole(view.el, 'treeitem')).toBeNull()
 
     view.show(workspace({ id: 'w1' }))
     await tick()
     expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
-
-    view.dispose()
+    expect(selected(view)).toEqual([])
   })
 })
 
 describe('FileTreeView keyboard', () => {
-  async function mounted(onOpen: (path: string) => void = () => {}): Promise<FileTreeView> {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen, onOpenPinned: () => {} })
-    document.body.append(view.el)
-    view.show(workspace())
-    await tick()
-    return view
-  }
-
   function press(key: string): void {
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
   }
@@ -315,57 +309,51 @@ describe('FileTreeView keyboard', () => {
   }
 
   it('is one Tab stop: the first row until a row is selected, then the selected row', async () => {
-    const view = await mounted()
+    const view = await mount()
     expect(tabStops(view)).toEqual(['/root/empty'])
-    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    clickName(view, '/root/a.txt')
     expect(tabStops(view)).toEqual(['/root/a.txt'])
     rowFor(view, '/root/empty')!.focus()
     expect(tabStops(view)).toEqual(['/root/empty'])
-    view.dispose()
   })
 
   it('falls back to the first row as the Tab stop when the selected row is collapsed away', async () => {
-    const view = await mounted()
+    const view = await mount()
     view.reveal('/root/src/index.ts')
     await tick()
     expect(tabStops(view)).toEqual(['/root/src/index.ts'])
-    twistyOf(view, '/root/src').dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    clickTwisty(view, '/root/src')
     expect(tabStops(view)).toEqual(['/root/empty'])
-    view.dispose()
   })
 
   it('ignores keys with a modifier, and keys under an open alert', async () => {
-    const view = await mounted()
+    const view = await mount()
     rowFor(view, '/root/empty')!.focus()
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', metaKey: true, bubbles: true }))
     expect(document.activeElement).toBe(rowFor(view, '/root/empty'))
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Move to Trash')
-    alertOf(view)
+    rowMenu(view, '/root/a.txt', 'Move to Trash')
     press('ArrowDown')
     expect(document.activeElement).toBe(rowFor(view, '/root/empty'))
     dismissAlert(view, 'Cancel')
     press('ArrowDown')
     expect(document.activeElement).toBe(rowFor(view, '/root/src'))
-    view.dispose()
   })
 
   it('moves between visible rows with Up and Down, stopping at the ends', async () => {
-    const view = await mounted()
+    const view = await mount()
     rowFor(view, '/root/empty')!.focus()
     press('ArrowUp')
     expect(document.activeElement).toBe(rowFor(view, '/root/empty'))
     press('ArrowDown')
     press('ArrowDown')
     expect(document.activeElement).toBe(rowFor(view, '/root/a.txt'))
-    expect(rowFor(view, '/root/a.txt')!.getAttribute('aria-selected')).toBe('true')
+    expect(selected(view)).toEqual(['/root/a.txt'])
     press('ArrowDown')
     expect(document.activeElement).toBe(rowFor(view, '/root/a.txt'))
-    view.dispose()
   })
 
   it('opens a folder with Right, then steps into it; Left steps out to the parent, then closes it', async () => {
-    const view = await mounted()
+    const view = await mount()
     rowFor(view, '/root/src')!.focus()
     press('ArrowRight')
     expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('true')
@@ -377,12 +365,11 @@ describe('FileTreeView keyboard', () => {
     press('ArrowLeft')
     expect(rowFor(view, '/root/src/index.ts')).toBeNull()
     expect(document.activeElement).toBe(rowFor(view, '/root/src'))
-    view.dispose()
   })
 
   it('opens a file with Enter, and toggles a folder', async () => {
     const opened: string[] = []
-    const view = await mounted((path) => opened.push(path))
+    const view = await mount(undefined, { onOpen: (path) => opened.push(path) })
     rowFor(view, '/root/a.txt')!.focus()
     press('Enter')
     expect(opened).toEqual(['/root/a.txt'])
@@ -390,11 +377,10 @@ describe('FileTreeView keyboard', () => {
     press('Enter')
     expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
     expect(opened).toEqual(['/root/a.txt'])
-    view.dispose()
   })
 })
 
-describe('FileTreeView reveal', () => {
+describe('FileTreeView reveal and selection', () => {
   const deepTree: Tree = {
     ...basicTree,
     '/root/src': [{ path: '/root/src/lib', name: 'lib', isDirectory: true }],
@@ -402,203 +388,104 @@ describe('FileTreeView reveal', () => {
   }
 
   it('expands every folder above the file, then selects its row and scrolls it into view once it is drawn', async () => {
-    vi.stubGlobal('steward', stubApi(deepTree))
     const scrolled: Element[] = []
     const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
       scrolled.push(this)
     })
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+    const view = await mount(stubApi(deepTree))
     expect(rowFor(view, '/root/src/lib/deep.ts')).toBeNull()
 
     view.reveal('/root/src/lib/deep.ts')
     await tick()
 
-    const row = rowFor(view, '/root/src/lib/deep.ts')
-    expect(row?.getAttribute('aria-selected') === 'true').toBe(true)
-    expect(view.el.querySelectorAll('[aria-selected="true"]')).toHaveLength(1)
-    expect(scrolled).toEqual([row])
+    expect(selected(view)).toEqual(['/root/src/lib/deep.ts'])
+    expect(scrolled).toEqual([rowFor(view, '/root/src/lib/deep.ts')])
 
     // A later render must not scroll the reader back to it.
-    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
+    treeChanged()
     await tick()
-    expect(rowFor(view, '/root/src/lib/deep.ts')?.getAttribute('aria-selected') === 'true').toBe(true)
+    expect(selected(view)).toEqual(['/root/src/lib/deep.ts'])
     expect(scrolled).toHaveLength(1)
 
     scrollIntoView.mockRestore()
-    view.dispose()
   })
 
   it('forgets a scroll whose row never turns up, so the file appearing later does not jump the tree', async () => {
     const tree: Tree = { ...deepTree, '/root/src/lib': [] }
-    vi.stubGlobal('steward', stubApi(tree))
     const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+    const view = await mount(stubApi(tree))
 
     view.reveal('/root/src/lib/deep.ts')
     await tick()
     expect(rowFor(view, '/root/src/lib')).not.toBeNull()
-    expect(scrollIntoView).not.toHaveBeenCalled()
 
     tree['/root/src/lib'] = [{ path: '/root/src/lib/deep.ts', name: 'deep.ts', isDirectory: false }]
-    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
+    treeChanged()
     await tick()
     expect(rowFor(view, '/root/src/lib/deep.ts')).not.toBeNull()
     expect(scrollIntoView).not.toHaveBeenCalled()
 
     scrollIntoView.mockRestore()
-    view.dispose()
-  })
-
-  it('drops the selection when the selected file is moved away', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-    view.reveal('/root/a.txt')
-    expect(rowFor(view, '/root/a.txt')?.getAttribute('aria-selected') === 'true').toBe(true)
-
-    rowFor(view, '/root/src')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], { [FILE_DRAG_TYPE]: '/root/a.txt' })))
-    await tick()
-    expect(moveCalls).toEqual([['a', '/root/a.txt', '/root/src']])
-    // The fixture still lists the old path, so a stale selection would light that row up again.
-    fireChanged('a', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
-    await tick()
-    expect(view.el.querySelector('[aria-selected="true"]')).toBeNull()
-    view.dispose()
   })
 
   it('moves the selection to a file the reader clicks, without rebuilding the row', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+    const view = await mount()
     view.reveal('/root/src/index.ts')
     await tick()
 
     const row = rowFor(view, '/root/a.txt')!
-    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    clickName(view, '/root/a.txt')
     expect(rowFor(view, '/root/a.txt')).toBe(row)
-    expect(row.getAttribute('aria-selected') === 'true').toBe(true)
-    expect(rowFor(view, '/root/src/index.ts')?.getAttribute('aria-selected') === 'true').toBe(false)
-    view.dispose()
-  })
-
-  it('drops the selection on a switch to another workspace', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
-    view.reveal('/root/a.txt')
-    expect(rowFor(view, '/root/a.txt')?.getAttribute('aria-selected') === 'true').toBe(true)
-
-    view.show(workspace({ id: 'w2' }))
-    await tick()
-    expect(rowFor(view, '/root/a.txt')).not.toBeNull()
-    expect(view.el.querySelector('[aria-selected="true"]')).toBeNull()
-    view.dispose()
-  })
-})
-
-describe('FileTreeView row identity', () => {
-  it("keeps an unaffected row's own DOM element across a render triggered elsewhere, so a click sequence on it can't be interrupted mid-gesture", async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
-
-    const before = rowFor(view, '/root/a.txt')
-    expect(before).not.toBeNull()
-
-    // Toggling the sibling directory re-renders the whole row list; a.txt's own row content
-    // hasn't changed, so its element must be reused rather than rebuilt.
-    twistyOf(view, '/root/src').dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-    expect(rowFor(view, '/root/a.txt')).toBe(before)
-
-    view.dispose()
+    expect(selected(view)).toEqual(['/root/a.txt'])
   })
 })
 
 describe('FileTreeView clicks', () => {
   it('fires onOpen on a single click and additionally onOpenPinned on the second click of a double click', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
     const onOpen = vi.fn()
     const onOpenPinned = vi.fn()
-    const view = new FileTreeView({ onOpen, onOpenPinned })
-    view.show(workspace())
-    await tick()
+    const view = await mount(undefined, { onOpen, onOpenPinned })
 
-    const main = rowName(view, '/root/a.txt')
-    main.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
-    expect(onOpen).toHaveBeenCalledTimes(1)
-    expect(onOpen).toHaveBeenLastCalledWith('/root/a.txt')
+    clickName(view, '/root/a.txt', 1)
+    expect(onOpen.mock.calls).toEqual([['/root/a.txt']])
     expect(onOpenPinned).not.toHaveBeenCalled()
 
-    main.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))
+    clickName(view, '/root/a.txt', 2)
     expect(onOpen).toHaveBeenCalledTimes(2)
-    expect(onOpenPinned).toHaveBeenCalledTimes(1)
-    expect(onOpenPinned).toHaveBeenLastCalledWith('/root/a.txt')
-
-    view.dispose()
+    expect(onOpenPinned.mock.calls).toEqual([['/root/a.txt']])
   })
 
   it('does nothing on a directory click, single or double', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
     const onOpen = vi.fn()
     const onOpenPinned = vi.fn()
-    const view = new FileTreeView({ onOpen, onOpenPinned })
-    view.show(workspace())
-    await tick()
+    const view = await mount(undefined, { onOpen, onOpenPinned })
 
-    const main = rowName(view, '/root/src')
-    main.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
-    main.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))
+    clickName(view, '/root/src', 1)
+    clickName(view, '/root/src', 2)
     expect(onOpen).not.toHaveBeenCalled()
     expect(onOpenPinned).not.toHaveBeenCalled()
-
-    view.dispose()
   })
 })
 
 describe('FileTreeView copy button', () => {
-  it('copies the relative path on a plain click and the absolute path on a shift click', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
+  it('copies the relative path on a plain click and the absolute path on a shift click, without opening the file', async () => {
     const copyToClipboard = vi.fn()
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, copyToClipboard })
-    view.show(workspace())
-    await tick()
+    const onOpen = vi.fn()
+    const view = await mount(undefined, { copyToClipboard, onOpen })
 
     const copyButton = copyButtonOf(view, '/root/a.txt')
     copyButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(copyToClipboard).toHaveBeenLastCalledWith('a.txt')
-
     copyButton.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     expect(copyToClipboard).toHaveBeenLastCalledWith('/root/a.txt')
-
-    view.dispose()
-  })
-
-  it('does not select or open the file when the copy button is clicked', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const onOpen = vi.fn()
-    const view = new FileTreeView({ onOpen, onOpenPinned: () => {}, copyToClipboard: () => {} })
-    view.show(workspace())
-    await tick()
-
-    copyButtonOf(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(onOpen).not.toHaveBeenCalled()
-
-    view.dispose()
   })
 
   it('reverts to the copy icon only once COPY_RESET_MS has actually elapsed, not before', async () => {
     vi.useFakeTimers()
     vi.stubGlobal('steward', stubApi(basicTree))
     const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, copyToClipboard: () => {} })
+    views.push(view)
     view.show(workspace())
     await vi.advanceTimersByTimeAsync(0)
 
@@ -612,24 +499,16 @@ describe('FileTreeView copy button', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(copyButton.querySelector('.codicon-check')).toBeNull()
     expect(copyButton.querySelector('.codicon-copy')).not.toBeNull()
-
-    view.dispose()
   })
 })
 
 describe('FileTreeView context menu', () => {
   it("follows the Swift app's order — create, then rename/reveal, then copy, then trash — with separators between each group", async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const copyToClipboard = vi.fn()
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, copyToClipboard })
-    view.show(workspace())
-    await tick()
+    const view = await mount()
 
     rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     const menu = getByRole(document.body, 'menu')
-    const entries = [...menu.children].map((child) =>
-      child.getAttribute('role') === 'separator' ? 'separator' : child.textContent,
-    )
+    const entries = [...menu.children].map((child) => (child.getAttribute('role') === 'separator' ? 'separator' : child.textContent))
     expect(entries).toEqual([
       'New File…',
       'New Folder…',
@@ -645,58 +524,24 @@ describe('FileTreeView context menu', () => {
       'separator',
       'Refresh',
     ])
-
-    clickMenuItem('Copy Path')
-    expect(copyToClipboard).toHaveBeenLastCalledWith('/root/a.txt')
-
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Copy Relative Path')
-    expect(copyToClipboard).toHaveBeenLastCalledWith('a.txt')
-
-    view.dispose()
   })
 
-  it('copies the file name from Copy Name and closes the menu', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
+  it.each([
+    ['Copy Path', '/root/a.txt'],
+    ['Copy Relative Path', 'a.txt'],
+    ['Copy Name', 'a.txt'],
+  ])('%s copies %s', async (label, copied) => {
     const copyToClipboard = vi.fn()
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, copyToClipboard })
-    view.show(workspace())
-    await tick()
+    const view = await mount(undefined, { copyToClipboard })
 
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Copy Name')
-    expect(copyToClipboard).toHaveBeenLastCalledWith('a.txt')
-    expect(queryByRole(document.body, 'menu')).toBeNull()
-
-    view.dispose()
+    rowMenu(view, '/root/a.txt', label)
+    expect(copyToClipboard.mock.calls).toEqual([[copied]])
   })
 
   it("sends the workspace id and path through to the bridge's reveal call", async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
-
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Reveal in Finder')
-    expect(revealCalls).toEqual([['w1', '/root/a.txt']])
-
-    view.dispose()
-  })
-
-  it('closes a menu left open in one workspace when the view switches to another', async () => {
-    vi.stubGlobal('steward', stubApi({ ...basicTree, '/other': [] }))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
-
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    expect(queryByRole(document.body, 'menu')).not.toBeNull()
-
-    view.show(workspace({ id: 'w2', path: '/other' }))
-    expect(queryByRole(document.body, 'menu')).toBeNull()
-
-    view.dispose()
+    const view = await mount()
+    rowMenu(view, '/root/a.txt', 'Reveal in Finder')
+    expect(revealCalls).toEqual([['a', '/root/a.txt']])
   })
 })
 
@@ -706,187 +551,128 @@ describe('FileTreeView refresh without a watcher signal', () => {
     const tree = structuredClone(basicTree)
     const api = stubApi(tree)
     api.files.pathKind = () => Promise.resolve(kind)
-    vi.stubGlobal('steward', api)
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
-    const rootEntries = tree['/root']
-    if (rootEntries !== undefined && rootEntries !== 'unavailable') {
-      tree['/root'] = rootEntries.filter((entry) => entry.path !== '/root/a.txt')
-    }
+    const view = await mount(api)
+    tree['/root'] = (tree['/root'] as DirectoryEntry[]).filter((entry) => entry.path !== '/root/a.txt')
     expect(rowFor(view, '/root/a.txt')).not.toBeNull()
     return { view, tree }
   }
 
-  it('re-lists when a clicked file is gone from disk', async () => {
-    const { view } = await staleView('missing')
-    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+  it.each([
+    { kind: 'missing', listed: false },
+    { kind: 'file', listed: true },
+  ] as const)('re-lists only when a clicked file is gone from disk (pathKind $kind)', async ({ kind, listed }) => {
+    const { view } = await staleView(kind)
+    clickName(view, '/root/a.txt')
     await tick()
-
-    expect(rowFor(view, '/root/a.txt')).toBeNull()
-    view.dispose()
+    expect(rowFor(view, '/root/a.txt') !== null).toBe(listed)
   })
 
-  it('keeps the listing when the clicked file is still there', async () => {
-    const { view } = await staleView('file')
-    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+  it('re-lists from Refresh in both context menus', async () => {
+    const { view, tree } = await staleView('file')
+    rowMenu(view, '/root/src', 'Refresh')
     await tick()
+    expect(rowFor(view, '/root/a.txt')).toBeNull()
 
-    expect(rowFor(view, '/root/a.txt')).not.toBeNull()
-    view.dispose()
+    ;(tree['/root'] as DirectoryEntry[]).push({ path: '/root/new.txt', name: 'new.txt', isDirectory: false })
+    backgroundMenu(view, 'Refresh')
+    await tick()
+    expect(rowFor(view, '/root/new.txt')).not.toBeNull()
   })
 
   it('keeps the old rows on screen while a refresh is listing', async () => {
-    const tree = structuredClone(basicTree)
     let holding = false
-    vi.stubGlobal(
-      'steward',
-      stubApi(tree, (_workspaceID, dirPath) =>
-        holding ? new Promise<ListResult>(() => {}) : Promise.resolve(listResultFor(tree, dirPath)),
-      ),
+    const view = await mount(
+      stubApi(basicTree, (_workspaceID, dirPath) => (holding ? new Promise<ListResult>(() => {}) : Promise.resolve(listResultFor(basicTree, dirPath)))),
     )
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
     holding = true
 
-    view.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
-    clickMenuItem('Refresh')
+    backgroundMenu(view, 'Refresh')
     await tick()
 
     expect(rowFor(view, '/root/a.txt')).not.toBeNull()
-    view.dispose()
   })
 
   it('re-lists only the folders still on screen, not every folder ever listed', async () => {
     const tree: Tree = {
-      ...structuredClone(basicTree),
+      ...basicTree,
       '/root/src': [{ path: '/root/src/lib', name: 'lib', isDirectory: true }],
       '/root/src/lib': [],
     }
     const listed: string[] = []
-    vi.stubGlobal(
-      'steward',
+    const view = await mount(
       stubApi(tree, (_workspaceID, dirPath) => {
         listed.push(dirPath)
         return Promise.resolve(listResultFor(tree, dirPath))
       }),
     )
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
-    const twisty = (): Element => twistyOf(view, '/root/src')
-    twisty().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    clickTwisty(view, '/root/src')
     await tick()
     expect(listed).toContain('/root/src/lib')
-    twisty().dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    clickTwisty(view, '/root/src')
     listed.length = 0
 
-    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: false, refsChanged: false })
+    treeChanged()
     await tick()
 
     expect(listed.toSorted()).toEqual(['/root', '/root/empty', '/root/src'])
-    view.dispose()
   })
 
   it('drops a missing-file answer that lands after a switch to another workspace', async () => {
-    const tree = { ...structuredClone(basicTree), '/other': [] }
     let answer: ((kind: 'missing') => void) | null = null
     const listed: string[] = []
+    const tree = { ...basicTree, '/other': [] }
     const api = stubApi(tree, (_workspaceID, dirPath) => {
       listed.push(dirPath)
       return Promise.resolve(listResultFor(tree, dirPath))
     })
     api.files.pathKind = () => new Promise((resolve) => (answer = resolve))
-    vi.stubGlobal('steward', api)
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
-    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    const view = await mount(api, {}, { id: 'w1' })
+    clickName(view, '/root/a.txt')
     view.show(workspace({ id: 'w2', path: '/other' }))
     await tick()
     listed.length = 0
 
     answer!('missing')
     await tick()
-
     expect(listed).toEqual([])
 
     view.show(workspace({ id: 'w1' }))
     await tick()
     listed.length = 0
-    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    clickName(view, '/root/a.txt')
     answer!('missing')
     await tick()
-
     expect(listed).toContain('/root')
-    view.dispose()
-  })
-
-  it('re-lists from Refresh in both context menus', async () => {
-    const { view, tree } = await staleView('file')
-    rowFor(view, '/root/src')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Refresh')
-    await tick()
-    expect(rowFor(view, '/root/a.txt')).toBeNull()
-
-    const rootEntries = tree['/root']
-    if (rootEntries !== undefined && rootEntries !== 'unavailable') {
-      rootEntries.push({ path: '/root/new.txt', name: 'new.txt', isDirectory: false })
-    }
-    view.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
-    clickMenuItem('Refresh')
-    await tick()
-    expect(rowFor(view, '/root/new.txt')).not.toBeNull()
-    view.dispose()
   })
 })
 
 describe('FileTreeView tree-change signal', () => {
   it('rebuilds from the root on a treeChanged signal, keeping the expansion set', async () => {
     const tree = structuredClone(basicTree)
-    vi.stubGlobal('steward', stubApi(tree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
-    twistyOf(view, '/root/src').dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
+    const view = await mount(stubApi(tree))
+    clickTwisty(view, '/root/src')
 
-    const srcEntries = tree['/root/src']
-    if (srcEntries !== undefined && srcEntries !== 'unavailable') {
-      srcEntries.push({ path: '/root/src/new.ts', name: 'new.ts', isDirectory: false })
-    }
-    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
+    ;(tree['/root/src'] as DirectoryEntry[]).push({ path: '/root/src/new.ts', name: 'new.ts', isDirectory: false })
+    treeChanged()
     await tick()
 
     expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('true')
     expect(rowFor(view, '/root/src/new.ts')).not.toBeNull()
-
-    view.dispose()
   })
 
-  it('ignores a signal for another workspace or one with treeChanged false, even when the underlying tree actually changed', async () => {
+  it('ignores a signal for another workspace or one with treeChanged false, even when the tree actually changed', async () => {
     const tree = structuredClone(basicTree)
-    vi.stubGlobal('steward', stubApi(tree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
+    const view = await mount(stubApi(tree))
 
-    tree['/root'] = [
-      ...(tree['/root'] as DirectoryEntry[]),
-      { path: '/root/new.txt', name: 'new.txt', isDirectory: false },
-    ]
-    fireChanged('other-workspace', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
-    fireChanged('w1', { paths: ['/root/a.txt'], treeChanged: false, statusChanged: true, refsChanged: false })
+    ;(tree['/root'] as DirectoryEntry[]).push({ path: '/root/new.txt', name: 'new.txt', isDirectory: false })
+    treeChanged('other-workspace')
+    fireChanged('a', { paths: ['/root/a.txt'], treeChanged: false, statusChanged: true, refsChanged: false })
     await tick()
-
     expect(rowFor(view, '/root/new.txt')).toBeNull()
 
-    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
+    treeChanged()
     await tick()
     expect(rowFor(view, '/root/new.txt')).not.toBeNull()
-
-    view.dispose()
   })
 
   it('does not let a stale load free the pending slot the fresh load for that path now owns', async () => {
@@ -907,14 +693,12 @@ describe('FileTreeView tree-change signal', () => {
       { path: '/root/src', name: 'src', isDirectory: true },
       { path: '/root/lib', name: 'lib', isDirectory: true },
     ]
-    vi.stubGlobal('steward', stubApi({}, list))
+    await mount(stubApi({}, list))
 
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
     settle('/root', 0, dirs)
     await tick() // peeks both directories: the stale loads
 
-    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false }) // clears the cache and the pending set
+    treeChanged() // clears the cache and the pending set
     settle('/root', 1, dirs)
     await tick() // peeks both again: the fresh loads, which now own both pending slots
 
@@ -924,28 +708,20 @@ describe('FileTreeView tree-change signal', () => {
     await tick()
 
     expect(calls.filter((path) => path === '/root/src')).toHaveLength(2)
-
-    view.dispose()
   })
 
-  it("lets a fresh reload win over a stale in-flight one from before a tree-change signal", async () => {
+  it('lets a fresh reload win over a stale in-flight one from before a tree-change signal', async () => {
     const resolvers: Array<(result: ListResult) => void> = []
     const list = (_workspaceID: string, dirPath: string): Promise<ListResult> => {
       if (dirPath !== '/root') return Promise.resolve(listResultFor(basicTree, dirPath))
       return new Promise((resolve) => resolvers.push(resolve))
     }
-    vi.stubGlobal('steward', stubApi(basicTree, list))
+    const view = await mount(stubApi(basicTree, list)) // starts the stale root load
 
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' })) // starts the stale root load
-
-    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false }) // starts the fresh root load
+    treeChanged() // starts the fresh root load
     expect(resolvers).toHaveLength(2)
 
-    // The fresh load (from the tree-change signal) settles first, as a real listing plausibly
-    // would once it's a fast, freshly-warmed read. The stale one — issued before the signal —
-    // lands *after* it: exactly the ordering that would silently overwrite fresh data with pre-
-    // change data if nothing tracked which load is still wanted.
+    // The fresh load settles first; the stale one, issued before the signal, lands after it.
     resolvers[1]!({ kind: 'ok', entries: [{ path: '/root/NEW.txt', name: 'NEW.txt', isDirectory: false }] })
     await tick()
     resolvers[0]!({ kind: 'ok', entries: [{ path: '/root/OLD.txt', name: 'OLD.txt', isDirectory: false }] })
@@ -953,341 +729,158 @@ describe('FileTreeView tree-change signal', () => {
 
     expect(rowFor(view, '/root/NEW.txt')).not.toBeNull()
     expect(rowFor(view, '/root/OLD.txt')).toBeNull()
-
-    view.dispose()
-  })
-})
-
-describe('FileTreeView create at the root', () => {
-  it('offers New File…/New Folder… targeting the root when the right-click lands on the background, not a row', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
-    view.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
-    const items = queryAllByRole(document.body, 'menuitem').map((item) => item.textContent)
-    expect(items).toEqual(['New File…', 'New Folder…', 'Refresh'])
-
-    clickMenuItem('New File…')
-    commitPrompt('top-level.txt')
-    await tick()
-    expect(createCalls.at(-1)).toEqual(['a', '/root', 'file', 'top-level.txt'])
-
-    view.dispose()
   })
 })
 
 describe('FileTreeView create', () => {
-  it("targets a directory row's own path, and a file row's parent", async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+  it("targets a directory row's own path, a file row's parent, and the root from the background menu", async () => {
+    const view = await mount()
 
-    rowFor(view, '/root/src')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('New File…')
+    rowMenu(view, '/root/src', 'New File…')
     commitPrompt('untitled.ts')
     await tick()
     expect(createCalls.at(-1)).toEqual(['a', '/root/src', 'file', 'untitled.ts'])
 
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('New Folder…')
+    rowMenu(view, '/root/a.txt', 'New Folder…')
     commitPrompt('newdir')
     await tick()
     expect(createCalls.at(-1)).toEqual(['a', '/root', 'folder', 'newdir'])
 
-    view.dispose()
+    view.el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }))
+    expect(queryAllByRole(document.body, 'menuitem').map((item) => item.textContent)).toEqual(['New File…', 'New Folder…', 'Refresh'])
+    clickMenuItem('New File…')
+    commitPrompt('top-level.txt')
+    await tick()
+    expect(createCalls.at(-1)).toEqual(['a', '/root', 'file', 'top-level.txt'])
   })
 
   it('on success, expands the target directory and opens a new file (but not a new folder) in the preview tab', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
     const onOpen = vi.fn()
-    const view = new FileTreeView({ onOpen, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+    const view = await mount(undefined, { onOpen })
 
-    rowFor(view, '/root/empty')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('New File…')
+    rowMenu(view, '/root/src', 'New File…')
     commitPrompt('new.txt')
     await tick()
-    expect(onOpen).toHaveBeenCalledWith('/root/empty/new.txt')
+    expect(onOpen.mock.calls).toEqual([['/root/src/new.txt']])
+    expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('true')
 
-    rowFor(view, '/root/empty')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('New Folder…')
+    rowMenu(view, '/root/empty', 'New Folder…')
     commitPrompt('nested')
     await tick()
-    // Still only the one call, from the file above — a folder is revealed in place, never opened.
     expect(onOpen).toHaveBeenCalledTimes(1)
-
-    view.dispose()
   })
 
-  // `generation` also advances on every watcher-driven rebuild (`onFilesChanged`), and the
-  // watcher's real debounce is 200ms — well inside the round trip of an ordinary create. A stray
-  // signal landing mid-flight must not make the operation's own result vanish.
+  // `generation` also advances on every watcher-driven rebuild, and the watcher's real debounce is
+  // 200ms — well inside the round trip of an ordinary create.
   it('does not drop the outcome when a watcher signal bumps the generation mid-operation', async () => {
     let resolveCreate: ((outcome: CreateOutcome) => void) | undefined
-    const create = (): Promise<CreateOutcome> =>
-      new Promise((resolve) => {
-        resolveCreate = resolve
-      })
-    vi.stubGlobal('steward', stubApi(basicTree, undefined, { create }))
+    const create = (): Promise<CreateOutcome> => new Promise((resolve) => (resolveCreate = resolve))
     const onOpen = vi.fn()
-    const view = new FileTreeView({ onOpen, onOpenPinned: () => {} })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
+    const view = await mount(stubApi(basicTree, undefined, { create }), { onOpen })
 
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('New File…')
+    rowMenu(view, '/root/a.txt', 'New File…')
     commitPrompt('new.txt')
     await tick()
-
-    // A tree-change signal lands while the create is still awaiting its bridge result.
-    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
+    treeChanged()
     await tick()
 
     resolveCreate?.({ kind: 'created', path: '/root/new.txt' })
     await tick()
 
     expect(onOpen).toHaveBeenCalledWith('/root/new.txt')
-
-    view.dispose()
   })
 
-  it('surfaces a create failure in the tree\'s own "Operation Failed" alert', async () => {
-    vi.stubGlobal(
-      'steward',
-      stubApi(basicTree, undefined, {
-        create: () => Promise.resolve({ kind: 'failed', message: '“new.txt” already exists in this folder.' }),
-      }),
-    )
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('New File…')
-    commitPrompt('new.txt')
-    await tick()
-
-    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Operation Failed')
-    expect(queryByText(alertOf(view), '“new.txt” already exists in this folder.')).not.toBeNull()
-
-    view.dispose()
-  })
-
-  it('blocks Return on an invalid name, inline, instead of committing and failing after the fact', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('New File…')
+  it.each([
+    { label: 'New File…', calls: createCalls },
+    { label: 'Rename…', calls: renameCalls },
+  ])('$label blocks Return on an invalid name, inline, instead of committing and failing after the fact', async ({ label, calls }) => {
+    const view = await mount()
+    rowMenu(view, '/root/a.txt', label)
     commitPrompt('a/b')
     await tick()
 
-    expect(createCalls).toEqual([])
+    expect(calls).toEqual([])
     expect(getByRole(document.body, 'alert').textContent).toBe('A name can’t contain “/”.')
-
-    view.dispose()
   })
 })
 
 describe('FileTreeView rename', () => {
   it('seeds the prompt with the current basename', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Rename…')
+    const view = await mount()
+    rowMenu(view, '/root/a.txt', 'Rename…')
     expect((getByRole(document.body, 'textbox') as HTMLInputElement).value).toBe('a.txt')
-
-    view.dispose()
-  })
-
-  // `beginCreate` wires `validate`; nothing pinned that `beginRename` does too.
-  it('blocks Return on an invalid new name, inline, instead of committing and failing after the fact', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Rename…')
-    commitPrompt('a/b')
-    await tick()
-
-    expect(renameCalls).toEqual([])
-    expect(getByRole(document.body, 'alert').textContent).toBe('A name can’t contain “/”.')
-
-    view.dispose()
   })
 
   it('refuses a rename with the exact message when an open tab under the path is dirty, and never calls the bridge', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({
-      onOpen: () => {},
-      onOpenPinned: () => {},
-      hasUnsavedEditsUnder: (path) => path === '/root/a.txt',
-    })
-    view.show(workspace())
-    await tick()
+    const view = await mount(undefined, { hasUnsavedEditsUnder: (path) => path === '/root/a.txt' })
 
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Rename…')
+    rowMenu(view, '/root/a.txt', 'Rename…')
     commitPrompt('b.txt')
     await tick()
 
     expect(renameCalls).toEqual([])
-    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Operation Failed')
-    expect(queryByText(alertOf(view), 
-      'Save your changes to “a.txt” before renaming it.',
-    )).not.toBeNull()
-
-    view.dispose()
+    expectFailure(view, 'Save your changes to “a.txt” before renaming it.')
   })
 
-  it('on success, closes tabs at and under the OLD path — not the new one the bridge hands back', async () => {
-    vi.stubGlobal(
-      'steward',
-      // A rename outcome whose `path` genuinely differs from the source, so a call with the new
-      // path reads differently from a call with the old one — the default stub echoes the
-      // input path, which can't tell the two apart.
-      stubApi(basicTree, undefined, { rename: () => Promise.resolve({ kind: 'renamed', path: '/root/elsewhere/b.txt' }) }),
-    )
+  it.each([
+    // A `path` that differs from the source, so closing the new path reads differently from the old.
+    { name: 'renamed closes tabs at and under the OLD path, not the new one', outcome: { kind: 'renamed', path: '/root/elsewhere/b.txt' }, closed: ['/root/a.txt'] },
+    { name: 'unchanged closes no tabs and shows no alert', outcome: { kind: 'unchanged' }, closed: [] },
+  ] as const)('$name', async ({ outcome, closed: expected }) => {
     const closed: string[] = []
-    const view = new FileTreeView({
-      onOpen: () => {},
-      onOpenPinned: () => {},
-      closeTabsUnder: (path) => closed.push(path),
-    })
-    view.show(workspace())
-    await tick()
+    const view = await mount(stubApi(basicTree, undefined, { rename: () => Promise.resolve(outcome) }), { closeTabsUnder: (path) => closed.push(path) })
 
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Rename…')
+    rowMenu(view, '/root/a.txt', 'Rename…')
     commitPrompt('b.txt')
     await tick()
 
     expect(renameCalls).toEqual([['a', '/root/a.txt', 'b.txt']])
-    expect(closed).toEqual(['/root/a.txt'])
-    expect(closed).not.toContain('/root/elsewhere/b.txt')
-
-    view.dispose()
-  })
-
-  it('an "unchanged" outcome closes no tabs and shows no alert', async () => {
-    vi.stubGlobal(
-      'steward',
-      stubApi(basicTree, undefined, { rename: () => Promise.resolve({ kind: 'unchanged' }) }),
-    )
-    const closed: string[] = []
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, closeTabsUnder: (path) => closed.push(path) })
-    view.show(workspace())
-    await tick()
-
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Rename…')
-    commitPrompt('a.txt')
-    await tick()
-
-    expect(closed).toEqual([])
+    expect(closed).toEqual(expected)
     expect(queryByRole(view.el, 'alertdialog')).toBeNull()
-
-    view.dispose()
   })
 })
 
 describe('FileTreeView drag and drop', () => {
   it("dragstart sets FILE_DRAG_TYPE to the row's path", async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+    const view = await mount()
 
     const store: Record<string, string> = {}
     const transfer = fakeTransfer([], store)
     rowFor(view, '/root/a.txt')!.dispatchEvent(dragEvent('dragstart', transfer))
     expect(store[FILE_DRAG_TYPE]).toBe('/root/a.txt')
     expect(transfer.effectAllowed).toBe('move')
-
-    view.dispose()
   })
 
-  it('dragover carrying FILE_DRAG_TYPE over a folder row calls preventDefault and lights that row, and only that row', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+  it('accepts and lights a folder row, and only that row, for a Steward drag but not a Finder drag', async () => {
+    const view = await mount()
 
-    const transfer = fakeTransfer([FILE_DRAG_TYPE])
-    const event = dragEvent('dragover', transfer)
-    rowFor(view, '/root/src')!.dispatchEvent(event)
-
-    expect(event.defaultPrevented).toBe(true)
-    expect(transfer.dropEffect).toBe('move')
-    expect(rowFor(view, '/root/src')!.classList.contains('file-row--drop-target')).toBe(true)
-    // The row's own stopPropagation is what keeps this from also lighting the tree's root drop
-    // zone — the f-184 sympathy lighting we deliberately do not build.
-    expect(view.el.classList.contains('file-tree--drop-target')).toBe(false)
-
-    view.dispose()
-  })
-
-  it('dragover carrying only Files (a Finder drag) does not call preventDefault and lights nothing', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
-    const event = dragEvent('dragover', fakeTransfer(['Files']))
-    rowFor(view, '/root/src')!.dispatchEvent(event)
-
-    expect(event.defaultPrevented).toBe(false)
+    const finder = dragEvent('dragover', fakeTransfer(['Files']))
+    rowFor(view, '/root/src')!.dispatchEvent(finder)
+    expect(finder.defaultPrevented).toBe(false)
     expect(rowFor(view, '/root/src')!.classList.contains('file-row--drop-target')).toBe(false)
 
-    view.dispose()
+    const transfer = fakeTransfer([FILE_DRAG_TYPE])
+    const own = dragEvent('dragover', transfer)
+    rowFor(view, '/root/src')!.dispatchEvent(own)
+    expect(own.defaultPrevented).toBe(true)
+    expect(transfer.dropEffect).toBe('move')
+    expect(rowFor(view, '/root/src')!.classList.contains('file-row--drop-target')).toBe(true)
+    // The row's own stopPropagation keeps this from also lighting the tree's root drop zone.
+    expect(view.el.classList.contains('file-tree--drop-target')).toBe(false)
   })
 
-  it("drop on a file row calls files.move with that file's parent directory", async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
+  it.each([
+    { name: "a file row moves into that file's parent", target: (view: FileTreeView) => rowFor(view, '/root/a.txt')! },
+    { name: 'the list background moves into the workspace root', target: (view: FileTreeView) => view.el },
+  ])('a drop on $name', async ({ target }) => {
+    const view = await mount()
+    drop(target(view), '/root/src/index.ts')
     await tick()
-
-    const store = { [FILE_DRAG_TYPE]: '/root/src/index.ts' }
-    rowFor(view, '/root/a.txt')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
-    await tick()
-
     expect(moveCalls).toEqual([['a', '/root/src/index.ts', '/root']])
-
-    view.dispose()
-  })
-
-  it('drop on the list background calls files.move with the workspace root', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
-    const store = { [FILE_DRAG_TYPE]: '/root/src/index.ts' }
-    view.el.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
-    await tick()
-
-    expect(moveCalls).toEqual([['a', '/root/src/index.ts', '/root']])
-
-    view.dispose()
   })
 
   it('a drop with no FILE_DRAG_TYPE payload still calls preventDefault, so the browser takes no default action', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+    const view = await mount()
 
     const event = dragEvent('drop', fakeTransfer([]))
     view.el.dispatchEvent(event)
@@ -1295,15 +888,10 @@ describe('FileTreeView drag and drop', () => {
 
     expect(event.defaultPrevented).toBe(true)
     expect(moveCalls).toEqual([])
-
-    view.dispose()
   })
 
   it('dragleave to a row still inside the list keeps the root drop-target lit', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+    const view = await mount()
 
     view.el.dispatchEvent(dragEvent('dragover', fakeTransfer([FILE_DRAG_TYPE])))
     expect(view.el.classList.contains('file-tree--drop-target')).toBe(true)
@@ -1311,228 +899,136 @@ describe('FileTreeView drag and drop', () => {
     const leave = dragEvent('dragleave', fakeTransfer([FILE_DRAG_TYPE]))
     Object.defineProperty(leave, 'relatedTarget', { value: rowFor(view, '/root/a.txt') })
     view.el.dispatchEvent(leave)
-
     expect(view.el.classList.contains('file-tree--drop-target')).toBe(true)
 
     const leaveOut = dragEvent('dragleave', fakeTransfer([FILE_DRAG_TYPE]))
     Object.defineProperty(leaveOut, 'relatedTarget', { value: document.body })
     view.el.dispatchEvent(leaveOut)
-
     expect(view.el.classList.contains('file-tree--drop-target')).toBe(false)
-
-    view.dispose()
   })
 
   it('a drop whose source is outside the root calls files.move not at all and shows no alert', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
+    const view = await mount()
+    drop(rowFor(view, '/root/a.txt')!, '/elsewhere/x.txt')
     await tick()
-
-    const store = { [FILE_DRAG_TYPE]: '/elsewhere/x.txt' }
-    rowFor(view, '/root/a.txt')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
-    await tick()
-
     expect(moveCalls).toEqual([])
     expect(queryByRole(view.el, 'alertdialog')).toBeNull()
-
-    view.dispose()
   })
 
   it('a drop whose source has unsaved edits shows the alert and calls files.move not at all', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({
-      onOpen: () => {},
-      onOpenPinned: () => {},
-      hasUnsavedEditsUnder: (path) => path === '/root/src/index.ts',
-    })
-    view.show(workspace())
+    const view = await mount(undefined, { hasUnsavedEditsUnder: (path) => path === '/root/src/index.ts' })
+    drop(rowFor(view, '/root/a.txt')!, '/root/src/index.ts')
     await tick()
-
-    const store = { [FILE_DRAG_TYPE]: '/root/src/index.ts' }
-    rowFor(view, '/root/a.txt')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
-    await tick()
-
     expect(moveCalls).toEqual([])
-    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Operation Failed')
-    expect(queryByText(alertOf(view), 
-      'Save your changes to “index.ts” before moving it.',
-    )).not.toBeNull()
-
-    view.dispose()
+    expectFailure(view, 'Save your changes to “index.ts” before moving it.')
   })
 
-  it('a "moved" result expands the destination and calls closeTabsUnder(source)', async () => {
-    vi.stubGlobal(
-      'steward',
-      stubApi(basicTree, undefined, { move: () => Promise.resolve({ kind: 'moved', path: '/root/src/a.txt' }) }),
-    )
+  it('a "moved" result expands the destination, closes tabs under the source, and drops its selection', async () => {
     const closed: string[] = []
-    const view = new FileTreeView({
-      onOpen: () => {},
-      onOpenPinned: () => {},
-      closeTabsUnder: (path) => closed.push(path),
-    })
-    view.show(workspace())
-    await tick()
-    expect(rowFor(view, '/root/src/index.ts')).toBeNull()
+    const view = await mount(undefined, { closeTabsUnder: (path) => closed.push(path) })
+    view.reveal('/root/a.txt')
+    expect(selected(view)).toEqual(['/root/a.txt'])
 
-    const store = { [FILE_DRAG_TYPE]: '/root/a.txt' }
-    rowFor(view, '/root/src')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
+    drop(rowFor(view, '/root/src')!, '/root/a.txt')
     await tick()
 
     expect(moveCalls).toEqual([['a', '/root/a.txt', '/root/src']])
     expect(closed).toEqual(['/root/a.txt'])
     expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
-
-    view.dispose()
-  })
-
-  it('a "failed" result shows the "Operation Failed" alert', async () => {
-    vi.stubGlobal(
-      'steward',
-      stubApi(basicTree, undefined, {
-        move: () => Promise.resolve({ kind: 'failed', message: '“a.txt” already exists in “src”.' }),
-      }),
-    )
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
+    // The fixture still lists the old path, so a stale selection would light that row up again.
+    treeChanged()
     await tick()
-
-    const store = { [FILE_DRAG_TYPE]: '/root/a.txt' }
-    rowFor(view, '/root/src')!.dispatchEvent(dragEvent('drop', fakeTransfer([FILE_DRAG_TYPE], store)))
-    await tick()
-
-    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Operation Failed')
-    expect(queryByText(alertOf(view), '“a.txt” already exists in “src”.')).not.toBeNull()
-
-    view.dispose()
+    expect(selected(view)).toEqual([])
   })
 })
 
 describe('FileTreeView trash', () => {
-  it('confirms with subtree wording for a real directory, and calls neither trash nor closeTabsUnder on Cancel', async () => {
-    const tree: Tree = {
-      '/root': [{ path: '/root/src', name: 'src', isDirectory: true }],
-      '/root/src': [],
-    }
-    vi.stubGlobal('steward', stubApi(tree))
-    const closed: string[] = []
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, closeTabsUnder: (path) => closed.push(path) })
-    view.show(workspace())
-    await tick()
+  // A plain file is the row that tells `isDirectory && !isSymlink` from plain `!isSymlink`.
+  it.each([
+    { name: 'a real directory', entry: { path: '/root/src', name: 'src', isDirectory: true }, message: '“src” and everything inside it will be moved to the Trash. You can restore it from there.' },
+    { name: 'a symlink to a directory', entry: { path: '/root/src', name: 'src', isDirectory: true, isSymlink: true }, message: '“src” will be moved to the Trash. You can restore it from there.' },
+    { name: 'a plain file', entry: { path: '/root/src', name: 'src', isDirectory: false }, message: '“src” will be moved to the Trash. You can restore it from there.' },
+  ])('confirms first, with the right wording for $name', async ({ entry, message }) => {
+    const view = await mount(stubApi({ '/root': [entry], '/root/src': [] }))
 
-    rowFor(view, '/root/src')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Move to Trash')
-    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Move “src” to the Trash?')
-    expect(queryByText(alertOf(view), 
-      '“src” and everything inside it will be moved to the Trash. You can restore it from there.',
-    )).not.toBeNull()
-    // happy-dom loads no CSS, so this class is the only sign the button is drawn as destructive.
-    expect(getByRole(alertOf(view), 'button', { name: 'Move to Trash' }).classList.contains('viewer-alert__button--destructive')).toBe(true)
-
-    dismissAlert(view, 'Cancel')
+    rowMenu(view, '/root/src', 'Move to Trash')
+    expect(nameOf(alertOf(view))).toBe('Move “src” to the Trash?')
+    expect(queryByText(alertOf(view), message)).not.toBeNull()
     expect(trashCalls).toEqual([])
-    expect(closed).toEqual([])
-
-    view.dispose()
   })
 
-  // MUTATION: no Escape handler (or one that doesn't check `kind === 'cancel'`) leaves this red —
-  // matches `FileViewerView.onKeyDown`/`ChangedFilesView.onKeyDown`, and the Trash confirmation is
-  // the one alert here that must never trap the user.
-  it('cancels the trash confirmation on Escape, matching FileViewerView/ChangedFilesView', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
+  it.each([
+    { name: 'the Cancel button', cancel: (view: FileTreeView) => dismissAlert(view, 'Cancel') },
+    { name: 'Escape', cancel: () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) },
+  ])('$name dismisses the confirmation without trashing or closing tabs', async ({ cancel }) => {
+    const closed: string[] = []
+    const view = await mount(undefined, { closeTabsUnder: (path) => closed.push(path) })
 
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Move to Trash')
-    expect(queryByRole(view.el, 'alertdialog')).not.toBeNull()
-
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    rowMenu(view, '/root/a.txt', 'Move to Trash')
+    // happy-dom loads no CSS, so this class is the only sign the button is drawn as destructive.
+    expect(getByRole(alertOf(view), 'button', { name: 'Move to Trash' }).classList.contains('viewer-alert__button--destructive')).toBe(true)
+    cancel(view)
 
     expect(queryByRole(view.el, 'alertdialog')).toBeNull()
     expect(trashCalls).toEqual([])
-
-    view.dispose()
-  })
-
-  it('drops the subtree wording for a symlink to a directory — trashing it removes only the link', async () => {
-    const tree: Tree = {
-      '/root': [{ path: '/root/link', name: 'link', isDirectory: true, isSymlink: true }],
-      '/root/link': [],
-    }
-    vi.stubGlobal('steward', stubApi(tree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
-    rowFor(view, '/root/link')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Move to Trash')
-    expect(queryByText(alertOf(view), 
-      '“link” will be moved to the Trash. You can restore it from there.',
-    )).not.toBeNull()
-
-    view.dispose()
-  })
-
-  // The two tests above (a real directory, a symlink to one) can't tell `entry.isDirectory &&
-  // !entry.isSymlink` from plain `!entry.isSymlink` — both are directories. A plain file is the one
-  // row that distinguishes them: `!entry.isSymlink` alone would announce it as having a subtree too.
-  it('drops the subtree wording for a plain file', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Move to Trash')
-    expect(queryByText(alertOf(view), 
-      '“a.txt” will be moved to the Trash. You can restore it from there.',
-    )).not.toBeNull()
-
-    view.dispose()
+    expect(closed).toEqual([])
   })
 
   it('on confirm, calls trash and closes tabs at and under the path', async () => {
-    vi.stubGlobal('steward', stubApi(basicTree))
     const closed: string[] = []
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {}, closeTabsUnder: (path) => closed.push(path) })
-    view.show(workspace({ id: 'w1' }))
-    await tick()
+    const view = await mount(undefined, { closeTabsUnder: (path) => closed.push(path) })
 
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Move to Trash')
+    rowMenu(view, '/root/a.txt', 'Move to Trash')
     dismissAlert(view, 'Move to Trash')
     await tick()
 
-    expect(trashCalls).toEqual([['w1', '/root/a.txt']])
+    expect(trashCalls).toEqual([['a', '/root/a.txt']])
     expect(closed).toEqual(['/root/a.txt'])
-
-    view.dispose()
   })
+})
 
-  it('surfaces a trash failure in the "Operation Failed" alert', async () => {
-    vi.stubGlobal(
-      'steward',
-      stubApi(basicTree, undefined, { trash: () => Promise.resolve('Couldn’t move a.txt to the Trash: permission denied') }),
-    )
-    const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-    view.show(workspace())
-    await tick()
-
-    rowFor(view, '/root/a.txt')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    clickMenuItem('Move to Trash')
-    dismissAlert(view, 'Move to Trash')
-    await tick()
-
-    expect(nameOf(getByRole(view.el, 'alertdialog'))).toBe('Operation Failed')
-    expect(queryByText(alertOf(view), 
-      'Couldn’t move a.txt to the Trash: permission denied',
-    )).not.toBeNull()
-
-    view.dispose()
-  })
+describe('FileTreeView operation failures', () => {
+  it.each([
+    {
+      name: 'create',
+      ops: { create: () => Promise.resolve({ kind: 'failed', message: '“new.txt” already exists in this folder.' }) },
+      act: (view: FileTreeView) => {
+        rowMenu(view, '/root/a.txt', 'New File…')
+        commitPrompt('new.txt')
+      },
+      message: '“new.txt” already exists in this folder.',
+    },
+    {
+      name: 'rename',
+      ops: { rename: () => Promise.resolve({ kind: 'failed', message: '“b.txt” already exists.' }) },
+      act: (view: FileTreeView) => {
+        rowMenu(view, '/root/a.txt', 'Rename…')
+        commitPrompt('b.txt')
+      },
+      message: '“b.txt” already exists.',
+    },
+    {
+      name: 'move',
+      ops: { move: () => Promise.resolve({ kind: 'failed', message: '“a.txt” already exists in “src”.' }) },
+      act: (view: FileTreeView) => drop(rowFor(view, '/root/src')!, '/root/a.txt'),
+      message: '“a.txt” already exists in “src”.',
+    },
+    {
+      name: 'trash',
+      ops: { trash: () => Promise.resolve('Couldn’t move a.txt to the Trash: permission denied') },
+      act: (view: FileTreeView) => {
+        rowMenu(view, '/root/a.txt', 'Move to Trash')
+        dismissAlert(view, 'Move to Trash')
+      },
+      message: 'Couldn’t move a.txt to the Trash: permission denied',
+    },
+  ] satisfies ReadonlyArray<{ name: string; ops: FileOps; act: (view: FileTreeView) => void; message: string }>)(
+    'surfaces a $name failure in the tree\'s own "Operation Failed" alert',
+    async ({ ops, act, message }) => {
+      const view = await mount(stubApi(basicTree, undefined, ops))
+      act(view)
+      await tick()
+      expectFailure(view, message)
+    },
+  )
 })

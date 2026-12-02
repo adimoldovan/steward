@@ -19,28 +19,10 @@ afterEach(() => {
 describe('openContextMenu', () => {
   // MUTATION: always attaching the click listener (dropping the `item.disabled === true ? null : …`
   // branch) leaves this red — `run` gets called.
-  it('never calls a disabled item\'s run, even when clicked directly', () => {
+  it('marks a disabled item aria-disabled and tab-unreachable, and never calls its run, even when clicked directly', () => {
     const run = vi.fn()
-    openContextMenu(contextMenuEvent(), [{ label: 'X', disabled: true, run }])
-
-    getByRole(document.body, 'menuitem', { name: 'X' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-    expect(run).not.toHaveBeenCalled()
-  })
-
-  it('calls an enabled item\'s run and closes the menu on click', () => {
-    const run = vi.fn()
-    openContextMenu(contextMenuEvent(), [{ label: 'X', run }])
-
-    getByRole(document.body, 'menuitem', { name: 'X' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-    expect(run).toHaveBeenCalledTimes(1)
-    expect(queryByRole(document.body, 'menu')).toBeNull()
-  })
-
-  it('marks a disabled item aria-disabled and tab-unreachable; an enabled one gets neither', () => {
     openContextMenu(contextMenuEvent(), [
-      { label: 'A', disabled: true, run: () => {} },
+      { label: 'A', disabled: true, run },
       { label: 'B', run: () => {} },
     ])
     const [a, b] = getAllByRole(document.body, 'menuitem')
@@ -49,6 +31,20 @@ describe('openContextMenu', () => {
     expect(a?.getAttribute('tabindex')).toBe('-1')
     expect(b?.getAttribute('aria-disabled')).toBeNull()
     expect(b?.getAttribute('tabindex')).toBe('0')
+    a?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it('hands the picking click to an enabled item\'s run, so it can open a second menu at itself, and closes the menu', () => {
+    const run = vi.fn()
+    openContextMenu(contextMenuEvent(), [{ label: 'Group', run }])
+
+    getByRole(document.body, 'menuitem', { name: 'Group' })
+      .dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 42, clientY: 7 }))
+
+    expect(run).toHaveBeenCalledTimes(1)
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ clientX: 42, clientY: 7 })
+    expect(queryByRole(document.body, 'menu')).toBeNull()
   })
 
   it('marks a danger item, and only that one', () => {
@@ -93,16 +89,6 @@ describe('openContextMenu', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
     expect(queryByRole(document.body, 'menu')).toBeNull()
-  })
-
-  it('hands the picking click to run, so an item can open a second menu at itself', () => {
-    const run = vi.fn()
-    openContextMenu(contextMenuEvent(), [{ label: 'Group', run }])
-
-    getByRole(document.body, 'menuitem', { name: 'Group' })
-      .dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 42, clientY: 7 }))
-
-    expect(run.mock.calls[0]?.[0]).toMatchObject({ clientX: 42, clientY: 7 })
   })
 
   it('clamps a menu opened near the edge so it stays inside the viewport', () => {

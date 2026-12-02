@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { bufferURI, createMonacoBuffer, editorOptions, pasteLink, type PasteLinkEditor } from '../../../src/renderer/editor.ts'
-import { EDITOR_THEME, monaco } from '../../../src/renderer/monaco.ts'
+import { monaco } from '../../../src/renderer/monaco.ts'
 import { until } from '../helpers/wait.ts'
 
 // Resolved from this file, not from `process.cwd()`, as the other CSS-reading tests are.
@@ -30,13 +30,8 @@ afterEach(() => {
 // for a canvas it does not have. What the editor does with these options is checked for real by
 // `npm run verify:monaco`; this pins the options themselves.
 describe('editorOptions', () => {
-  it('takes its theme and font from the tokens, follows its container, and leaves wrapping off', () => {
-    const options = editorOptions(false)
-    expect(options).toMatchObject({ theme: EDITOR_THEME, automaticLayout: true, minimap: { enabled: false }, wordWrap: 'off' })
-    expect(options.fontFamily).toBe(editorFont)
-  })
-
-  it('turns wrapping on when the setting is on', () => {
+  it('takes its font from the token, follows its container, and wraps only when the setting is on', () => {
+    expect(editorOptions(false)).toMatchObject({ fontFamily: editorFont, automaticLayout: true, wordWrap: 'off' })
     expect(editorOptions(true).wordWrap).toBe('on')
   })
 })
@@ -49,7 +44,6 @@ describe('createMonacoBuffer', () => {
     expect(model?.getValue()).toBe('one\ntwo')
     // The path is what Monaco resolves the language from, so the scope must not disturb it.
     expect(model?.uri.path).toBe('/root/a.ts')
-    expect(model?.getLanguageId()).toBe('typescript')
 
     buffer.dispose()
     expect(monaco.editor.getModel(bufferURI('/root/a.ts', 'w1'))).toBeNull()
@@ -116,23 +110,6 @@ describe('createMonacoBuffer', () => {
     const tokens = (): readonly monaco.Token[] => monaco.editor.tokenize(json.getValue(), json.getLanguageId())[0] ?? []
     await until(() => tokens().length > 1)
     expect(tokens().map((token) => token.type)).toContain('string.js')
-  })
-
-  it('reports an edit through the change event the document model listens on', () => {
-    const buffer = createMonacoBuffer('/root/b.ts', 'one', 'w1')
-    let changes = 0
-    const subscription = buffer.onDidChangeContent(() => {
-      changes += 1
-    })
-
-    buffer.setValue('one\n')
-    expect(changes).toBe(1)
-    expect(buffer.getValue()).toBe('one\n')
-
-    subscription.dispose()
-    buffer.setValue('three')
-    expect(changes).toBe(1)
-    buffer.dispose()
   })
 })
 

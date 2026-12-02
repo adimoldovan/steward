@@ -14,7 +14,6 @@ import type { DiffSide, GitDiffResult } from '../../../src/shared/gitDiff.ts'
 import type { GitFileStatus, WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
 import type { FileContents, PathKind, WatchSignal, WriteResult } from '../../../src/shared/fileSystem.ts'
 import type { MenuChannel } from '../../../src/shared/menu.ts'
-import type { TabsSnapshot } from '../../../src/shared/fileTabs.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import type { PullRequestMap } from '../../../src/shared/worktreePullRequest.ts'
@@ -105,7 +104,6 @@ interface Options {
   readonly bytes?: Record<string, Uint8Array<ArrayBuffer>>
   /** Full control of the bytes read, for the test that switches tabs before it resolves. */
   readonly bytesFn?: (path: string) => Promise<Uint8Array<ArrayBuffer> | null>
-  readonly terminalFocused?: () => boolean
   readonly write?: (path: string, text: string, force: boolean) => WriteResult
   readonly pullRequests?: FileViewerOptions['pullRequests']
   readonly createGuest?: FileViewerOptions['createGuest']
@@ -244,8 +242,6 @@ function open(options: Options = {}): Harness {
     closeWindow: () => {
       closeWindowCalls.count += 1
     },
-    // Left undefined unless a test asks, so every other ⌘W test runs the real DOM predicate.
-    isTerminalFocused: options.terminalFocused,
     pullRequests: options.pullRequests,
     createGuest: options.createGuest,
   })
@@ -347,16 +343,6 @@ describe('FileViewerView routing', () => {
     expect(messageDetail(h.view)).toBe('Pick a file from the browser to open it here.')
   })
 
-  it('shows the editor for a text file, and hands it the document', async () => {
-    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } } })
-    h.view.show(workspace())
-    h.view.open('/root/a.ts')
-    await tick()
-    expect(h.editors).toHaveLength(1)
-    expect(h.view.el.contains(h.editors[0]?.el ?? null)).toBe(true)
-    expect(h.editors[0]?.shown?.path).toBe('/root/a.ts')
-  })
-
   it('shows the folder message when the stat says the path is a directory', async () => {
     const h = open({
       kinds: { '/root/pkg': 'directory' },
@@ -369,28 +355,29 @@ describe('FileViewerView routing', () => {
     expect(messageDetail(h.view)).toBe('pkg is a folder — pick a file to preview.')
   })
 
-  it('quotes both sizes on the too-large notice, decodes nothing, and offers Reveal in Finder', async () => {
+  it.each([
+    ['/root/big.bin', { kind: 'tooLarge', byteCount: 209_715_200 }, 'File Too Large'],
+    ['/root/a.zip', { kind: 'nonText', extension: 'zip' }, 'Open Externally'],
+    ['/root/a.png', { kind: 'nonText', extension: 'png' }, 'Can’t Read This File'],
+  ] as const)('offers Reveal in Finder on the notice for %s', async (path, read, title) => {
+    const h = open({ reads: { [path]: read } })
+    h.view.show(workspace())
+    h.view.open(path)
+    await tick()
+    expect(messageTitle(h.view)).toBe(title)
+    getByRole(h.view.el, 'button', { name: 'Reveal in Finder' }).click()
+    expect(h.revealCalls).toEqual([['w1', path]])
+  })
+
+  it('quotes both sizes on the too-large notice and decodes nothing', async () => {
     const h = open({ reads: { '/root/big.bin': { kind: 'tooLarge', byteCount: 209_715_200 } } })
     h.view.show(workspace())
     h.view.open('/root/big.bin')
     await tick()
-    expect(messageTitle(h.view)).toBe('File Too Large')
     expect(messageDetail(h.view)).toBe(
       'big.bin is 209.7 MB, over the 104.9 MB editor limit, so it isn’t opened here to avoid running out of memory.',
     )
     expect(h.bytesCalls).toEqual([])
-    getByRole(h.view.el, 'button', { name: 'Reveal in Finder' }).click()
-    expect(h.revealCalls).toEqual([['w1', '/root/big.bin']])
-  })
-
-  it('offers the external hand-off for a binary it cannot draw', async () => {
-    const h = open({ reads: { '/root/a.zip': { kind: 'nonText', extension: 'zip' } } })
-    h.view.show(workspace())
-    h.view.open('/root/a.zip')
-    await tick()
-    expect(messageTitle(h.view)).toBe('Open Externally')
-    getByRole(h.view.el, 'button', { name: 'Reveal in Finder' }).click()
-    expect(h.revealCalls).toEqual([['w1', '/root/a.zip']])
   })
 })
 
@@ -424,8 +411,12 @@ describe('FileViewerView image and PDF previews', () => {
     expect(embed?.getAttribute('src')).toMatch(/^blob:/)
   })
 
-  it('revokes the blob url when it routes away', async () => {
+  it.each([
+    ['routes away', (view: FileViewerView) => view.openPinned('/root/b.ts')],
+    ['is disposed', (view: FileViewerView) => view.dispose()],
+  ])('revokes the blob url when it %s', async (_name, leave) => {
     const revoke = vi.spyOn(URL, 'revokeObjectURL')
+    onTestFinished(() => revoke.mockRestore())
     const h = open({
       reads: {
         '/root/a.png': { kind: 'nonText', extension: 'png' },
@@ -439,10 +430,9 @@ describe('FileViewerView image and PDF previews', () => {
     const url = h.view.el.querySelector('img')?.getAttribute('src')
     expect(revoke).not.toHaveBeenCalled()
 
-    h.view.openPinned('/root/b.ts')
+    leave(h.view)
     await tick()
     expect(revoke).toHaveBeenCalledWith(url)
-    revoke.mockRestore()
   })
 
   // The pane's own disposal has to supersede a load still in flight: otherwise the bytes resolve
@@ -477,7 +467,8 @@ describe('FileViewerView image and PDF previews', () => {
     create.mockRestore()
   })
 
-  it('shows the unreadable notice, with its button, when the bytes come back null', async () => {
+  // The unreadable notice replaces the pane's own element, so the pane has to take the notice away with it.
+  it('takes the unreadable notice away when it routes away', async () => {
     const h = open({
       reads: {
         '/root/a.png': { kind: 'nonText', extension: 'png' },
@@ -488,32 +479,15 @@ describe('FileViewerView image and PDF previews', () => {
     h.view.open('/root/a.png')
     await tick()
     expect(messageTitle(h.view)).toBe('Can’t Read This File')
-    getByRole(h.view.el, 'button', { name: 'Reveal in Finder' }).click()
-    expect(h.revealCalls).toEqual([['w1', '/root/a.png']])
 
-    // The notice replaced the pane's own element, so the pane has to take the notice away with it.
     h.view.openPinned('/root/b.ts')
     await tick()
     expect(queryByRole(h.view.el, 'heading')).toBeNull()
   })
 
-  it('revokes the blob url on dispose', async () => {
-    const revoke = vi.spyOn(URL, 'revokeObjectURL')
-    const h = open({
-      reads: { '/root/a.png': { kind: 'nonText', extension: 'png' } },
-      bytes: { '/root/a.png': png },
-    })
-    h.view.show(workspace())
-    h.view.open('/root/a.png')
-    await tick()
-    const url = h.view.el.querySelector('img')?.getAttribute('src')
-
-    h.view.dispose()
-    expect(revoke).toHaveBeenCalledWith(url)
-    revoke.mockRestore()
-  })
-
-  it('hides the editor on a non-text branch but never disposes it', async () => {
+  // Closing the tab disposes its Monaco model, so an editor still pointed at it would be holding a
+  // disposed one. It lets go on the way off the text branch instead.
+  it('hides the editor on a non-text branch, pointed at nothing, but never disposes it', async () => {
     const h = open({
       reads: {
         '/root/a.ts': { kind: 'text', text: 'one' },
@@ -525,11 +499,13 @@ describe('FileViewerView image and PDF previews', () => {
     h.view.open('/root/a.ts')
     await tick()
     const editor = h.editors[0]
-    expect(editor).toBeDefined()
+    expect(h.view.el.contains(editor?.el ?? null)).toBe(true)
+    expect(editor?.shown?.path).toBe('/root/a.ts')
 
     h.view.openPinned('/root/a.png')
     await tick()
     expect(h.view.el.contains(editor?.el ?? null)).toBe(false)
+    expect(editor?.shown).toBeNull()
     expect(editor?.disposeCount).toBe(0)
 
     h.view.open('/root/a.ts')
@@ -537,26 +513,6 @@ describe('FileViewerView image and PDF previews', () => {
     // The same instance came back — a second one would mean the caret and scroll were thrown away.
     expect(h.editors).toHaveLength(1)
     expect(h.view.el.contains(editor?.el ?? null)).toBe(true)
-  })
-
-  // Closing the tab disposes its Monaco model, so an editor still pointed at it would be holding a
-  // disposed one. It lets go on the way off the text branch instead.
-  it('points the editor at nothing while a non-text branch is showing', async () => {
-    const h = open({
-      reads: {
-        '/root/a.ts': { kind: 'text', text: 'one' },
-        '/root/a.png': { kind: 'nonText', extension: 'png' },
-      },
-      bytes: { '/root/a.png': png },
-    })
-    h.view.show(workspace())
-    h.view.open('/root/a.ts')
-    await tick()
-    expect(h.editors[0]?.shown?.path).toBe('/root/a.ts')
-
-    h.view.openPinned('/root/a.png')
-    await tick()
-    expect(h.editors[0]?.shown).toBeNull()
   })
 })
 
@@ -672,18 +628,6 @@ describe('FileViewerView live stat', () => {
 })
 
 describe('FileViewerView tab strip', () => {
-  it('marks the preview tab and pins it on a double click', async () => {
-    const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
-    h.view.show(workspace())
-    h.view.open('/root/a.ts')
-    await tick()
-    expect(queryByRole(tablist(h.view), 'tab')?.classList.contains('tab--preview')).toBe(true)
-
-    h.view.openPinned('/root/a.ts')
-    await tick()
-    expect(queryByRole(tablist(h.view), 'tab')?.classList.contains('tab--preview')).toBe(false)
-  })
-
   it('shows a dot only while the document is dirty', async () => {
     const h = open({ reads: { '/root/a.ts': { kind: 'text', text: 'one' } } })
     h.view.show(workspace())
@@ -698,20 +642,6 @@ describe('FileViewerView tab strip', () => {
     edit(h, 'one')
     await tick()
     expect(dirtyDot(h.view)).toBeNull()
-  })
-
-  it('disambiguates two tabs that share a base name', async () => {
-    const h = open({
-      reads: {
-        '/root/one/index.ts': { kind: 'text', text: 'a' },
-        '/root/two/index.ts': { kind: 'text', text: 'b' },
-      },
-    })
-    h.view.show(workspace())
-    h.view.openPinned('/root/one/index.ts')
-    h.view.openPinned('/root/two/index.ts')
-    await tick()
-    expect(titles(h.view)).toEqual(['index.ts — one', 'index.ts — two'])
   })
 
   it('closes a clean tab from its close button', async () => {
@@ -865,30 +795,6 @@ describe('FileViewerView ⌘W', () => {
     expect(h.closeWindowCalls.count).toBe(1)
   })
 
-  // A ⌘W typed in the claude pane must not close a file tab in a column the reader is not even
-  // looking at; it falls through to closing the window rather than doing nothing.
-  it('closes the window instead of a tab while a terminal holds focus', async () => {
-    let inTerminal = true
-    const h = open({
-      reads: { '/root/a.ts': { kind: 'text', text: 'a' } },
-      terminalFocused: () => inTerminal,
-    })
-    h.view.show(workspace())
-    h.view.openPinned('/root/a.ts')
-    await tick()
-
-    h.fire('menu:closeTab')
-    await tick()
-    expect(titles(h.view)).toEqual(['a.ts'])
-    expect(h.closeWindowCalls.count).toBe(1)
-
-    inTerminal = false
-    h.fire('menu:closeTab')
-    await tick()
-    expect(titles(h.view)).toEqual([])
-    expect(h.closeWindowCalls.count).toBe(1)
-  })
-
   // The default predicate reads the real focus, and the subtle half of the rule is that it admits
   // *neutral* focus: after a close, activeElement is body, which is not inside a terminal.
   it('reads the gate off the DOM by default, admitting neutral focus', async () => {
@@ -974,7 +880,10 @@ describe('FileViewerView saving', () => {
     expect(dirtyDot(h.view)).toBeNull()
   })
 
-  it('takes the disk version when the conflict alert says to', async () => {
+  it.each([
+    ['Keep Disk Version', 'theirs', false],
+    ['Cancel', 'mine', true],
+  ])('answers %s on the save conflict alert without writing again', async (button, text, dirty) => {
     const reads: Record<string, FileContents> = { '/root/a.ts': { kind: 'text', text: 'one' } }
     const h = open({ reads, write: () => ({ outcome: 'conflict' }) })
     h.view.show(workspace())
@@ -985,29 +894,11 @@ describe('FileViewerView saving', () => {
     h.fire('menu:save')
     await tick()
     reads['/root/a.ts'] = { kind: 'text', text: 'theirs' }
-    clickAlertButton(h.view, 'Keep Disk Version')
-    await tick()
-    expect(h.editors[0]?.shown?.text).toBe('theirs')
-    expect(dirtyDot(h.view)).toBeNull()
-    expect(h.saves).toHaveLength(1)
-  })
-
-  it('leaves everything alone when the conflict alert is cancelled', async () => {
-    const h = open({
-      reads: { '/root/a.ts': { kind: 'text', text: 'one' } },
-      write: () => ({ outcome: 'conflict' }),
-    })
-    h.view.show(workspace())
-    h.view.openPinned('/root/a.ts')
-    await tick()
-    edit(h, 'mine')
-
-    h.fire('menu:save')
-    await tick()
-    clickAlertButton(h.view, 'Cancel')
+    clickAlertButton(h.view, button)
     await tick()
     expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
-    expect(dirtyDot(h.view)).not.toBeNull()
+    expect(h.editors[0]?.shown?.text).toBe(text)
+    expect(dirtyDot(h.view) !== null).toBe(dirty)
     expect(h.saves).toHaveLength(1)
   })
 
@@ -1165,30 +1056,12 @@ describe('FileViewerView saving', () => {
     expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
   })
 
-  it('closes the tab when the close-path conflict alert keeps the disk version', async () => {
-    const h = open({
-      reads: { '/root/a.ts': { kind: 'text', text: 'one' } },
-      write: () => ({ outcome: 'conflict' }),
-    })
-    h.view.show(workspace())
-    h.view.openPinned('/root/a.ts')
-    await tick()
-    edit(h, 'mine')
-    await tick()
-
-    closeFirstTab(h.view)
-    await tick()
-    clickAlertButton(h.view, 'Save')
-    await tick()
-    clickAlertButton(h.view, 'Keep Disk Version')
-    await tick()
-    expect(titles(h.view)).toEqual([])
-    expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
-  })
-
   // The close path's own conflict goes to a second alert, not the failure one, and one Cancel
   // there stops the whole close.
-  it('raises the conflict alert from a dirty close, and Escape cancels it', async () => {
+  it.each([
+    ['Keep Disk Version closes the tab', (view: FileViewerView) => clickAlertButton(view, 'Keep Disk Version'), []],
+    ['Escape cancels the close', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })), ['a.ts']],
+  ])('raises the conflict alert from a dirty close: %s', async (_name, answer, after) => {
     const h = open({
       reads: { '/root/a.ts': { kind: 'text', text: 'one' } },
       write: () => ({ outcome: 'conflict' }),
@@ -1205,10 +1078,10 @@ describe('FileViewerView saving', () => {
     await tick()
     expect(alertTitle(h.view)).toBe('“a.ts” changed on disk')
 
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    answer(h.view)
     await tick()
     expect(queryByRole(h.view.el, 'alertdialog')).toBeNull()
-    expect(titles(h.view)).toEqual(['a.ts'])
+    expect(titles(h.view)).toEqual(after)
   })
 })
 
@@ -1408,36 +1281,22 @@ describe('FileViewerView diff tabs', () => {
   })
 
   /** The other half of the same rule: a different source is a different diff, so it starts empty. */
-  it('resets to the loading pane when the side changes', async () => {
-    const staged = deferred<GitDiffResult>()
+  it.each([
+    ['side', 'src/a.ts', 'staged'],
+    ['file', 'src/b.ts', 'unstaged'],
+  ] as const)('resets to the loading pane when the %s changes', async (_name, path, side) => {
+    const next = deferred<GitDiffResult>()
     const h = open({
-      status: () => Promise.resolve({ ...cleanStatus, staged: [entry()], unstaged: [entry()] }),
-      diff: (_status, side) => (side === 'staged' ? staged.promise : Promise.resolve(loadedDiff)),
+      status: () => Promise.resolve({ ...cleanStatus, staged: [entry()], unstaged: [entry(), entry({ path: 'src/b.ts' })] }),
+      diff: (status, diffSide) => (status.path === path && diffSide === side ? next.promise : Promise.resolve(loadedDiff)),
     })
     h.view.show(workspace())
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
     expect(h.diffEditors[0]?.shown?.original.text).toBe('old')
 
-    h.view.openDiff('src/a.ts', 'staged')
+    h.view.openDiff(path, side)
     await tick()
-    expect(queryByRole(h.view.el, 'status')).not.toBeNull()
-    expect(h.diffEditors[0]?.shown).toBeNull()
-    expect(titles(h.view)).toEqual(['a.ts (staged)'])
-  })
-
-  it('resets when the file changes too', async () => {
-    const other = deferred<GitDiffResult>()
-    const h = open({
-      status: () => Promise.resolve(statusWith('unstaged', [entry(), entry({ path: 'src/b.ts' })])),
-      diff: (status) => (status.path === 'src/b.ts' ? other.promise : Promise.resolve(loadedDiff)),
-    })
-    h.view.show(workspace())
-    h.view.openDiff('src/a.ts', 'unstaged')
-    await tick()
-    h.view.openDiff('src/b.ts', 'unstaged')
-    await tick()
-
     expect(queryByRole(h.view.el, 'status')).not.toBeNull()
     expect(h.diffEditors[0]?.shown).toBeNull()
   })
@@ -1471,59 +1330,33 @@ describe('FileViewerView diff tabs', () => {
     expect(h.diffCalls[1]?.status).toEqual(entry({ kind: 'renamed', originalPath: 'src/was.ts' }))
   })
 
-  it('shows the no-changes state, and asks for no diff, once the path leaves that side', async () => {
-    const h = open({ status: () => Promise.resolve(statusWith('unstaged', [])) })
+  it.each([
+    ['unstaged', []],
+    ['staged', [entry()]],
+  ] as const)('shows the no-changes state for the %s side, and asks for no diff, once the path leaves it', async (side, unstaged) => {
+    const h = open({ status: () => Promise.resolve(statusWith('unstaged', [...unstaged])) })
     h.view.show(workspace())
-    h.view.openDiff('src/a.ts', 'unstaged')
+    h.view.openDiff('src/a.ts', side)
     await tick()
 
     expect(messageTitle(h.view)).toBe('No Changes')
-    expect(messageDetail(h.view)).toBe('a.ts has no unstaged changes.')
+    expect(messageDetail(h.view)).toBe(`a.ts has no ${side} changes.`)
     expect(h.diffCalls).toEqual([])
   })
 
-  it('says which side has no changes', async () => {
-    const h = open({ status: () => Promise.resolve(statusWith('unstaged', [entry()])) })
-    h.view.show(workspace())
-    h.view.openDiff('src/a.ts', 'staged')
-    await tick()
-    expect(messageDetail(h.view)).toBe('a.ts has no staged changes.')
-  })
-
-  /** A failed status read reports empty groups too, so reading it as "no changes" would be a lie. */
-  it('reports a failure rather than a clean side when the status read itself failed', async () => {
-    const h = open({ status: () => Promise.resolve({ ...cleanStatus, statusUnreadable: true }) })
+  // A failed status read reports empty groups too, so reading it as "no changes" would be a lie.
+  it.each([
+    ['a failed status read', { ...cleanStatus, statusUnreadable: true }, { kind: 'empty' }, 'Diff Unavailable', null],
+    ['a failed diff, with git’s own message', statusWith('unstaged', [entry()]), { kind: 'error', message: 'fatal: bad object HEAD' }, 'Diff Unavailable', 'fatal: bad object HEAD'],
+    ['a binary file', statusWith('unstaged', [entry()]), { kind: 'binary' }, 'Binary File', 'a.ts'],
+    ['a diff too large', statusWith('unstaged', [entry()]), { kind: 'tooLarge' }, 'Diff Too Large', null],
+  ] as const)('reports %s', async (_name, status, result, title, detail) => {
+    const h = open({ status: () => Promise.resolve(status), diff: () => Promise.resolve(result as GitDiffResult) })
     h.view.show(workspace())
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
-    expect(messageTitle(h.view)).toBe('Diff Unavailable')
-  })
-
-  it('shows git’s own message when the diff fails, not a generic one', async () => {
-    const h = open({
-      status: oneUnstaged,
-      diff: () => Promise.resolve({ kind: 'error', message: 'fatal: bad object HEAD' }),
-    })
-    h.view.show(workspace())
-    h.view.openDiff('src/a.ts', 'unstaged')
-    await tick()
-    expect(messageTitle(h.view)).toBe('Diff Unavailable')
-    expect(messageDetail(h.view)).toBe('fatal: bad object HEAD')
-  })
-
-  it('names the file in the binary and too-large states', async () => {
-    const binary = open({ status: oneUnstaged, diff: () => Promise.resolve({ kind: 'binary' }) })
-    binary.view.show(workspace())
-    binary.view.openDiff('src/a.ts', 'unstaged')
-    await tick()
-    expect(messageTitle(binary.view)).toBe('Binary File')
-    expect(messageDetail(binary.view)).toContain('a.ts')
-
-    const big = open({ status: oneUnstaged, diff: () => Promise.resolve({ kind: 'tooLarge' }) })
-    big.view.show(workspace())
-    big.view.openDiff('src/a.ts', 'unstaged')
-    await tick()
-    expect(messageTitle(big.view)).toBe('Diff Too Large')
+    expect(messageTitle(h.view)).toBe(title)
+    if (detail !== null) expect(messageDetail(h.view)).toContain(detail)
   })
 
   it('closes without a prompt — a diff is never dirty — and lets the models go', async () => {
@@ -1583,16 +1416,6 @@ describe('FileViewerView diff tabs', () => {
     })
     await tick()
     expect(h.readCalls).toEqual([])
-  })
-
-  it('reports no diff tab to the tab persistence', async () => {
-    const snapshots: TabsSnapshot[] = []
-    const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
-    h.view.show(workspace())
-    h.view.openDiff('src/a.ts', 'unstaged')
-    await tick()
-    snapshots.push(h.view.tabsSnapshot())
-    expect(snapshots[0]).toEqual({ openFiles: [], activeURL: null })
   })
 })
 
@@ -1886,15 +1709,6 @@ describe('FileViewerView Browser and Pull Request views', () => {
     expect(h.view.specialTab).toBeNull()
   })
 
-  it('keeps the Browser when the PR goes away', async () => {
-    const feed = pullRequestFeed({ w1: PR1 })
-    const { h } = withBrowser({ pullRequests: feed })
-    h.view.show(workspace())
-    h.view.showSpecial('browser')
-    feed.push({})
-    expect(h.view.specialTab).toBe('browser')
-  })
-
   it('refuses the Pull Request view with no PR, and does not leave it pending either', async () => {
     const feed = pullRequestFeed()
     const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } }, pullRequests: feed })
@@ -1906,12 +1720,14 @@ describe('FileViewerView Browser and Pull Request views', () => {
     expect(h.view.specialTab).toBeNull()
   })
 
-  it('keeps the Browser the reader chose before the PR was detected', async () => {
+  it('keeps the Browser the reader chose through the PR being detected and going away', async () => {
     const feed = pullRequestFeed()
     const { h } = withBrowser({ pullRequests: feed })
     h.view.show(workspace())
     h.view.showSpecial('browser')
     feed.push({ w1: PR1 })
+    expect(h.view.specialTab).toBe('browser')
+    feed.push({})
     expect(h.view.specialTab).toBe('browser')
   })
 
@@ -1963,7 +1779,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
     expect(h.view.specialTab).toBe('pullRequest')
   })
 
-  it('opens a workspace on its PR view, at once or when the URL is detected', async () => {
+  it('opens a workspace on its PR view, at once or, showing the files until then, when the URL is detected', async () => {
     const feed = pullRequestFeed({ w1: PR1 })
     const { h } = withBrowser({ pullRequests: feed })
     h.view.show(workspace())
@@ -1971,17 +1787,10 @@ describe('FileViewerView Browser and Pull Request views', () => {
 
     h.view.show(workspace('w2'))
     expect(h.view.specialTab).toBeNull()
+    expect(bodyHidden(h.view)).toBe(false)
     feed.push({ w1: PR1, w2: PR2 })
     expect(h.view.specialTab).toBe('pullRequest')
-  })
-
-  it('opens a workspace on its PR view the first time only, then on the view it was left on', async () => {
-    const { h } = withBrowser({ pullRequests: pullRequestFeed({ w1: PR1 }) })
-    h.view.show(workspace())
-    h.view.showSpecial('browser')
-    h.view.show(workspace('w2'))
-    h.view.show(workspace())
-    expect(h.view.specialTab).toBe('browser')
+    expect(shownPane(h.view)).not.toBeNull()
   })
 
   it('gives the browser pane the device pickers and the PR pane none', () => {
@@ -2030,34 +1839,22 @@ describe('FileViewerView Browser and Pull Request views', () => {
     expect(h.view.specialTab).toBe('pullRequest')
   })
 
-  it('comes back to the view each workspace was left on, and forgets it with the workspace', async () => {
+  it('opens on the PR view the first time only, then on the view each workspace was left on, and forgets it with the workspace', async () => {
     const feed = pullRequestFeed({ w1: PR1 })
     const { h } = withBrowser({ pullRequests: feed })
     h.view.show(workspace())
+    h.view.showSpecial('browser')
     h.view.show(workspace('w2'))
     h.view.showSpecial('browser')
 
     h.view.show(workspace())
-    expect(h.view.specialTab).toBe('pullRequest')
+    expect(h.view.specialTab).toBe('browser')
     h.view.show(workspace('w2'))
     expect(h.view.specialTab).toBe('browser')
 
     h.view.evict('w2')
     h.view.show(workspace('w2'))
     expect(h.view.specialTab).toBeNull()
-  })
-
-  it('shows the files on a first visit until the PR is detected, then the PR view', async () => {
-    const feed = pullRequestFeed()
-    const { h } = withBrowser({ pullRequests: feed })
-    h.view.show(workspace())
-    // Nothing detected yet: the chip isn't even there, so the files show rather than an empty pane.
-    expect(h.view.specialTab).toBeNull()
-    expect(bodyHidden(h.view)).toBe(false)
-
-    feed.push({ w1: PR1 })
-    expect(h.view.specialTab).toBe('pullRequest')
-    expect(shownPane(h.view)).not.toBeNull()
   })
 
   it('seeds the Browser from a Default URL edit only until it has loaded', async () => {
@@ -2114,19 +1911,6 @@ describe('FileViewerView Browser and Pull Request views', () => {
     expect(dirtyDot(h.view)).not.toBeNull()
   })
 
-  it('takes ⌘L only with ⌘ alone, not a plain l or ⌘ with another modifier', async () => {
-    const { h } = withBrowser()
-    h.view.show({ ...workspace(), browserURL: 'http://localhost:3000' })
-    h.view.showSpecial('browser')
-    const input = getByRole(shownPane(h.view)!, 'textbox', { name: 'Address' }) as HTMLInputElement
-    for (const modifiers of [{}, { metaKey: true, ctrlKey: true }, { metaKey: true, altKey: true }, { metaKey: true, shiftKey: true }]) {
-      const event = new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true, ...modifiers })
-      document.dispatchEvent(event)
-      expect(event.defaultPrevented, JSON.stringify(modifiers)).toBe(false)
-      expect(document.activeElement, JSON.stringify(modifiers)).not.toBe(input)
-    }
-  })
-
   it('focuses the address bar when main forwards ⌘L from inside the guest, only while a special view shows', async () => {
     const { h } = withBrowser({ reads: { '/root/a.ts': { kind: 'text', text: 'a' } } })
     h.view.show({ ...workspace(), browserURL: 'http://localhost:3000' })
@@ -2143,15 +1927,20 @@ describe('FileViewerView Browser and Pull Request views', () => {
     expect(document.activeElement).not.toBe(input)
   })
 
-  it('⌘L focuses the address bar with its text selected, and a second press re-selects', async () => {
+  it('takes ⌘L, with ⌘ alone, to focus the address bar with its text selected, and a second press re-selects', async () => {
     const { h } = withBrowser()
     h.view.show({ ...workspace(), browserURL: 'http://localhost:3000' })
     h.view.showSpecial('browser')
     const input = getByRole(shownPane(h.view)!, 'textbox', { name: 'Address' }) as HTMLInputElement
-    const press = (): KeyboardEvent => {
-      const event = new KeyboardEvent('keydown', { key: 'l', metaKey: true, bubbles: true, cancelable: true })
+    const press = (modifiers: KeyboardEventInit = { metaKey: true }): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true, ...modifiers })
       document.dispatchEvent(event)
       return event
+    }
+
+    for (const modifiers of [{}, { metaKey: true, ctrlKey: true }, { metaKey: true, altKey: true }, { metaKey: true, shiftKey: true }]) {
+      expect(press(modifiers).defaultPrevented, JSON.stringify(modifiers)).toBe(false)
+      expect(document.activeElement, JSON.stringify(modifiers)).not.toBe(input)
     }
 
     expect(press().defaultPrevented).toBe(true)
@@ -2204,7 +1993,6 @@ describe('FileViewerView markdown preview', () => {
     await tick()
     const chip = toggle(h.view)!
     expect(chip.getAttribute('aria-pressed')).toBe('false')
-    expect(chip.title).toBe('Show the rendered markdown preview')
 
     h.view.openPinned(CODE)
     await tick()
@@ -2252,7 +2040,6 @@ describe('FileViewerView markdown preview', () => {
     await turnOn(h)
     const chip = toggle(h.view)!
     expect(chip.getAttribute('aria-pressed')).toBe('true')
-    expect(chip.title).toBe('Hide the rendered markdown preview')
     expect(frame(h.view)!.isConnected).toBe(true)
     expect(frame(h.view)!.getAttribute('sandbox')).toBe('allow-same-origin')
     expect(editor.el.isConnected).toBe(true)

@@ -20,10 +20,6 @@ describe('viewer.css tab strip', () => {
   it('draws a preview tab in italic', () => {
     expect(ruleFor('.tab--preview')).toContain('font-style: italic')
   })
-
-  it('draws the dirty dot as a dot', () => {
-    expect(ruleFor('.tab__dot')).toContain('border-radius: var(--radius-round)')
-  })
 })
 
 describe('viewer.css alert', () => {

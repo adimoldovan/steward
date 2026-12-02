@@ -30,28 +30,19 @@ describe('replacePreview', () => {
     expect(displaced).toBeNull()
   })
 
-  it('activates an already-open preview tab without duplicating or re-ordering', () => {
-    const start: TabsState = { tabs: [{ url: '/a.ts', isPreview: false }, { url: '/b.ts', isPreview: true }], active: '/a.ts' }
-    const { state, displaced } = replacePreview(start, '/b.ts', keepNever)
+  const keepDisplacedUnused = () => {
+    throw new Error('keepDisplaced must not be called when the url is already open')
+  }
+
+  it.each([
+    ['preview', true],
+    ['pinned', false],
+  ])('activates an already-open %s tab without re-ordering, re-pinning, or consulting keepDisplaced', (_name, isPreview) => {
+    const start: TabsState = { tabs: [{ url: '/a.ts', isPreview: false }, { url: '/b.ts', isPreview }], active: '/a.ts' }
+    const { state, displaced } = replacePreview(start, '/b.ts', keepDisplacedUnused)
     expect(state.tabs).toEqual(start.tabs)
     expect(state.active).toBe('/b.ts')
     expect(displaced).toBeNull()
-  })
-
-  it('activates an already-open pinned tab without un-pinning it', () => {
-    const start: TabsState = { tabs: [{ url: '/a.ts', isPreview: false }], active: null }
-    const { state, displaced } = replacePreview(start, '/a.ts', keepAlways)
-    expect(state.tabs).toEqual([{ url: '/a.ts', isPreview: false }])
-    expect(displaced).toBeNull()
-  })
-
-  it('never consults keepDisplaced for a tab that is already open', () => {
-    const start = withTabs({ url: '/a.ts', isPreview: false }, { url: '/b.ts', isPreview: true })
-    const keepDisplaced = () => {
-      throw new Error('keepDisplaced must not be called when the url is already open')
-    }
-    expect(() => replacePreview(start, '/a.ts', keepDisplaced)).not.toThrow()
-    expect(() => replacePreview(start, '/b.ts', keepDisplaced)).not.toThrow()
   })
 
   it('replaces the preview in place, preserving position, and returns the displaced url', () => {
@@ -105,12 +96,17 @@ describe('openInNewTab', () => {
   })
 })
 
-describe('pin', () => {
-  it('is a no-op when the url is not open', () => {
-    const start = withTabs({ url: '/a.ts', isPreview: false })
-    expect(pin(start, '/missing.ts')).toBe(start)
-  })
+it.each([
+  ['pin', pin],
+  ['activate', activate],
+  ['close', close],
+  ['setActiveURL', setActiveURL],
+] as const)('%s is a no-op when the url is not open', (_name, fn) => {
+  const start = withTabs({ url: '/a.ts', isPreview: false })
+  expect(fn(start, '/missing.ts')).toBe(start)
+})
 
+describe('pin', () => {
   it('pins a preview tab in place and activates it', () => {
     const start = withTabs({ url: '/a.ts', isPreview: true })
     const state = pin(start, '/a.ts')
@@ -120,11 +116,6 @@ describe('pin', () => {
 })
 
 describe('activate', () => {
-  it('is a no-op when the url is not open', () => {
-    const start = withTabs({ url: '/a.ts', isPreview: false })
-    expect(activate(start, '/missing.ts')).toBe(start)
-  })
-
   it('activates an open tab without changing order or pin state', () => {
     const start = withTabs({ url: '/a.ts', isPreview: false }, { url: '/b.ts', isPreview: true })
     const state = activate(start, '/a.ts')
@@ -161,21 +152,12 @@ describe('close', () => {
     expect(result.tabs).toEqual([])
     expect(result.active).toBeNull()
   })
-
-  it('is a no-op when the url is not open', () => {
-    expect(close(abc, '/missing.ts')).toBe(abc)
-  })
 })
 
 describe('setActiveURL', () => {
   it('null clears the selection', () => {
     const state = withTabs({ url: '/a.ts', isPreview: false })
     expect(setActiveURL(state, null).active).toBeNull()
-  })
-
-  it('a url with no open tab leaves the selection unchanged', () => {
-    const state = withTabs({ url: '/a.ts', isPreview: false })
-    expect(setActiveURL(state, '/missing.ts')).toBe(state)
   })
 })
 
