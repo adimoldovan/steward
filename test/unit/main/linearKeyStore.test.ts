@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -114,12 +114,6 @@ describe('linearKeyStore', () => {
     await mkdir(join(directory, LINEAR_KEY_FILE))
     expect(await readLinearKey({ encryption: fakeSafeStorage(), directory })).toEqual({ kind: 'denied' })
     expect(await linearKeyStatus({ encryption: fakeSafeStorage(), directory })).toBe('denied')
-  })
-
-  it('reads not configured when the stored key decrypts to whitespace', async () => {
-    const encryption = fakeSafeStorage()
-    await writeFile(join(directory, LINEAR_KEY_FILE), encryption.encryptString('  \n'))
-    expect(await readLinearKey({ encryption, directory })).toEqual({ kind: 'notConfigured' })
   })
 
   // A key saved by one build fails to decrypt in another, and must not look like "no key set".

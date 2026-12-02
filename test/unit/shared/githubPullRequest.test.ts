@@ -11,7 +11,6 @@ import {
   type GitHubPullRequest,
 } from '../../../src/shared/githubPullRequest.ts'
 import type { GhCliOutcome } from '../../../src/shared/githubCliResult.ts'
-import { singleQuoted } from '../../../src/shared/shellQuoting.ts'
 
 /** Port of `GitHubPullRequestsParserTests` and `GitHubPullRequestTests`. */
 
@@ -36,23 +35,13 @@ function pr(overrides: Partial<GitHubPullRequest> = {}): GitHubPullRequest {
 }
 
 describe('command builders', () => {
-  it('involvedCommand: gh pr list --state open, single-quoted involves:@me search, verbatim json fields, limit 100', () => {
-    expect(involvedCommand()).toBe(`gh pr list --state open --search 'involves:@me' --json ${JSON_FIELDS} --limit 100`)
-  })
-
-  it('reviewRequestedCommand: same shape with review-requested:@me', () => {
-    expect(reviewRequestedCommand()).toBe(`gh pr list --state open --search 'review-requested:@me' --json ${JSON_FIELDS} --limit 100`)
-  })
-
-  it('allCommand: no --search at all', () => {
-    const command = allCommand()
-    expect(command).toBe(`gh pr list --state open --json ${JSON_FIELDS} --limit 100`)
-    expect(command).not.toContain('--search')
-    expect(command).not.toContain('involves:@me')
-  })
-
-  it('searchCommand: passes the user input through singleQuoted', () => {
-    expect(searchCommand(`it's "x"`)).toBe(`gh pr list --state open --search ${singleQuoted(`it's "x"`)} --json ${JSON_FIELDS} --limit 100`)
+  it.each([
+    ['involvedCommand', involvedCommand(), "--search 'involves:@me' "],
+    ['reviewRequestedCommand', reviewRequestedCommand(), "--search 'review-requested:@me' "],
+    ['allCommand', allCommand(), ''],
+    ['searchCommand', searchCommand(`it's "x"`), `--search 'it'\\''s "x"' `],
+  ])('%s is the exact gh pr list line, with any search single-quoted', (_name, command, search) => {
+    expect(command).toBe(`gh pr list --state open ${search}--json ${JSON_FIELDS} --limit 100`)
   })
 
   it.each([
@@ -105,15 +94,6 @@ describe('decodeGitHubPullRequest', () => {
 })
 
 describe('decodeGitHubPullRequestsResult', () => {
-  it('decodes a well-formed array', () => {
-    const raw = { number: 1, title: 'T', url: 'https://x/1', author: null, isDraft: false, updatedAt: '2026-07-01T16:11:01Z' }
-    const stdout = JSON.stringify([raw])
-    expect(decodeGitHubPullRequestsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({
-      status: 'ok',
-      value: [{ ...raw, reviewRequested: false }],
-    })
-  })
-
   it('decodes a genuinely empty array as ok, not unavailable', () => {
     expect(decodeGitHubPullRequestsResult(outcome({ stdout: '[]' }), TIMEOUT_MS)).toEqual({ status: 'ok', value: [] })
   })

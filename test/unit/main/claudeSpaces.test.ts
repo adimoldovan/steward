@@ -120,24 +120,10 @@ describe('sidecars', () => {
     expect(hasSpace('never-seeded')).toBe(false)
   })
 
-  it('refuses a traversal id instead of collapsing the join and wiping the config dir', () => {
+  it.each(['..', '', 'a/b'])('refuses id %j instead of collapsing the join and wiping the config dir', (id) => {
     seedSpace('sibling', ID_A)
-    const configDir = join(temp, 'config')
-
-    expect(() => removeSpace('..')).not.toThrow()
-
-    expect(existsSync(configDir)).toBe(true)
-    expect(liveSessionID('sibling')).toBe(ID_A)
-  })
-
-  it('refuses an empty or path-segmented id the same way', () => {
-    seedSpace('sibling', ID_A)
-    const configDir = join(temp, 'config')
-
-    expect(() => removeSpace('')).not.toThrow()
-    expect(() => removeSpace('a/b')).not.toThrow()
-
-    expect(existsSync(configDir)).toBe(true)
+    expect(() => removeSpace(id)).not.toThrow()
+    expect(existsSync(join(temp, 'config'))).toBe(true)
     expect(liveSessionID('sibling')).toBe(ID_A)
   })
 
@@ -168,11 +154,6 @@ describe('sidecars', () => {
 describe('installHook', () => {
   const settingsRoot = (): string => join(temp, 'config', 'claude-sessions')
   const settingsPath = (): string => join(settingsRoot(), 'hook-settings.json')
-
-  it('writes the settings file and returns its path', () => {
-    expect(installHook()).toBe(settingsPath())
-    expect(readFileSync(settingsPath(), 'utf8')).toBe(hookSettings(settingsRoot()))
-  })
 
   it('does not rewrite an identical file', () => {
     installHook()

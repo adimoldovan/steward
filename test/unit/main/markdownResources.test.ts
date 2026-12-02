@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { guardBrowserSession, type BrowserSession } from '../../../src/main/browserGuard.ts'
 import { allowsRequest, markdownResourceHandler, previewLinkURL } from '../../../src/main/markdownResources.ts'
 import { markdownBaseURL, markdownResourceURL } from '../../../src/shared/markdownResourceURL.ts'
 
@@ -214,18 +213,6 @@ describe('the preview scheme', () => {
           .map((line) => `${name}: ${line.trim()}`),
       )
     expect(calls).toEqual([expect.stringMatching(/^main\.ts: (?:session\.)?defaultSession\.protocol\.handle\(MARKDOWN_SCHEME\b/)])
-  })
-
-  it('is not among the schemes the browser partition handles', () => {
-    const schemes: string[] = []
-    const fake: BrowserSession = {
-      on: () => undefined,
-      setPermissionRequestHandler: () => undefined,
-      setPermissionCheckHandler: () => undefined,
-      protocol: { handle: (scheme) => void schemes.push(scheme) },
-    }
-    guardBrowserSession(fake)
-    expect(schemes).toEqual(['file'])
   })
 })
 

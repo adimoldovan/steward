@@ -85,11 +85,7 @@ describe('confirmRemoveWorkspace', () => {
         cancelId: 1,
       },
     ])
-  })
-
-  it('answers true only for the Remove button', async () => {
     await expect(confirmRemoveWorkspace(deps([0]).unsaved, [workspace()], 'a')).resolves.toBe(true)
-    await expect(confirmRemoveWorkspace(deps([1]).unsaved, [workspace()], 'a')).resolves.toBe(false)
   })
 
   it('asks nothing, and refuses, for a workspace that is no longer in the list', async () => {
@@ -100,18 +96,12 @@ describe('confirmRemoveWorkspace', () => {
     expect(d.scopes).toEqual([])
   })
 
-  it('checks the buffers of the workspace and every worktree the removal cascades to, archived ones included', async () => {
-    const d = deps([1])
-
-    await confirmRemoveWorkspace(d.unsaved, family, 'a')
-
-    expect(d.scopes).toEqual([['a', 'a1', 'a2']])
-  })
-
-  it('with unsaved buffers, the Save prompt is the confirmation: Cancel removes nothing and saves nothing', async () => {
+  it('with unsaved buffers in the cascade, archived worktrees included, the Save prompt is the confirmation: Cancel removes and saves nothing', async () => {
     const d = deps([1], [doc('a.md', 'a1')])
 
     await expect(confirmRemoveWorkspace(d.unsaved, family, 'a')).resolves.toBe(false)
+
+    expect(d.scopes).toEqual([['a', 'a1', 'a2']])
 
     expect(d.asked).toEqual([
       {

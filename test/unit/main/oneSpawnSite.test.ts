@@ -125,28 +125,22 @@ describe('one spawn site for gh and fizzy', () => {
     expect(offenders).toEqual([])
   })
 
-  // MUTATION: the regex above must read imports, not prose. Four modules discuss
-  // `node:child_process` in their comments without importing it, and a check that matched the bare
-  // string would fail on all four and then be "fixed" by allowlisting half the app.
-  it('reads imports, not mentions of the module in comments', () => {
-    expect(SPAWN_IMPORT.test('// pulls in `node:child_process` through `git.ts`')).toBe(false)
-    expect(SPAWN_IMPORT.test("import { spawn } from 'node:child_process'")).toBe(true)
-    expect(SPAWN_IMPORT.test("const { spawn } = require('node:child_process')")).toBe(true)
-    expect(SPAWN_IMPORT.test("await import('node:child_process')")).toBe(true)
-  })
-
-  // MUTATION: dropping `(?:node:)?` from the regex leaves this red. A file importing the bare
-  // specifier and calling `spawn('gh', …)` passed every rule before this round.
-  it('catches the bare child_process spelling as well as the prefixed one', () => {
-    expect(SPAWN_IMPORT.test("import { spawn } from 'child_process'")).toBe(true)
-    expect(SPAWN_IMPORT.test('import { spawn } from "child_process"')).toBe(true)
-    expect(SPAWN_IMPORT.test("const { spawn } = require('child_process')")).toBe(true)
-    expect(SPAWN_IMPORT.test("await import('child_process')")).toBe(true)
-  })
-
-  it('catches process.getBuiltinModule, which reaches child_process with no import', () => {
-    expect(SPAWN_IMPORT.test("process.getBuiltinModule('node:child_process').spawn('gh', [])")).toBe(true)
-    expect(SPAWN_IMPORT.test('process.getBuiltinModule("child_process")')).toBe(true)
+  // MUTATION: the regex must read imports, not prose — four modules discuss `node:child_process` in
+  // comments without importing it. Dropping `(?:node:)?` misses the bare spelling, which once passed
+  // every rule; `getBuiltinModule` reaches the module with no import at all.
+  it.each([
+    ['// pulls in `node:child_process` through `git.ts`', false],
+    ["import { spawn } from 'node:child_process'", true],
+    ["const { spawn } = require('node:child_process')", true],
+    ["await import('node:child_process')", true],
+    ["import { spawn } from 'child_process'", true],
+    ['import { spawn } from "child_process"', true],
+    ["const { spawn } = require('child_process')", true],
+    ["await import('child_process')", true],
+    ["process.getBuiltinModule('node:child_process').spawn('gh', [])", true],
+    ['process.getBuiltinModule("child_process")', true],
+  ])('reads %j as a child_process import: %s', (line, expected) => {
+    expect(SPAWN_IMPORT.test(line)).toBe(expected)
   })
 
   // MUTATION: `\bSpawn\b` must not be loosened to a substring match — `SpawnPty` and `defaultSpawn`

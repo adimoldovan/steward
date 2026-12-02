@@ -4,30 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { GitResult } from '../../../src/main/git.ts'
-import { parseRemote, readWorkspaceLogos, repoURL, resolveOrigin } from '../../../src/main/githubRemote.ts'
+import { readWorkspaceLogos, repoURL, resolveOrigin } from '../../../src/main/githubRemote.ts'
 
 function gitResult(overrides: Partial<GitResult> = {}): GitResult {
   return { status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false, ...overrides }
 }
-
-describe('parseRemote', () => {
-  it('parses SCP-like SSH, stripping the user and the .git suffix', () => {
-    expect(parseRemote('git@github.com:acme/steward.git')).toBe('https://github.com/acme/steward')
-  })
-
-  // A truncated owner/repo names a different repository, so the browse link refuses it.
-  it('refuses a path with more than two components rather than truncating it', () => {
-    expect(parseRemote('https://github.com/acme/steward/extra/nesting')).toBeNull()
-    expect(parseRemote('git@gitlab.com:group/subgroup/repo.git')).toBeNull()
-  })
-
-  // Refused, not cleaned — a sanitised name would still be a guess at the repository.
-  it('refuses a host, owner or repo holding whitespace or a control character', () => {
-    expect(parseRemote('git@github.com:acme/ste ward.git')).toBeNull()
-    expect(parseRemote('git@github.com:a\tc/steward.git')).toBeNull()
-    expect(parseRemote('https://git\u0001hub.com/acme/steward')).toBeNull()
-  })
-})
 
 describe('resolveOrigin', () => {
   // MUTATION: dropping the status check (parsing stdout regardless of exit code) reddens this —

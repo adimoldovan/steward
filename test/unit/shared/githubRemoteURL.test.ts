@@ -36,15 +36,7 @@ describe('parse — rejected forms', () => {
     ['steward', 'no : and no :// at all'],
     ['https://github.com', 'URL form with no / after the host at all'],
     [':owner/repo', 'F2: empty host, with two valid path segments — reaches the host === \'\' half'],
-  ])('%s (%s)', (input) => {
-    expect(parse(input)).toBeNull()
-  })
-
-  it('rejects a 3-segment path (GitLab-style group/subgroup/repo) rather than truncating it', () => {
-    expect(parse('git@github.com:group/subgroup/repo.git')).toBeNull()
-  })
-
-  it.each([
+    ['git@github.com:group/subgroup/repo.git', 'a 3-segment GitLab-style path, rejected rather than truncated'],
     ['git@my host:owner/repo.git', 'F3: a space in the host'],
     ['git@github.com:ow ner/repo.git', 'F3: a space in the owner'],
     ['git@github.com:owner/re po.git', 'F3: a space in the repo'],
@@ -67,15 +59,9 @@ describe('a host that is not a hostname', () => {
     expect(parse(input)).toBeNull()
   })
 
-  // The positive control: the hostname shapes a real remote uses still parse, so the guard above
-  // is refusing the character and not the whole check.
-  it.each([
-    'https://github.com/owner/repo.git',
-    'git@git-hub.example-co.com:owner/repo.git',
-    'https://192.168.1.10/owner/repo.git',
-    'ssh://git@github.com:22/owner/repo.git',
-  ])('still accepts %s', (input) => {
-    expect(parse(input)).not.toBeNull()
+  // The positive control beside the accepted-forms table: an IP host still parses.
+  it('still accepts an IP address host', () => {
+    expect(parse('https://192.168.1.10/owner/repo.git')).toEqual({ host: '192.168.1.10', owner: 'owner', repo: 'repo' })
   })
 })
 

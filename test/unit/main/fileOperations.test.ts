@@ -133,16 +133,7 @@ describe('renameEntry', () => {
     if (result.kind === 'renamed') expect(await readdir(root)).toEqual(['README.txt'])
   })
 
-  it('renames on success', async () => {
-    await writeFile(join(root, 'notes.txt'), 'x')
-    const result = await renameEntry(root, join(root, 'notes.txt'), 'ideas.txt')
-    expect(result).toEqual({ kind: 'renamed', path: join(root, 'ideas.txt') })
-    expect(await readdir(root)).toEqual(['ideas.txt'])
-  })
-
-  // Every other rename test renames an entry already sitting at `root`, where
-  // `dirname(path) === root` — indistinguishable from joining onto `root` directly. A nested
-  // source is the only input that tells "the sibling path" apart from "the workspace root".
+  // A nested source is the only input that tells "the sibling path" apart from "the workspace root".
   it('renames to a sibling of the *source*, not to the workspace root, for a nested entry', async () => {
     await mkdir(join(root, 'src'))
     await writeFile(join(root, 'src', 'a.ts'), 'x')
@@ -177,21 +168,13 @@ describe('renameEntry', () => {
 })
 
 describe('moveEntry', () => {
-  it('moves a file into a sibling folder, gone from its old path', async () => {
-    await mkdir(join(root, 'dest'))
-    await writeFile(join(root, 'a.txt'), 'x')
-    const result = await moveEntry(root, join(root, 'a.txt'), join(root, 'dest'))
-    expect(result).toEqual({ kind: 'moved', path: join(root, 'dest', 'a.txt') })
-    expect(await readdir(root)).toEqual(['dest'])
-    expect(await readdir(join(root, 'dest'))).toEqual(['a.txt'])
-  })
-
-  it('moves a folder with its contents intact', async () => {
+  it('moves a folder with its contents intact, gone from its old path', async () => {
     await mkdir(join(root, 'src'))
     await writeFile(join(root, 'src', 'inner.txt'), 'y')
     await mkdir(join(root, 'dest'))
     const result = await moveEntry(root, join(root, 'src'), join(root, 'dest'))
     expect(result).toEqual({ kind: 'moved', path: join(root, 'dest', 'src') })
+    expect(await readdir(root)).toEqual(['dest'])
     expect(await readdir(join(root, 'dest', 'src'))).toEqual(['inner.txt'])
   })
 

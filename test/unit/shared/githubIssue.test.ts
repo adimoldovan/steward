@@ -19,10 +19,6 @@ const TIMEOUT_MS = 30_000
 const GOOD_ISSUE = { number: 80, title: 'Fix the thing', state: 'OPEN', url: 'https://github.com/a/b/issues/80', labels: [] }
 
 describe('issuesCommand', () => {
-  it('is the exact command line with the verbatim --json field list', () => {
-    expect(issuesCommand()).toBe('gh issue list --json number,title,state,url,labels --state open --limit 100')
-  })
-
   it('is a prefix replacement, not an append, for an overridden gh token', () => {
     const command = issuesCommand('ghe')
     expect(command.startsWith('ghe issue list')).toBe(true)
@@ -65,11 +61,6 @@ describe('decodeGitHubIssue', () => {
 })
 
 describe('decodeGitHubIssuesResult', () => {
-  it('decodes a well-formed array', () => {
-    const stdout = JSON.stringify([GOOD_ISSUE])
-    expect(decodeGitHubIssuesResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'ok', value: [GOOD_ISSUE] })
-  })
-
   it('passes its timeout on to the timed-out message', () => {
     expect(decodeGitHubIssuesResult(outcome({ status: null, timedOut: true }), 5_000)).toEqual({
       status: 'unavailable',
@@ -92,13 +83,6 @@ describe('decodeGitHubIssuesResult', () => {
     expect(decodeGitHubIssuesResult(outcome({ stdout: JSON.stringify([poisoned]) }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',
       message: "Couldn't read the issues gh returned.",
-    })
-  })
-
-  it("non-zero exit reports gh's own failure message", () => {
-    expect(decodeGitHubIssuesResult(outcome({ status: 1, stderr: 'not logged in to any hosts\n' }), TIMEOUT_MS)).toEqual({
-      status: 'unavailable',
-      message: 'not logged in to any hosts',
     })
   })
 

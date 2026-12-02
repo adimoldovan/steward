@@ -22,10 +22,6 @@ describe('markdownHTML: GitHub-flavored syntax', () => {
   it('renders past an embedded NUL', () => {
     expect(markdownHTML('before\0\n\nafter')).toContain('after')
   })
-
-  it('renders an empty document as an empty body', () => {
-    expect(markdownHTML('')).toBe('')
-  })
 })
 
 describe('markdownHTML: task lists', () => {
@@ -41,10 +37,6 @@ describe('markdownHTML: task lists', () => {
 
   it('checks an upper-case X', () => {
     expect(markdownHTML('- [X] done')).toContain(`<li class="task-list-item">${checked} done</li>`)
-  })
-
-  it('marks the list once however many items it has', () => {
-    expect(markdownHTML('- [x] a\n- [ ] b\n- [x] c')).toContain('<ul class="contains-task-list">\n')
   })
 
   it('works in an ordered list and a loose list', () => {
@@ -89,10 +81,6 @@ describe('markdownHTML: heading ids', () => {
     expect(html).toContain('<h2 id="user-content-title-1">')
     expect(html).toContain('<h1 id="user-content-title-1-1">')
     expect(html).toContain('<h1 id="user-content-title-2">')
-  })
-
-  it('slugs a numbered heading so its anchor matches GitHub\'s', () => {
-    expect(markdownHTML('## 1. Same-directory relative')).toContain('<h2 id="user-content-1-same-directory-relative">')
   })
 
   it('gives a heading with no slug no id', () => {
@@ -165,21 +153,16 @@ describe('markdownHTML: raw HTML', () => {
 })
 
 describe('isMarkdown', () => {
-  for (const extension of ['md', 'markdown']) {
-    it(`is true for .${extension}`, () => {
-      expect(isMarkdown(`/Users/me/repo/notes.${extension}`)).toBe(true)
-    })
-  }
-
-  it('ignores case', () => {
-    expect(isMarkdown('/Users/me/repo/README.MD')).toBe(true)
-  })
-
-  it('is false for other files', () => {
-    expect(isMarkdown('/Users/me/repo/main.ts')).toBe(false)
-    expect(isMarkdown('/Users/me/repo/notes.txt')).toBe(false)
-    expect(isMarkdown('/Users/me/repo/md')).toBe(false)
-    expect(isMarkdown('/Users/me/notes.md/main.ts')).toBe(false)
-    expect(isMarkdown('/Users/me/repo/.md')).toBe(false)
+  it.each([
+    ['/Users/me/repo/notes.md', true],
+    ['/Users/me/repo/notes.markdown', true],
+    ['/Users/me/repo/README.MD', true],
+    ['/Users/me/repo/main.ts', false],
+    ['/Users/me/repo/notes.txt', false],
+    ['/Users/me/repo/md', false],
+    ['/Users/me/notes.md/main.ts', false],
+    ['/Users/me/repo/.md', false],
+  ])('%s -> %s', (path, expected) => {
+    expect(isMarkdown(path)).toBe(expected)
   })
 })

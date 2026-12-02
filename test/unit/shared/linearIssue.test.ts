@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeLinearIssue, isOpen, LINEAR_GENERIC_API_ERROR_MESSAGE, parseLinearIssueResponse } from '../../../src/shared/linearIssue.ts'
+import { decodeLinearIssue, isOpen, parseLinearIssueResponse } from '../../../src/shared/linearIssue.ts'
 import type { LinearIssue } from '../../../src/shared/linearIssue.ts'
 
 /** Port of `LinearIssueTests` and `LinearIssueParserTests` (3, 5). */
@@ -32,18 +32,12 @@ describe('parseLinearIssueResponse', () => {
   })
 
   it('parses a float number, rounding it, and a null branchName', () => {
-    const raw = '{"data":{"issue":{"identifier":"ENG-1","title":"T","number":7.0,"url":"https://x","branchName":null,"state":null}}}'
+    const raw = '{"data":{"issue":{"identifier":"ENG-1","title":"T","number":7.4,"url":"https://x","branchName":null,"state":null}}}'
     const outcome = parseLinearIssueResponse(raw)
     expect(outcome).toEqual({
       kind: 'issue',
       issue: { identifier: 'ENG-1', number: 7, title: 'T', url: 'https://x', branchName: null, stateType: null },
     })
-  })
-
-  it('rounds a non-whole float, not just a x.0 one', () => {
-    const issue = { ...GOOD_ISSUE_JSON, number: 7.4 }
-    const outcome = parseLinearIssueResponse(body({ data: { issue } }))
-    expect(outcome).toEqual({ kind: 'issue', issue: { ...GOOD_ISSUE, number: 7 } })
   })
 
   it('rejects a number that overflows to Infinity', () => {
@@ -65,14 +59,9 @@ describe('parseLinearIssueResponse', () => {
     expect(outcome).toEqual({ kind: 'apiError', message: 'boom' })
   })
 
-  it('falls back to the generic message when the first error has none', () => {
-    const outcome = parseLinearIssueResponse(body({ errors: [{}] }))
-    expect(outcome).toEqual({ kind: 'apiError', message: 'Linear returned an error.' })
-  })
-
-  it('uses the first entry, even when a later entry has a message the first one lacks', () => {
+  it('falls back to the generic message when the first entry has none, even when a later one does', () => {
     const outcome = parseLinearIssueResponse(body({ errors: [{}, { message: 'second' }] }))
-    expect(outcome).toEqual({ kind: 'apiError', message: LINEAR_GENERIC_API_ERROR_MESSAGE })
+    expect(outcome).toEqual({ kind: 'apiError', message: 'Linear returned an error.' })
   })
 
   it('errors take precedence over data, even when data.issue is a valid issue', () => {
@@ -142,20 +131,17 @@ describe('decodeLinearIssue', () => {
 })
 
 describe('isOpen', () => {
-  it('a null state is open', () => {
-    expect(isOpen({ stateType: null })).toBe(true)
-  })
-
-  it('completed and canceled are closed, case-insensitively', () => {
-    expect(isOpen({ stateType: 'completed' })).toBe(false)
-    expect(isOpen({ stateType: 'canceled' })).toBe(false)
-    expect(isOpen({ stateType: 'Completed' })).toBe(false)
-    expect(isOpen({ stateType: 'CANCELED' })).toBe(false)
-  })
-
-  it('every other state is open', () => {
-    for (const stateType of ['triage', 'backlog', 'unstarted', 'started']) {
-      expect(isOpen({ stateType })).toBe(true)
-    }
+  it.each([
+    [null, true],
+    ['triage', true],
+    ['backlog', true],
+    ['unstarted', true],
+    ['started', true],
+    ['completed', false],
+    ['canceled', false],
+    ['Completed', false],
+    ['CANCELED', false],
+  ])('stateType %s is open: %s', (stateType, expected) => {
+    expect(isOpen({ stateType })).toBe(expected)
   })
 })

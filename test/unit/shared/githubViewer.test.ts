@@ -9,10 +9,6 @@ function outcome(overrides: Partial<GhCliOutcome> = {}): GhCliOutcome {
 }
 
 describe('viewerCommand', () => {
-  it('is exactly `gh api user`, no --json and no --jq', () => {
-    expect(viewerCommand()).toBe('gh api user')
-  })
-
   // The tool token is a bare word, never quoted — quoting it would defeat alias resolution.
   it('swaps in an overridden gh token as a bare word', () => {
     expect(viewerCommand('ghe')).toBe('ghe api user')

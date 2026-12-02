@@ -30,15 +30,6 @@ function clock(start = 0): { now: () => number; advance: (by: number) => void } 
 }
 
 describe('RefreshOnActivation', () => {
-  it('refreshes on the first window focus — "never refreshed" always goes through', () => {
-    const action = vi.fn()
-    const refresher = new RefreshOnActivation(60_000, action, immediate, () => 0)
-
-    refresher.windowFocused()
-
-    expect(action).toHaveBeenCalledTimes(1)
-  })
-
   // MUTATION: dropping the deferred re-check in `windowBlurred` (treating every blur as an
   // immediate inactive) leaves this red — the blur/focus pair of an in-app window switch would
   // then read as inactive→active and refire the action. The clock is advanced past
@@ -61,27 +52,21 @@ describe('RefreshOnActivation', () => {
     expect(action).toHaveBeenCalledTimes(1)
   })
 
-  it('debounces a second foreground return inside minIntervalMs', () => {
+  it('refreshes on the first focus, debounces a foreground return inside minIntervalMs, and lets one through once it has fully elapsed', () => {
     const c = clock()
     const action = vi.fn()
     const refresher = new RefreshOnActivation(60_000, action, immediate, c.now)
     refresher.windowFocused()
-    refresher.windowBlurred()
-    c.advance(30_000) // under the 60s minimum
-    refresher.windowFocused()
-
     expect(action).toHaveBeenCalledTimes(1)
-  })
 
-  it('lets a foreground return through once minIntervalMs has fully elapsed', () => {
-    const c = clock()
-    const action = vi.fn()
-    const refresher = new RefreshOnActivation(60_000, action, immediate, c.now)
-    refresher.windowFocused()
     refresher.windowBlurred()
-    c.advance(60_000)
+    c.advance(59_999)
     refresher.windowFocused()
+    expect(action).toHaveBeenCalledTimes(1)
 
+    refresher.windowBlurred()
+    c.advance(1)
+    refresher.windowFocused()
     expect(action).toHaveBeenCalledTimes(2)
   })
 

@@ -58,25 +58,17 @@ afterEach(async () => {
 })
 
 describe('addWorkspace', () => {
-  it('asks for a directory with the Swift app’s own prompt and message', async () => {
-    const dialog = fakePicker({ canceled: true, filePaths: [] })
-
-    await addWorkspace(dialog, undefined, vi.fn())
-
-    expect(dialog.showOpenDialog).toHaveBeenCalledWith({
-      properties: ['openDirectory'],
-      buttonLabel: 'Add Workspace',
-      message: 'Choose a folder to add as a workspace.',
-    })
-  })
-
-  it('shows the picker on the given window when one is passed', async () => {
+  it('asks for a directory on the given window, with the Swift app’s own prompt and message', async () => {
     const dialog = fakePicker({ canceled: true, filePaths: [] })
     const window = {} as import('electron').BrowserWindow
 
     await addWorkspace(dialog, window, vi.fn())
 
-    expect(dialog.showOpenDialog).toHaveBeenCalledWith(window, expect.objectContaining({ buttonLabel: 'Add Workspace' }))
+    expect(dialog.showOpenDialog).toHaveBeenCalledWith(window, {
+      properties: ['openDirectory'],
+      buttonLabel: 'Add Workspace',
+      message: 'Choose a folder to add as a workspace.',
+    })
   })
 
   it('builds the workspace forFolder builds: the folder’s name, the ~-form path, a fresh id', async () => {
@@ -90,14 +82,7 @@ describe('addWorkspace', () => {
     const list = stored()
     expect(list).toHaveLength(2)
     const added = list[1]!
-    expect(added.name).toBe('steward')
-    expect(added.path).toBe('~/code/steward')
-    expect(added.parentID).toBeNull()
-    expect(added.group).toBeNull()
-    expect(added.archivedAt).toBeNull()
-    expect(added.plainWorktree).toBe(false)
-    expect(added.claudeCommand).toBeNull()
-    expect(added.remoteCommand).toBeNull()
+    expect(added).toMatchObject({ name: 'steward', path: '~/code/steward', parentID: null, archivedAt: null, plainWorktree: false })
     expect(added.id).not.toBe('a')
     expect(added.id).not.toBe('')
     expect(select).toHaveBeenCalledWith(added.id)

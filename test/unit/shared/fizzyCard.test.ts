@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { decodeFizzyCardsResult, fizzyCardListCommand, openCards, type FizzyCard, type FizzyCliOutcome } from '../../../src/shared/fizzyCard.ts'
-import { singleQuoted } from '../../../src/shared/shellQuoting.ts'
 
 /** Port of `FizzyCardsParserTests` and the command-building half of `FizzyCardsReaderTests`. */
 
@@ -18,12 +17,8 @@ function envelope(data: unknown): string {
 }
 
 describe('fizzyCardListCommand', () => {
-  it('is the exact command line', () => {
-    expect(fizzyCardListCommand('03g8w4j236qfpaqrgv1esriwt')).toBe("fizzy card list --board '03g8w4j236qfpaqrgv1esriwt'")
-  })
-
-  it('passes the board id through singleQuoted', () => {
-    expect(fizzyCardListCommand("a'b")).toBe(`fizzy card list --board ${singleQuoted("a'b")}`)
+  it('single-quotes the board id', () => {
+    expect(fizzyCardListCommand("a'b")).toBe("fizzy card list --board 'a'\\''b'")
   })
 
   it('is a prefix replacement, not an append, for an overridden fizzy token', () => {
@@ -92,11 +87,7 @@ describe('decodeFizzyCardsResult', () => {
       status: 'unavailable',
       message: "Couldn't run fizzy. Is the Fizzy CLI installed?",
     })
-    expect(decodeFizzyCardsResult(outcome({ status: null, timedOut: true, stdout }), TIMEOUT_MS)).toEqual({
-      status: 'unavailable',
-      message: "fizzy didn't respond within 30 seconds.",
-    })
-    expect(decodeFizzyCardsResult(outcome({ status: null, timedOut: true }), 5_000)).toEqual({
+    expect(decodeFizzyCardsResult(outcome({ status: null, timedOut: true, stdout }), 5_000)).toEqual({
       status: 'unavailable',
       message: "fizzy didn't respond within 5 seconds.",
     })

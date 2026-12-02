@@ -88,17 +88,14 @@ describe('listDirectory', () => {
     expect(entry(entries, 'link')?.isSymlink).toBe(true)
   })
 
-  it('treats a symlink to a file as a leaf', async () => {
+  it('treats a symlink to a file, and a broken symlink, as a leaf', async () => {
     await writeFile(join(root, 'a.txt'), 'x')
     await symlink(join(root, 'a.txt'), join(root, 'link'))
+    await symlink(join(root, 'gone'), join(root, 'broken'))
 
-    expect(entry(await listDirectory(root, root), 'link')?.isDirectory).toBe(false)
-  })
-
-  it('treats a broken symlink as a leaf', async () => {
-    await symlink(join(root, 'gone'), join(root, 'link'))
-
-    expect(entry(await listDirectory(root, root), 'link')?.isDirectory).toBe(false)
+    const entries = await listDirectory(root, root)
+    expect(entry(entries, 'link')?.isDirectory).toBe(false)
+    expect(entry(entries, 'broken')?.isDirectory).toBe(false)
   })
 
   it('makes a self-referential symlink a leaf so the walk terminates', async () => {
@@ -259,10 +256,12 @@ describe('readFileContents classification', () => {
     expect(await readFileContents(root, join(root, 'a.txt'))).toEqual({ kind: 'text', text: '﻿hello\r\nworld' })
   })
 
-  it('classifies a file with a zero byte in the first 8192 as nonText, carrying its extension', async () => {
+  it('classifies a file with a zero byte in the first 8192 as nonText, carrying its extension or an empty one', async () => {
     await writeFile(join(root, 'icon.png'), Buffer.from([0x89, 0x50, 0x00, 0x01]))
+    await writeFile(join(root, 'blob'), Buffer.from([0x00]))
 
     expect(await readFileContents(root, join(root, 'icon.png'))).toEqual({ kind: 'nonText', extension: 'png' })
+    expect(await readFileContents(root, join(root, 'blob'))).toEqual({ kind: 'nonText', extension: '' })
   })
 
   it('keeps a zero byte past the sniff window out of the decision', async () => {
@@ -280,19 +279,14 @@ describe('readFileContents classification', () => {
     expect(await readFileContents(root, join(root, 'latin.txt'))).toEqual({ kind: 'nonText', extension: 'txt' })
   })
 
-  it('classifies a directory and an unreadable file as nonText', async () => {
+  it('classifies a directory, an unreadable file and a missing file as nonText', async () => {
     await mkdir(join(root, 'dir'))
     await writeFile(join(root, 'locked.txt'), 'x')
     await chmod(join(root, 'locked.txt'), 0o000)
 
     expect((await readFileContents(root, join(root, 'dir'))).kind).toBe('nonText')
     expect((await readFileContents(root, join(root, 'locked.txt'))).kind).toBe('nonText')
-  })
-
-  it('carries an empty extension for a file that has none', async () => {
-    await writeFile(join(root, 'blob'), Buffer.from([0x00]))
-
-    expect(await readFileContents(root, join(root, 'blob'))).toEqual({ kind: 'nonText', extension: '' })
+    expect((await readFileContents(root, join(root, 'gone.txt'))).kind).toBe('nonText')
   })
 
   it('classifies a file over the cap as tooLarge', async () => {
@@ -304,10 +298,6 @@ describe('readFileContents classification', () => {
       kind: 'tooLarge',
       byteCount: MAX_TEXT_BYTES + 1,
     })
-  })
-
-  it('classifies a missing file as nonText', async () => {
-    expect((await readFileContents(root, join(root, 'gone.txt'))).kind).toBe('nonText')
   })
 })
 
@@ -398,45 +388,36 @@ describe('writeFileContents', () => {
 })
 
 describe('isHighChurnGitInternal', () => {
-  it('drops the object store and the subtree cache', () => {
-    expect(isHighChurnGitInternal('.git/objects/ab/1234')).toBe(true)
-    expect(isHighChurnGitInternal('.git/subtree-cache/x')).toBe(true)
-  })
-
-  it('drops a nested repository’s object store, matched at its first .git', () => {
-    expect(isHighChurnGitInternal('sub/.git/objects/ab')).toBe(true)
-  })
-
-  it('keeps a submodule’s object store, because the component after the first .git is modules', () => {
-    expect(isHighChurnGitInternal('.git/modules/dep/objects/ab')).toBe(false)
-  })
-
-  it('keeps the rest of the git directory and any ordinary path called objects', () => {
-    for (const path of ['.git/index', '.git/HEAD', '.git/refs/heads/main', 'src/objects/a.ts']) {
-      expect(isHighChurnGitInternal(path)).toBe(false)
-    }
+  // A nested repository matches at its first .git; a submodule's store does not, because the
+  // component after the first .git is `modules`.
+  it.each([
+    ['.git/objects/ab/1234', true],
+    ['.git/subtree-cache/x', true],
+    ['sub/.git/objects/ab', true],
+    ['.git/modules/dep/objects/ab', false],
+    ['.git/index', false],
+    ['.git/HEAD', false],
+    ['.git/refs/heads/main', false],
+    ['src/objects/a.ts', false],
+  ])('%s -> %s', (path, expected) => {
+    expect(isHighChurnGitInternal(path)).toBe(expected)
   })
 })
 
 describe('affectsStatus', () => {
-  it('is false under a name a repository almost never commits', () => {
-    expect(affectsStatus('/work/project', 'node_modules/pkg/index.js')).toBe(false)
-    expect(affectsStatus('/work/project', 'a/b/.venv/lib/x.py')).toBe(false)
-  })
-
-  it('is true under a name the browser hides but a repository often tracks', () => {
-    expect(affectsStatus('/work/project', 'Pods/Manifest.lock')).toBe(true)
-    expect(affectsStatus('/work/project', 'target/out.class')).toBe(true)
-  })
-
-  it('is true inside .git, whose index, HEAD and refs are what status reads', () => {
-    expect(affectsStatus('/work/project', '.git/index')).toBe(true)
-    expect(affectsStatus('/work/project', '.git/refs/heads/main')).toBe(true)
-  })
-
-  it('is true for an ordinary file, and for a root that itself sits under a hidden name', () => {
-    expect(affectsStatus('/work/project', 'src/a.ts')).toBe(true)
-    expect(affectsStatus('/work/node_modules/project', 'src/a.ts')).toBe(true)
+  // node_modules and .venv are almost never committed; Pods and target are hidden by the browser but
+  // often tracked; .git holds the index, HEAD and refs that status reads.
+  it.each([
+    ['/work/project', 'node_modules/pkg/index.js', false],
+    ['/work/project', 'a/b/.venv/lib/x.py', false],
+    ['/work/project', 'Pods/Manifest.lock', true],
+    ['/work/project', 'target/out.class', true],
+    ['/work/project', '.git/index', true],
+    ['/work/project', '.git/refs/heads/main', true],
+    ['/work/project', 'src/a.ts', true],
+    ['/work/node_modules/project', 'src/a.ts', true],
+  ])('%s + %s -> %s', (root, path, expected) => {
+    expect(affectsStatus(root, path)).toBe(expected)
   })
 })
 

@@ -124,10 +124,13 @@ describe('the Pull Requests screen\'s repository map', () => {
     expect(await readRepoWorkspaces()).toEqual({ 'wordpress/gutenberg': 'first' })
   })
 
-  it('sees a remote added after the first read', async () => {
+  it('caches nothing: a remote added or origin repointed after the first read shows on the next', async () => {
     const remote = { names: 'origin\n', origin: 'git@github.com:me/app.git\n' }
     await workspaces({ app: remote })
     expect(await readRepoWorkspaces()).toEqual({ 'me/app': 'app' })
+
+    remote.origin = 'git@github.com:me/renamed.git\n'
+    expect(await readRepoWorkspaces()).toEqual({ 'me/renamed': 'app' })
 
     remote.names = 'origin\nupstream\n'
     expect(await readRepoWorkspaces()).toEqual({})
@@ -136,14 +139,5 @@ describe('the Pull Requests screen\'s repository map', () => {
   it('reads the origin of a partial clone, whose fetch line ends in its filter', async () => {
     await workspaces({ app: { names: 'origin\n', origin: 'https://github.com/me/app.git\n', filter: ' [blob:none]' } })
     expect(await readRepoWorkspaces()).toEqual({ 'me/app': 'app' })
-  })
-
-  it('sees origin pointed at another repository after the first read', async () => {
-    const remote = { names: 'origin\n', origin: 'git@github.com:me/app.git\n' }
-    await workspaces({ app: remote })
-    expect(await readRepoWorkspaces()).toEqual({ 'me/app': 'app' })
-
-    remote.origin = 'git@github.com:me/renamed.git\n'
-    expect(await readRepoWorkspaces()).toEqual({ 'me/renamed': 'app' })
   })
 })

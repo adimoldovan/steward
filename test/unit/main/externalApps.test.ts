@@ -11,17 +11,13 @@ import {
 import { fakeSpawn } from '../helpers/fakeSpawn.ts'
 
 describe('vscodeCommand', () => {
-  it('runs a login interactive shell, single-quoting the path, in the exact -l -i -c order', () => {
-    expect(vscodeCommand('/code/steward', '/bin/zsh')).toEqual({
-      file: '/bin/zsh',
-      args: ['-l', '-i', '-c', "code '/code/steward'"],
-    })
-  })
-
   // MUTATION: dropping the single-quote wrap (`code ${directory}` instead of `code
   // ${singleQuoted(directory)}`) leaves a path with a space as two shell words instead of one.
-  it('quotes a path with an embedded space and an apostrophe', () => {
-    expect(vscodeCommand("/code/my 'app", '/bin/zsh').args[3]).toBe("code '/code/my '\\''app'")
+  it('runs code in a login interactive shell, single-quoting a path with a space and an apostrophe', () => {
+    expect(vscodeCommand("/code/my 'app", '/bin/zsh')).toEqual({
+      file: '/bin/zsh',
+      args: ['-l', '-i', '-c', "code '/code/my '\\''app'"],
+    })
   })
 })
 
@@ -116,33 +112,20 @@ describe('openInVSCode / openInITerm', () => {
     await expect(result).resolves.toBe("Couldn't open VS Code: it exited without a status.")
   })
 
-  it('uses $SHELL when it is set', async () => {
+  // The `?? '/bin/zsh'` half was once unexercised: changing the fallback to `/bin/bash` left the suite green.
+  it.each([
+    ['/bin/fish', '/bin/fish'],
+    [undefined, '/bin/zsh'],
+  ])('runs the shell in $SHELL=%s as %s', async (shell, expected) => {
     const originalShell = process.env.SHELL
-    process.env.SHELL = '/bin/fish'
+    if (shell === undefined) delete process.env.SHELL
+    else process.env.SHELL = shell
     try {
       const { spawn, calls, child } = fakeSpawn()
       const result = openInVSCode('/code/steward', spawn)
       child.emit('close', 0)
       await result
-      expect(calls[0]?.file).toBe('/bin/fish')
-    } finally {
-      if (originalShell === undefined) delete process.env.SHELL
-      else process.env.SHELL = originalShell
-    }
-  })
-
-  // The previous version of this test only ever set $SHELL, so the `?? '/bin/zsh'` half of
-  // the default was never exercised. MUTATION: changing the fallback to `/bin/bash` left the
-  // whole suite green until this case was added.
-  it('falls back to /bin/zsh when $SHELL is unset', async () => {
-    const originalShell = process.env.SHELL
-    delete process.env.SHELL
-    try {
-      const { spawn, calls, child } = fakeSpawn()
-      const result = openInVSCode('/code/steward', spawn)
-      child.emit('close', 0)
-      await result
-      expect(calls[0]?.file).toBe('/bin/zsh')
+      expect(calls[0]?.file).toBe(expected)
     } finally {
       if (originalShell === undefined) delete process.env.SHELL
       else process.env.SHELL = originalShell

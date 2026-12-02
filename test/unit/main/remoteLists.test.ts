@@ -75,17 +75,11 @@ describe('remoteLists:issues', () => {
     })
   })
 
-  it('reads the Fizzy board from the config, keeps only open cards, and gives them no labels', async () => {
-    const { calls, handlers } = wired([workspace({ id: 'w1', issueSource: 'fizzy', fizzyBoardID: 'b1' })])
-    const read = await handlers.get('remoteLists:issues')!('w1')
-    expect(calls).toEqual(['cards b1 /Users/me/code/w1 null'])
-    expect(read).toEqual({ status: 'ok', items: [{ number: 113, title: 'Card', url: 'https://app.fizzy.do/c/113', isOpen: true, labels: [] }] })
-  })
-
-  it('passes the remote prefix to the cards reader', async () => {
+  it('reads the Fizzy board from the config through the remote prefix, keeps only open cards, and gives them no labels', async () => {
     const { calls, handlers } = wired([workspace({ id: 'w1', issueSource: 'fizzy', fizzyBoardID: 'b1', remoteCommand: 'orb -m dev-vm' })])
-    await handlers.get('remoteLists:issues')!('w1')
+    const read = await handlers.get('remoteLists:issues')!('w1')
     expect(calls).toEqual(['cards b1 /Users/me/code/w1 orb -m dev-vm'])
+    expect(read).toEqual({ status: 'ok', items: [{ number: 113, title: 'Card', url: 'https://app.fizzy.do/c/113', isOpen: true, labels: [] }] })
   })
 
   it("shows Fizzy's own error message as unavailable", async () => {
@@ -115,7 +109,7 @@ describe('remoteLists:issues', () => {
 })
 
 describe("the workspace's gh command", () => {
-  it('reaches the issues read, the pull requests read and the search, resolved', async () => {
+  it('reaches the issues read, the pull requests read (filter absent, so Mine) and the search, resolved', async () => {
     const { calls, handlers } = wired([workspace({ id: 'w1', ghCommand: '  ghe  ' })])
     await handlers.get('remoteLists:issues')!('w1')
     await handlers.get('remoteLists:pullRequests')!('w1')
@@ -160,12 +154,6 @@ describe('remoteLists:pullRequests', () => {
     const { calls, handlers } = wired([workspace({ id: 'w1', pullRequestsFilter: 'all', remoteCommand: 'orb -m dev-vm' })])
     expect(await handlers.get('remoteLists:pullRequests')!('w1')).toEqual({ status: 'ok', items: [PULL] })
     expect(calls).toEqual(['pulls /Users/me/code/w1 all gh orb -m dev-vm'])
-  })
-
-  it('resolves an absent filter to Mine', async () => {
-    const { calls, handlers } = wired([workspace({ id: 'w1' })])
-    await handlers.get('remoteLists:pullRequests')!('w1')
-    expect(calls).toEqual(['pulls /Users/me/code/w1 mine gh null'])
   })
 
   it('passes a failure through unchanged', async () => {
