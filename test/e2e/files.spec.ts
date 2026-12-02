@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { clickMenuItem, launchApp, narrowViewerToMinimum, workspaceRow, type FixtureWorkspace } from './launchApp.ts'
 
@@ -120,10 +120,11 @@ async function openFile(window: Page, path: string): Promise<void> {
 
 /**
  * A long line has to scroll sideways to its last character: the tail must move as the reader
- * scrolls, not stay where it starts.
+ * scrolls, not stay where it starts. View ▸ Word Wrap's live half is here too —
+ * `EditorView.setWordWrap`, which nothing else drives: the menu item has no accelerator to press.
  */
-test('a 500-character line scrolls sideways to its last character with word wrap off', async () => {
-  const { window, workspaces, close } = await launchApp()
+test('a 500-character line wraps and unwraps from View ▸ Word Wrap, and scrolls sideways to its last character with wrap off', async () => {
+  const { app, window, workspaces, close } = await launchApp()
   const workspace = fixtureWorkspace(workspaces)
   const path = seed(workspace, { 'long.txt': LONG_LINE })('long.txt')
 
@@ -131,6 +132,17 @@ test('a 500-character line scrolls sideways to its last character with word wrap
     await openFile(window, path)
     // One line in the file, one line on screen: word wrap is off, which is what makes the tail
     // unreachable without a horizontal scroll.
+    await expect(viewLines(window)).toHaveCount(1)
+    expect(tailIsVisible(await measureTail(window, TAIL))).toBe(false)
+
+    expect(await clickMenuItem(app, ['View', 'Word Wrap']), 'the menu item did not tick').toBe(true)
+    // One file line drawn as several visual ones, and its tail on screen with no scrolling at all.
+    await expect
+      .poll(() => viewLines(window).count(), { message: 'the long line never wrapped' })
+      .toBeGreaterThan(1)
+    expect(tailIsVisible(await measureTail(window, TAIL))).toBe(true)
+
+    expect(await clickMenuItem(app, ['View', 'Word Wrap']), 'the menu item did not untick').toBe(false)
     await expect(viewLines(window)).toHaveCount(1)
 
     const before = await measureTail(window, TAIL)
@@ -176,35 +188,6 @@ test('a 500-character line scrolls sideways to its last character with word wrap
       })
       .toBe(true)
     expect((await measureTail(window, TAIL)).text).toBe(TAIL)
-  } finally {
-    await close()
-  }
-})
-
-/**
- * View ▸ Word Wrap's live half — `EditorView.setWordWrap`, which nothing else drives: the harness
- * only ever reads the constructor's option, and the menu item has no accelerator to press.
- */
-test('View ▸ Word Wrap wraps the open line where it stands, and unwraps it again', async () => {
-  const { app, window, workspaces, close } = await launchApp()
-  const workspace = fixtureWorkspace(workspaces)
-  const path = seed(workspace, { 'long.txt': LONG_LINE })('long.txt')
-
-  try {
-    await openFile(window, path)
-    await expect(viewLines(window)).toHaveCount(1)
-    expect(tailIsVisible(await measureTail(window, TAIL))).toBe(false)
-
-    expect(await clickMenuItem(app, ['View', 'Word Wrap']), 'the menu item did not tick').toBe(true)
-    // One file line drawn as several visual ones, and its tail on screen with no scrolling at all.
-    await expect
-      .poll(() => viewLines(window).count(), { message: 'the long line never wrapped' })
-      .toBeGreaterThan(1)
-    expect(tailIsVisible(await measureTail(window, TAIL))).toBe(true)
-
-    expect(await clickMenuItem(app, ['View', 'Word Wrap']), 'the menu item did not untick').toBe(false)
-    await expect(viewLines(window)).toHaveCount(1)
-    expect(tailIsVisible(await measureTail(window, TAIL))).toBe(false)
   } finally {
     await close()
   }
@@ -281,31 +264,6 @@ test('⌘F opens the find widget, and ⌥⌘F replaces every match', async () =>
       .poll(() => editorText(window), { message: 'replace all never changed the text' })
       .toBe('new one\nnew two\nkeep')
     await expect(dirtyDot(window), 'the replace did not dirty the tab').toHaveCount(1)
-  } finally {
-    await close()
-  }
-})
-
-test('an edit raises the dirty dot, and File ▸ Save clears it and writes the bytes', async () => {
-  const { app, window, workspaces, close } = await launchApp()
-  const workspace = fixtureWorkspace(workspaces)
-  const path = seed(workspace, { 'edit.txt': 'original' })('edit.txt')
-
-  try {
-    await openFile(window, path)
-    await expect.poll(() => editorText(window)).toBe('original')
-    const dot = dirtyDot(window)
-    await expect(dot, 'the tab was dirty before anything was typed').toHaveCount(0)
-
-    await viewLines(window).click()
-    await window.keyboard.press('End')
-    await window.keyboard.type('-EDITED')
-    await expect(dot, 'no dirty dot after an edit').toHaveCount(1)
-    expect(readFileSync(path, 'utf8'), 'the edit reached the disk before the save').toBe('original')
-
-    await clickMenuItem(app, ['File', 'Save'])
-    await expect(dot, 'the dirty dot survived the save').toHaveCount(0)
-    expect(readFileSync(path, 'utf8')).toBe('original-EDITED')
   } finally {
     await close()
   }

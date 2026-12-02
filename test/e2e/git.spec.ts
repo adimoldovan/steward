@@ -129,7 +129,11 @@ test('the diff shows the committed text on the left, and its fold control collap
   }
 })
 
-test('Stage on a row’s context menu moves it from Unstaged to Staged', async () => {
+/**
+ * The Activity half proves the log end to end: `runGit` appends through its one chokepoint, main
+ * serves the file on `activity:log`, and the pane renders it.
+ */
+test('Stage on a row’s context menu moves it from Unstaged to Staged, and the Activity pane shows the git add', async () => {
   const app = await launchApp()
   const { window } = app
   try {
@@ -159,6 +163,12 @@ test('Stage on a row’s context menu moves it from Unstaged to Staged', async (
     await expect(rows('Staged').nth(1)).toHaveAccessibleName('Modified staged.txt')
     await expect(rows('Unstaged')).toHaveCount(1)
     await expect(rows('Unstaged').nth(0)).toHaveAccessibleName('Modified fold.js')
+
+    await window.getByRole('button', { name: 'Activity', exact: true }).click()
+    const log = window.getByRole('region', { name: 'Activity log' })
+    await expect(log.getByRole('note', { name: 'Log file' })).toContainText('/activity/')
+    await expect(log.locator('pre')).toContainText(' status --porcelain')
+    await expect(log.locator('pre')).toContainText(' add -- fresh.txt')
   } finally {
     await app.close()
   }

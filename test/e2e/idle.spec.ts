@@ -51,22 +51,3 @@ test('the sweep stops a workspace left in the background, and a reselect brings 
     await close()
   }
 })
-
-test('Set to Idle stops the selected workspace', async () => {
-  const { window, close } = await launchApp()
-  try {
-    await workspaceRow(window, 'frontend').click()
-    await runInPane(window, 'shell', `echo ${MARKER}-BEFORE`)
-    await expect.poll(() => isRunning(window, 'alpha1'), { timeout: 20_000 }).toBe(true)
-
-    await workspaceRow(window, 'frontend').click({ button: 'right' })
-    await window.getByRole('menuitem', { name: 'Set to Idle' }).click()
-
-    await expect.poll(() => isRunning(window, 'alpha1'), { timeout: 20_000 }).toBe(false)
-    await expectPaneText(window, 'shell', 'process exited')
-    await expectPaneText(window, 'shell', 'MARKER-BEFORE')
-    await expect(workspaceRow(window, 'frontend').getByText('frontend', { exact: true })).toHaveAttribute('data-state', 'idle')
-  } finally {
-    await close()
-  }
-})

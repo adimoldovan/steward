@@ -80,12 +80,6 @@ const FIXTURE: readonly FixtureShape[] = [
     group: 'Beta',
     archivedAt: null,
     plainWorktree: false,
-    // Fixture commands: one on a plain shortcut, and one on ⇧⌘K, which used to also open the
-    // command palette.
-    commands: [
-      { name: 'Print Shortcut Marker', command: 'echo SHORTCUT-MARKER', shortcut: 'cmd+shift+9' },
-      { name: 'Print ShiftCmdK Marker', command: 'echo SHIFTCMDK-MARKER', shortcut: 'cmd+shift+k' },
-    ],
   },
   { id: 'lonely', name: 'scratch', dir: 'scratch', parentID: null, group: null, archivedAt: null, plainWorktree: false },
   { id: 'alpha2', name: 'docs-site', dir: 'docs-site', parentID: null, group: 'Alpha', archivedAt: null, plainWorktree: false },
@@ -732,23 +726,6 @@ export async function narrowViewerToMinimum(window: Page): Promise<void> {
   // itself, so a target past the edge lands on the minimum — as the Monaco slider drag does.
   await window.mouse.move(grip.x + 2000, y, { steps: 8 })
   await window.mouse.up()
-}
-
-/**
- * What a theme token resolves to in the running window, as a computed `rgb(...)`. Specs compare
- * against this rather than a hex code of their own: the palette lives in `theme.css`, and a retint
- * should not be a test edit. It still catches a stylesheet that never loaded — the token then
- * resolves to nothing and the probe reads back the initial colour instead.
- */
-export async function tokenColor(window: Page, token: string): Promise<string> {
-  return await window.evaluate((name) => {
-    const probe = document.createElement('span')
-    probe.style.color = `var(${name})`
-    document.body.append(probe)
-    const color = getComputedStyle(probe).color
-    probe.remove()
-    return color
-  }, token)
 }
 
 /** Main's `shell.openExternal`, replaced so a followed link is recorded instead of opening the system browser. */
