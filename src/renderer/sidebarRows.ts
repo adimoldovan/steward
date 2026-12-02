@@ -187,7 +187,7 @@ function foldControl(
  *  shown for one. */
 function addWorktreeControl(isGitRepo: boolean, onAddWorktree: ((shiftHeld: boolean) => void) | null, isCreating: boolean): HTMLElement | null {
   if (onAddWorktree === null) return null
-  if (isCreating) return h('span', { class: 'sidebar-add-worktree-spinner', 'aria-hidden': 'true' })
+  if (isCreating) return h('span', { class: 'sidebar-add-worktree-spinner', role: 'progressbar', 'aria-label': 'Creating worktree' })
   const title = isGitRepo
     ? 'Create a git worktree of this repository (hold ⇧ to skip the picker and make a blank one)'
     : 'Create a parallel worktree that shares this folder — its own terminal, files, and browser (hold ⇧ to skip the picker and make a randomly named one)'
@@ -414,12 +414,12 @@ export function worktreeRow(
       options.rechecking && !options.busy
         ? h('span', {
             class: 'sidebar-row-spinner sidebar-pr-recheck-spinner',
-            role: 'status',
+            role: 'progressbar',
             title: 'Checking pull request state…',
             'aria-label': 'Checking pull request state…',
           })
         : null,
-      options.busy ? h('span', { class: 'sidebar-row-spinner', 'aria-hidden': 'true' }) : null,
+      options.busy ? h('span', { class: 'sidebar-row-spinner', role: 'progressbar', 'aria-label': 'Working' }) : null,
     ),
     caption,
   )

@@ -213,7 +213,6 @@ describe('CommandBarView', () => {
     bar.setStatus('build', status)
 
     expect(buttons()[0]!.dataset['status']).toBe(shown)
-    expect(buttons()[0]!.querySelector(`.command-bar__status--${shown}`)).not.toBeNull()
     bar.dispose()
   })
 

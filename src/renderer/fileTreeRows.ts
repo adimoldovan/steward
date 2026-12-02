@@ -54,12 +54,14 @@ export function fileRow(entry: FlatEntry, options: FileRowOptions): View {
   const twistyEl = entry.hasChildren
     ? h('i', {
         class: `codicon codicon-chevron-${entry.expanded ? 'down' : 'right'} file-row__twisty`,
+        'aria-hidden': 'true',
+        'data-twisty': 'toggle',
         onClick: onlyMouse((event) => {
           event.stopPropagation()
           options.onToggle(entry.path)
         }),
       })
-    : h('span', { class: 'file-row__twisty file-row__twisty--empty' })
+    : h('span', { class: 'file-row__twisty file-row__twisty--empty', 'data-twisty': 'spacer' })
 
   const iconEl = h('i', { class: iconClasses(entry.name, entry.isDirectory, 'file-row__icon') })
   const nameEl = h('span', { class: 'file-row__name', title: entry.name }, entry.name)

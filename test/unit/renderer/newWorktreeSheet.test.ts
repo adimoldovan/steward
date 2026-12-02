@@ -365,7 +365,7 @@ describe('the Existing tab', () => {
     await tick()
     expect(confirmButton().textContent).toBe('Add')
     expect(confirmButton().disabled).toBe(true)
-    getByRole(tabPanel('Existing'), 'button', { name: /\/repo-worktrees\/one/ }).click()
+    getByRole(tabPanel('Existing'), 'button', { name: 'one' }).click()
     expect(confirmButton().disabled).toBe(false)
     confirmButton().click()
     expect(onCreate).toHaveBeenCalledWith(
@@ -639,7 +639,8 @@ describe('the Pull Request tab', () => {
     const { onCreate } = openPullRequests({ status: 'ok', items: [pullRequest(76, 'Fix it'), pullRequest(80, 'WIP', true)] })
     await tick()
     expect(listRows().map((row) => row.textContent)).toEqual(['#76Fix it', '#80WIP'])
-    expect(listRows()[1]!.querySelector('.new-worktree-sheet__row-icon--draft')).not.toBeNull()
+    expect(queryByRole(listRows()[0]!, 'img')).toBeNull()
+    expect(getByRole(listRows()[1]!, 'img', { name: 'Draft' })).toBeDefined()
     expect(searchInput().placeholder).toBe('Search all pull requests')
     expect(confirmButton().disabled).toBe(true)
     listRows()[0]!.click()

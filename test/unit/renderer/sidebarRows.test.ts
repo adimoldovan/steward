@@ -161,7 +161,7 @@ describe('workspaceRow', () => {
       onToggleFold: vi.fn(),
     })
     expect(queryByRole(row.el, 'button', { name: 'Add worktree' })).toBeNull()
-    expect(row.el.querySelector('.sidebar-add-worktree-spinner')).toBeNull()
+    expect(queryByRole(row.el, 'progressbar')).toBeNull()
   })
 
   it('renders the "+" when onAddWorktree is set, with copy that names the git-worktree path', () => {
@@ -528,14 +528,13 @@ describe('worktreeRow — the pull request', () => {
   })
 
   it('shows the recheck spinner while Check PR State runs', () => {
-    const spinner = getByRole(row({ rechecking: true }), 'status', { name: 'Checking pull request state…' })
-    expect(spinner.classList.contains('sidebar-row-spinner')).toBe(true)
+    const spinner = getByRole(row({ rechecking: true }), 'progressbar', { name: 'Checking pull request state…' })
     expect(spinner.getAttribute('title')).toBe('Checking pull request state…')
-    expect(row({ rechecking: false }).querySelector('.sidebar-row-spinner')).toBeNull()
+    expect(queryByRole(row({ rechecking: false }), 'progressbar')).toBeNull()
   })
 
   it('shows one spinner, not two, while a recheck and an archive overlap', () => {
-    expect(row({ rechecking: true, busy: true }).querySelectorAll('.sidebar-row-spinner')).toHaveLength(1)
+    expect(queryAllByRole(row({ rechecking: true, busy: true }), 'progressbar')).toHaveLength(1)
   })
 })
 
@@ -720,7 +719,7 @@ describe('the rail logo', () => {
     // this very test went green that way.
     expect(text).not.toBeNull()
     expect(text!.querySelector('.sidebar-row__main')).not.toBeNull()
-    expect(row.el.querySelector('.sidebar-path')).toBeNull()
+    expect(row.el.textContent).not.toContain(item.workspace.displayPath ?? item.workspace.path)
     expect(row.el.getAttribute('title')).toBe(`${item.workspace.name}\n${item.workspace.displayPath ?? item.workspace.path}`)
     // A sibling of that column, not inside it: inside, it would sit on the name line alone.
     expect(row.el.querySelector('img')!.parentElement).toBe(row.el)

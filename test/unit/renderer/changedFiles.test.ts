@@ -7,7 +7,7 @@ import type { GitNetworkOutcome, GitWriteOutcome } from '../../../src/shared/git
 import type { GitFileKind, GitFileStatus, WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
-import { getByRole, getByText, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
+import { descriptionOf, getByRole, getByText, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -529,8 +529,10 @@ describe('row content', () => {
 
     const nested = view.el.querySelector('[data-path="src/util.ts"]')!
     const root = view.el.querySelector('[data-path="root.txt"]')!
-    expect(nested.querySelector('.changed-file-row__secondary')?.textContent).toBe('src')
-    expect(root.querySelector('.changed-file-row__secondary')).toBeNull()
+    expect(nameOf(nested)).toBe('Modified util.ts')
+    expect(descriptionOf(nested)).toBe('src')
+    expect(nameOf(root)).toBe('Modified root.txt')
+    expect(descriptionOf(root)).toBe('')
 
     view.dispose()
   })

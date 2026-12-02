@@ -158,7 +158,7 @@ function rowFor(view: FileTreeView, path: string): HTMLElement | null {
 
 /** A mouse-only glyph inside a treeitem: the row's `aria-expanded` carries its state, so it has no role. */
 function twistyOf(view: FileTreeView, path: string): HTMLElement {
-  return rowFor(view, path)!.querySelector<HTMLElement>('.file-row__twisty')!
+  return rowFor(view, path)!.querySelector<HTMLElement>('[data-twisty="toggle"]')!
 }
 
 /** The row's name, which sits in its click target. */
@@ -227,7 +227,7 @@ describe('FileTreeView row rendering', () => {
     expect(rowFor(view, '/root/src')!.querySelector('.codicon-chevron-right')).not.toBeNull()
     expect(rowFor(view, '/root/empty')!.hasAttribute('aria-expanded')).toBe(false)
     expect(rowFor(view, '/root/empty')!.querySelector('.codicon-chevron-right')).toBeNull()
-    expect(rowFor(view, '/root/empty')!.querySelector('.file-row__twisty--empty')).not.toBeNull()
+    expect(rowFor(view, '/root/empty')!.querySelector('[data-twisty="spacer"]')).not.toBeNull()
 
     view.dispose()
   })
@@ -276,7 +276,7 @@ describe('FileTreeView row rendering', () => {
     await tick()
 
     expect(queryByRole(view.el, 'heading')).toBeNull()
-    expect(rowFor(view, '/root/gone')!.querySelector('.file-row__twisty--empty')).not.toBeNull()
+    expect(rowFor(view, '/root/gone')!.querySelector('[data-twisty="spacer"]')).not.toBeNull()
 
     view.dispose()
   })

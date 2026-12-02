@@ -340,7 +340,7 @@ test('Reveal in File Browser shows a hidden tree, opens the folders above the fi
   const inner = join(outer, 'inner')
   mkdirSync(inner, { recursive: true })
   const leaf = seed(workspace, { 'outer/inner/leaf.txt': 'leaf' })('outer/inner/leaf.txt')
-  const twisty = (path: string): Locator => fileRow(window, path).locator('.file-row__twisty')
+  const twisty = (path: string): Locator => fileRow(window, path).locator('[data-twisty="toggle"]')
 
   try {
     await workspaceRow(window, WORKSPACE.name).click()

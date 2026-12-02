@@ -464,7 +464,7 @@ export class MyPullRequestsView implements View {
             },
           },
           TITLES[section],
-          count === null ? null : h('span', { class: `my-pulls__count${section === 'review' && count > 0 ? ' my-pulls__count--accent' : ''}` }, String(count)),
+          count === null ? null : h('span', { class: 'my-pulls__count', 'data-attention': section === 'review' && count > 0 }, String(count)),
         )
         return tab
       }),

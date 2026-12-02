@@ -33,10 +33,11 @@ async function paneRows(window: Page): Promise<readonly string[]> {
   return await window.evaluate(() => {
     const lines: string[] = []
     for (const section of document.querySelectorAll('.changed-files-section')) {
-      lines.push(section.querySelector('.changed-files-section__header span')?.textContent ?? '')
+      lines.push(section.querySelector('[role="button"][aria-expanded]')?.textContent ?? '')
       for (const row of section.querySelectorAll('[role="listitem"]')) {
         const badge = row.querySelector('[role="img"]')?.textContent ?? ''
-        const name = row.querySelector('.changed-file-row__name')?.textContent ?? ''
+        const nameID = row.getAttribute('aria-labelledby')?.split(' ').at(-1) ?? ''
+        const name = document.getElementById(nameID)?.textContent ?? ''
         lines.push(`  ${badge} ${name}`)
       }
     }
@@ -229,9 +230,9 @@ test('the Commits section marks the unpushed commit and opens a commit file’s 
 
     const unpushed = window.locator('[data-commit]', { hasText: 'Unpushed change' })
     const base = window.locator('[data-commit]', { hasText: 'base' })
-    await expect(unpushed.locator('.commit-row__dot')).toHaveClass(/commit-row__dot--unpushed/)
-    await expect(base.locator('.commit-row__dot')).not.toHaveClass(/commit-row__dot--unpushed/)
-    await expect(base.locator('.commit-row__tag')).toHaveText('origin/main')
+    await expect(unpushed).toHaveAttribute('data-unpushed')
+    await expect(base).not.toHaveAttribute('data-unpushed')
+    await expect(base.locator('[data-ref]')).toHaveText('origin/main')
 
     await unpushed.click()
     await changedFiles(window).locator('[data-side="commit"][data-path="fold.js"]').click()

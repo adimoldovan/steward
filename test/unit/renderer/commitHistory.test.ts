@@ -43,6 +43,11 @@ function commitRow(el: HTMLElement, n: number): HTMLElement {
   return getByRole(el, 'button', { name: new RegExp(`${hash(n).slice(0, 7)}$`) })
 }
 
+/** Each ref pill as `[kind, name]`. */
+function refs(el: HTMLElement): Array<[string | undefined, string | null]> {
+  return [...el.querySelectorAll<HTMLElement>('[data-ref]')].map((pill) => [pill.dataset.ref, pill.textContent])
+}
+
 const FILE_ROW = '[data-path="src/a.ts"]'
 
 beforeEach(() => {
@@ -89,15 +94,15 @@ describe('CommitHistory', () => {
     const el = root()!
     const first = commitRow(el, 1)
     expect(getByText(first, new RegExp(`^author 1·.+·${hash(1).slice(0, 7)}$`))).not.toBeNull()
-    expect([...first.querySelectorAll('.commit-row__tag')].map((t) => [t.className, t.textContent])).toEqual([
-      ['commit-row__tag commit-row__tag--upstream', 'origin/feat'],
-      ['commit-row__tag commit-row__tag--tag', 'v1.0'],
+    expect(refs(first)).toEqual([
+      ['upstream', 'origin/feat'],
+      ['tag', 'v1.0'],
     ])
-    expect(getByText(commitRow(el, 2), 'origin/main').classList.contains('commit-row__tag--base')).toBe(true)
-    expect(first.querySelector('.commit-row__dot')?.classList.contains('commit-row__dot--branch')).toBe(true)
-    expect(first.classList.contains('commit-row--inherited')).toBe(false)
+    expect(refs(commitRow(el, 2))).toEqual([['base', 'origin/main']])
+    expect(first.hasAttribute('data-branch-only')).toBe(true)
+    expect(first.hasAttribute('data-inherited')).toBe(false)
     expect(first.getAttribute('title')).toContain('Only on this branch')
-    expect(commitRow(el, 2).classList.contains('commit-row--inherited')).toBe(true)
+    expect(commitRow(el, 2).hasAttribute('data-inherited')).toBe(true)
   })
 
   it('a base equal to the upstream draws one pill', async () => {
@@ -105,14 +110,14 @@ describe('CommitHistory', () => {
     fake.log.mockResolvedValue({ commits: [commit(1)], hasMore: false, upstream: tip, base: tip })
     history.show('a')
     await tick()
-    expect([...root()!.querySelectorAll('.commit-row__tag')].map((t) => t.className)).toEqual(['commit-row__tag commit-row__tag--upstream'])
+    expect(refs(root()!)).toEqual([['upstream', 'origin/main']])
   })
 
   it('no base: nothing is dimmed', async () => {
     fake.log.mockResolvedValue({ commits: [commit(1)], hasMore: false, upstream: null, base: null })
     history.show('a')
     await tick()
-    expect(root()!.querySelector('.commit-row--inherited')).toBeNull()
+    expect(root()!.querySelector('[data-inherited]')).toBeNull()
   })
 
   it('draws one row per commit', async () => {
@@ -135,12 +140,10 @@ describe('CommitHistory', () => {
       'author 2',
       'author 3',
     ])
-    expect(el.querySelectorAll('.commit-row__dot--unpushed')).toHaveLength(1)
-    expect(commitRow(el, 1).querySelector('.commit-row__dot--unpushed')).not.toBeNull()
-    const tags = el.querySelectorAll('.commit-row__tag')
-    expect(tags).toHaveLength(1)
-    expect(tags[0]?.textContent).toBe('origin/main')
-    expect(commitRow(el, 2).querySelector('.commit-row__tag')).not.toBeNull()
+    expect(el.querySelectorAll('[data-unpushed]')).toHaveLength(1)
+    expect(commitRow(el, 1).hasAttribute('data-unpushed')).toBe(true)
+    expect(refs(el)).toEqual([['upstream', 'origin/main']])
+    expect(refs(commitRow(el, 2))).toEqual([['upstream', 'origin/main']])
     expect(getByRole(el, 'button', { name: 'Commit history (3)' })).not.toBeNull()
     expect(commitRow(el, 1).getAttribute('title')).toContain('\n\nsubject 1\n\nbody 1')
     expect(onChange).toHaveBeenCalled()

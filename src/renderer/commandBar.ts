@@ -137,7 +137,7 @@ export class CommandBarView implements View {
     const el = this.tab(command.name, isSelected, onClick, {
       title: helpText(command),
       icon: h('span', {
-        class: `command-bar__status command-bar__status--${status}${status === 'idle' ? ' codicon codicon-play' : ''}`,
+        class: `command-bar__status${status === 'idle' ? ' codicon codicon-play' : ''}`,
         'aria-hidden': 'true',
       }),
     })

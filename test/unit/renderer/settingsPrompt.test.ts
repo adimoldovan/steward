@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openSettingsPrompt } from '../../../src/renderer/settingsPrompt.ts'
 import type { PullRequestFilter } from '../../../src/shared/githubPullRequest.ts'
 import type { IssueSource, WorkspaceCommand } from '../../../src/shared/workspace.ts'
-import { getAllByRole, getByLabel, getByRole, getByText, nameOf, queryAllByRole, queryByRole } from '../helpers/query.ts'
+import { descriptionOf, getAllByRole, getByLabel, getByRole, getByText, nameOf, queryAllByRole, queryByRole } from '../helpers/query.ts'
 
 /**
  * The settings prompt's Commands section, driven through `openSettingsPrompt` directly —
@@ -210,7 +210,7 @@ describe('settings prompt Commands section', () => {
     open([{ name: 'build', command: 'make build', shortcut: 'not a shortcut!!' }])
 
     const row = getByRole(commandList(), 'listitem', { name: 'build' })
-    expect(row.querySelector('.settings-prompt__command-shortcut')).toBeNull()
+    expect(descriptionOf(row)).toBe('make build')
     expect(getByText(row, 'build').textContent).toBe('build')
   })
 
@@ -403,7 +403,7 @@ describe('settings prompt Commands section', () => {
     setValue(field('Name'), 'build ')
     setValue(field('Command'), 'make all')
     expect(saveDisabled()).toBe(true)
-    expect(document.querySelector('.settings-prompt__command-error')?.textContent).toBe('Another command has this name')
+    expect(errorMessage()).toBe('Another command has this name')
     setValue(field('Name'), 'all')
     expect(saveDisabled()).toBe(false)
   })

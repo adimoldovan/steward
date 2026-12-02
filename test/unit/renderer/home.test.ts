@@ -3,6 +3,7 @@ import { agentSummary, greeting, HomeView, workspaceStats } from '../../../src/r
 import type { TerminalState } from '../../../src/shared/session.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { workspace } from '../helpers/workspace.ts'
+import { getByText, nameOf, roleOf } from '../helpers/query.ts'
 
 describe('workspaceStats', () => {
   it('counts what the sidebar draws: roots, their live worktrees, and the parked flag', () => {
@@ -80,8 +81,9 @@ describe('HomeView', () => {
     )
     return new HomeView(() => undefined, () => undefined)
   }
-  const value = (home: HomeView, label: string): string | null | undefined =>
-    [...home.el.querySelectorAll('dt')].find((dt) => dt.textContent === label)?.nextElementSibling?.textContent
+  const valueEl = (home: HomeView, label: string): Element | null | undefined =>
+    [...home.el.querySelectorAll('dt')].find((dt) => dt.textContent === label)?.nextElementSibling
+  const value = (home: HomeView, label: string): string | null | undefined => valueEl(home, label)?.textContent
   const settle = async (): Promise<void> => {
     for (let i = 0; i < 5; i++) await Promise.resolve()
   }
@@ -89,19 +91,21 @@ describe('HomeView', () => {
   it('shows the working and waiting agents from the first read of the terminal state', async () => {
     const home = makeHome()
     expect(value(home, 'Agents working')).toBe('0')
-    expect(home.el.querySelector('.home-stat__live')).toBeNull()
+    expect(valueEl(home, 'Agents working')?.hasAttribute('data-live')).toBe(false)
     answer(state(['a', 'b'], ['c']))
     await settle()
     expect(value(home, 'Agents working')).toBe('2')
-    expect(home.el.querySelector('.home-view__summary')?.textContent).toBe('2 agents working · 1 waiting for your answer')
-    expect(home.el.querySelector('.home-stat__live')).not.toBeNull()
+    expect(getByText(home.el, '2 agents working · 1 waiting for your answer').tagName).toBe('P')
+    expect(valueEl(home, 'Agents working')?.hasAttribute('data-live')).toBe(true)
     home.dispose()
   })
 
   it('groups the settings by what they are for', () => {
     const home = makeHome()
     const settings = home.el.querySelector('[aria-label="Steward Settings"]')!
-    const order = [...settings.querySelectorAll('h3, .app-settings__label')].map((el) => (el.tagName === 'H3' ? `# ${el.textContent}` : el.textContent))
+    const order = [...settings.querySelectorAll('*')]
+      .filter((el) => el.tagName === 'H3' || roleOf(el) === 'textbox')
+      .map((el) => (el.tagName === 'H3' ? `# ${el.textContent}` : nameOf(el)))
     expect(order).toEqual([
       '# Claude',
       'Default Claude Command',

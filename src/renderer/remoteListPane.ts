@@ -224,7 +224,7 @@ export class RemoteListPaneView<T> implements View {
             },
             h('i', { class: 'codicon codicon-link-external' }),
           ),
-      canFetch && this.isLoading ? h('span', { class: 'viewer-spinner remote-list__spinner', 'aria-hidden': 'true' }) : null,
+      canFetch && this.isLoading ? h('span', { class: 'viewer-spinner remote-list__spinner', role: 'progressbar', 'aria-label': 'Loading' }) : null,
       canFetch
         ? h(
             'button',

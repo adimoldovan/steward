@@ -33,7 +33,6 @@ export class AppSettingsView implements View {
         class: 'settings-prompt__field',
         type: 'text',
         placeholder,
-        'aria-label': label,
         // Until a read works: a blank start command saves as the default, so saving one field from
         // empty inputs would reset the others.
         disabled: true,
@@ -61,8 +60,11 @@ export class AppSettingsView implements View {
       onTasksFolderSaved()
     })
     const help = (text: string): HTMLElement => h('div', { class: 'app-settings__help' }, text)
-    const row = (text: string, input: HTMLInputElement, note: HTMLElement): HTMLElement =>
-      h('div', { class: 'app-settings__row' }, h('span', { class: 'app-settings__label' }, text), h('div', { class: 'app-settings__control' }, input, note))
+    const row = (text: string, input: HTMLInputElement, note: HTMLElement): HTMLElement => {
+      const id = crypto.randomUUID()
+      input.setAttribute('aria-labelledby', id)
+      return h('div', { class: 'app-settings__row' }, h('span', { class: 'app-settings__label', id }, text), h('div', { class: 'app-settings__control' }, input, note))
+    }
     const group = (title: string): HTMLElement => h('h3', { class: 'app-settings__group' }, title)
     this.tasksFolderNote = help(TASKS_FOLDER_NOTE)
     this.el = h(

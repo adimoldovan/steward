@@ -12,7 +12,7 @@ import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/wo
 import type { ExistingWorktreesResult } from '../../../src/shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../../../src/shared/worktreeFlows.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
-import { getAllByRole, getByLabel, getByRole, getByText, queryAllByLabel, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
+import { descriptionOf, getAllByRole, getByLabel, getByRole, getByText, queryAllByLabel, queryAllByText, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 import { CONFIG_ERROR_HINT } from '../../../src/shared/configFile.ts'
 import { until } from '../helpers/wait.ts'
 import { NAMES } from '../../../src/shared/worktreeName.ts'
@@ -429,7 +429,7 @@ describe('SidebarView', () => {
     expect(rowsOf(sidebar, 'worktree')[0]).toBe(worktree)
     expect(top.hasAttribute('data-working')).toBe(true)
     expect(worktree.hasAttribute('data-working')).toBe(true)
-    expect(worktree.querySelector('.sidebar-row-spinner')).toBeNull()
+    expect(queryByRole(worktree, 'progressbar')).toBeNull()
 
     pushState({ running: ['a', 'a1'], attention: ['a'], working: ['a1'], done: [], messages: {} })
     const rebuilt = rowsOf(sidebar, 'workspace')[0]!
@@ -1167,12 +1167,12 @@ describe('SidebarView reordering', () => {
 
     rows[4]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
     expect(dragOverWithTransfer(rows[1]!, 2 * ROW_HEIGHT - 4).dropEffect).toBe('move')
-    expect(rows[2]!.classList.contains('sidebar-row--drop-above')).toBe(false)
-    expect(rows[3]!.classList.contains('sidebar-row--drop-above')).toBe(true)
+    expect(rows[2]!.getAttribute('data-drop')).toBeNull()
+    expect(rows[3]!.getAttribute('data-drop')).toBe('above')
 
     // Over its own last row, where the drop is refused: no line, and a cursor that says so.
     expect(dragOverWithTransfer(rows[5]!, 5 * ROW_HEIGHT + 4).dropEffect).toBe('none')
-    expect(sidebar.el.querySelectorAll('.sidebar-row--drop-above, .sidebar-row--drop-below')).toHaveLength(0)
+    expect(sidebar.el.querySelectorAll('[data-drop]')).toHaveLength(0)
 
     rows[1]!.dispatchEvent(new MouseEvent('drop', { bubbles: true, clientY: 2 * ROW_HEIGHT - 4 }))
     expect(mutations).toEqual([{ op: 'moveRoots', ids: ['e'], beforeID: 'c', group: 'Other' }])
@@ -1290,12 +1290,12 @@ describe('SidebarView reordering', () => {
 
     rows[0]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
     rows[2]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 2 * ROW_HEIGHT + 4 }))
-    expect(sidebar.el.querySelectorAll('.sidebar-row--drop-above, .sidebar-row--drop-below')).toHaveLength(1)
-    expect(rows[2]!.classList.contains('sidebar-row--drop-above')).toBe(true)
+    expect(sidebar.el.querySelectorAll('[data-drop]')).toHaveLength(1)
+    expect(rows[2]!.getAttribute('data-drop')).toBe('above')
 
     // Back over its own gap, which resolves to nothing.
     rows[0]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 4 }))
-    expect(sidebar.el.querySelectorAll('.sidebar-row--drop-above, .sidebar-row--drop-below')).toHaveLength(0)
+    expect(sidebar.el.querySelectorAll('[data-drop]')).toHaveLength(0)
     sidebar.dispose()
   })
 
@@ -1308,8 +1308,8 @@ describe('SidebarView reordering', () => {
     rows[0]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
     rows[2]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 3 * ROW_HEIGHT - 4 }))
 
-    expect(rows[2]!.classList.contains('sidebar-row--drop-below')).toBe(true)
-    expect(sidebar.el.querySelectorAll('.sidebar-row--drop-above')).toHaveLength(0)
+    expect(rows[2]!.getAttribute('data-drop')).toBe('below')
+    expect(sidebar.el.querySelectorAll('[data-drop="above"]')).toHaveLength(0)
     sidebar.dispose()
   })
 
@@ -1592,11 +1592,11 @@ describe('the sidebar "+" (worktree creation)', () => {
 
     resolvers.get('a')!('refused: taken')
     await tick()
-    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('refused: taken')
+    expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe('refused: taken')
 
     resolvers.get('b')!(null)
     await tick()
-    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('refused: taken')
+    expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe('refused: taken')
     sidebar.dispose()
   })
 
@@ -1609,19 +1609,19 @@ describe('the sidebar "+" (worktree creation)', () => {
     const sidebar = newSidebar()
     await sidebar.ready
     expect(addWorktreeButtons(sidebar.el)).toHaveLength(2)
-    expect(sidebar.el.querySelectorAll('.sidebar-add-worktree-spinner')).toHaveLength(0)
+    expect(queryAllByRole(sidebar.el, 'progressbar', { name: 'Creating worktree' })).toHaveLength(0)
 
     pushWorktreeState({ creatingParentIDs: ['a'] })
 
     const remaining = addWorktreeButtons(sidebar.el)
     expect(remaining).toHaveLength(1)
     expect(remaining[0]!.closest('[data-kind]')?.textContent).toContain('other')
-    expect(sidebar.el.querySelectorAll('.sidebar-add-worktree-spinner')).toHaveLength(1)
+    expect(queryAllByRole(sidebar.el, 'progressbar', { name: 'Creating worktree' })).toHaveLength(1)
 
     pushWorktreeState({ creatingParentIDs: [] })
 
     expect(addWorktreeButtons(sidebar.el)).toHaveLength(2)
-    expect(sidebar.el.querySelectorAll('.sidebar-add-worktree-spinner')).toHaveLength(0)
+    expect(queryAllByRole(sidebar.el, 'progressbar', { name: 'Creating worktree' })).toHaveLength(0)
     sidebar.dispose()
   })
 
@@ -1666,7 +1666,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     folderInput.dispatchEvent(new Event('input', { bubbles: true }))
 
     // The error line's text is static ("That folder is outside …"); only its visibility toggles.
-    expect((document.querySelector('.new-worktree-sheet__error') as HTMLElement).hidden).toBe(true)
+    expect(getByText(document, /^That folder is outside /).hidden).toBe(true)
     sidebar.dispose()
   })
 
@@ -1726,7 +1726,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     await tick()
 
     expect(existing).toHaveBeenCalledWith('a')
-    expect(document.querySelector('.new-worktree-sheet__existing-branch')?.textContent).toBe('found-branch')
+    expect(getByRole(document, 'button', { name: 'found-branch' })).toBeDefined()
     sidebar.dispose()
   })
 
@@ -1809,7 +1809,7 @@ describe('the worktree error alert', () => {
     await sidebar.ready
 
     pushWorktreeState({ errors: ['first failure', 'second failure'] })
-    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('first failure')
+    expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe('first failure')
 
     getByRole(sidebar.el, 'button', { name: 'OK' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(dismissError).toHaveBeenCalledOnce()
@@ -1817,7 +1817,7 @@ describe('the worktree error alert', () => {
     // The stub doesn't drop the queue's own head itself — simulate main re-pushing the state with
     // the oldest error gone, the way `worktrees:dismissError` really behaves.
     pushWorktreeState({ errors: ['second failure'] })
-    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('second failure')
+    expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe('second failure')
     sidebar.dispose()
   })
 
@@ -1841,7 +1841,7 @@ describe('the worktree error alert', () => {
     addWorktreeButton(sidebar.el)
       .dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     await tick()
-    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('refused: taken')
+    expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe('refused: taken')
 
     getByRole(sidebar.el, 'button', { name: 'OK' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
@@ -1868,17 +1868,17 @@ describe('the worktree error alert', () => {
     await sidebar.ready
 
     pushWorktreeState({ errors: ['queued flow error'] })
-    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('queued flow error')
+    expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe('queued flow error')
 
     addWorktreeButton(sidebar.el)
       .dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
     await tick()
-    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('refused: taken')
+    expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe('refused: taken')
 
     getByRole(sidebar.el, 'button', { name: 'OK' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
     expect(dismissError).not.toHaveBeenCalled()
-    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe('queued flow error')
+    expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe('queued flow error')
     sidebar.dispose()
   })
 
@@ -1985,7 +1985,7 @@ describe('the worktree error alert', () => {
     await tick()
 
     expect(create).toHaveBeenCalledWith('a', { kind: 'blank', name: 'my-worktree' }, '')
-    expect(sidebar.el.querySelector('.viewer-alert__message')?.textContent).toBe(
+    expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe(
       "Can't create a worktree: unknown workspace.",
     )
     sidebar.dispose()
@@ -2014,7 +2014,7 @@ describe('the worktree row spinner', () => {
   }
 
   function spinningRows(sidebar: SidebarView): string[] {
-    return [...sidebar.el.querySelectorAll('.sidebar-row-spinner')].map(
+    return queryAllByRole(sidebar.el, 'progressbar', { name: 'Working' }).map(
       (el) => el.closest('[data-kind]')?.textContent ?? '',
     )
   }
@@ -2120,7 +2120,7 @@ describe('the dirty-archive confirmation', () => {
   }
 
   function alertMessage(sidebar: SidebarView): string {
-    return sidebar.el.querySelector('.viewer-alert__message')?.textContent ?? ''
+    return descriptionOf(getByRole(sidebar.el, 'alertdialog'))
   }
 
   it('names the worktree and carries both paragraphs, the terminal-history caveat included', async () => {
@@ -2181,7 +2181,7 @@ describe('the dirty-archive confirmation', () => {
     getByRole(sidebar.el, 'alertdialog').dispatchEvent(new Event('click', { bubbles: true }))
     expect(advanceDirtyArchive).not.toHaveBeenCalled()
 
-    sidebar.el.querySelector('.sidebar-alert-backdrop')!.dispatchEvent(new Event('click', { bubbles: true }))
+    getByRole(sidebar.el, 'alertdialog').parentElement!.dispatchEvent(new Event('click', { bubbles: true }))
 
     expect(advanceDirtyArchive).toHaveBeenCalledTimes(1)
     sidebar.dispose()
@@ -2403,7 +2403,7 @@ describe('the worktree row pull request', () => {
     pickMenuItem('Check PR State')
 
     expect(recheckPullRequest).toHaveBeenCalledWith('a1')
-    expect(queryByRole(worktreeRowEl(sidebar), 'status', { name: 'Checking pull request state…' })).not.toBeNull()
+    expect(queryByRole(worktreeRowEl(sidebar), 'progressbar', { name: 'Checking pull request state…' })).not.toBeNull()
 
     // A second pick while the first runs starts nothing, so the first cannot end the second's spinner.
     worktreeRowEl(sidebar).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
@@ -2412,7 +2412,7 @@ describe('the worktree row pull request', () => {
 
     finish()
     await tick()
-    expect(queryByRole(worktreeRowEl(sidebar), 'status', { name: 'Checking pull request state…' })).toBeNull()
+    expect(queryByRole(worktreeRowEl(sidebar), 'progressbar', { name: 'Checking pull request state…' })).toBeNull()
     sidebar.dispose()
     document.body.replaceChildren()
   })
@@ -2424,7 +2424,7 @@ describe('the worktree row pull request', () => {
     pickMenuItem('Check PR State')
     await tick()
 
-    expect(queryByRole(worktreeRowEl(sidebar), 'status', { name: 'Checking pull request state…' })).toBeNull()
+    expect(queryByRole(worktreeRowEl(sidebar), 'progressbar', { name: 'Checking pull request state…' })).toBeNull()
     sidebar.dispose()
     document.body.replaceChildren()
   })
@@ -2487,7 +2487,7 @@ describe('the worktree hover sheet', () => {
     vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
     expect(getByRole(getByRole(sheet()!, 'group', { name: 'Branch' }), 'definition').textContent).toBe('fix/the-dot')
     expect(getByText(sheet()!, /^#\d+$/).textContent).toBe('#42')
-    expect([...sheet()!.querySelectorAll('.worktree-sheet__badge')].map((badge) => badge.textContent)).toEqual(['Open', 'Draft'])
+    expect(queryAllByText(sheet()!, /^(Open|Merged|Closed|Draft)$/).map((badge) => badge.textContent)).toEqual(['Open', 'Draft'])
     expect(getByRole(sheet()!, 'group', { name: 'Checks' }).textContent).toBe('6/6 checks')
     expect(getAllByRole(sheet()!, 'listitem').map((chip) => chip.textContent)).toEqual(['bobapproved', 'carolpending'])
     sidebar.dispose()
@@ -2595,7 +2595,7 @@ describe('the worktree hover sheet', () => {
     vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
     expect(sheet()).not.toBeNull()
 
-    sidebar.el.querySelector('.sidebar-list')!.dispatchEvent(new MouseEvent('mouseleave'))
+    rowElements(sidebar)[0]!.parentElement!.dispatchEvent(new MouseEvent('mouseleave'))
     vi.advanceTimersByTime(HOVER_SHEET_GRACE_MS)
 
     expect(sheet()).toBeNull()

@@ -3,7 +3,7 @@ import { ArchivedWorktreesView, archivedAge, deletionPill } from '../../../src/r
 import { isOverlayOpen } from '../../../src/renderer/overlay.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
-import { getAllByRole, getByRole, getByText, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
+import { descriptionOf, getAllByRole, getByRole, getByText, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import type { WorktreeFlowsState } from '../../../src/shared/worktreeFlows.ts'
@@ -235,14 +235,14 @@ describe('ArchivedWorktreesView', () => {
     pushWorktreeState({ removingIDs: ['new'] })
 
     const row = (name: string): HTMLElement => getByRole(view.el, 'group', { name })
-    expect(row('archived-last').querySelector('.archived-row__spinner')).not.toBeNull()
+    expect(getByRole(row('archived-last'), 'progressbar', { name: 'Deleting' })).toBeDefined()
     expect(queryAllByRole(row('archived-last'), 'button')).toHaveLength(0)
     // The other row is untouched: the spinner is keyed by id, not by "a delete is running".
-    expect(row('archived-first').querySelector('.archived-row__spinner')).toBeNull()
+    expect(queryByRole(row('archived-first'), 'progressbar')).toBeNull()
 
     pushWorktreeState({ removingIDs: [] })
 
-    expect(row('archived-last').querySelector('.archived-row__spinner')).toBeNull()
+    expect(queryByRole(row('archived-last'), 'progressbar')).toBeNull()
     expect(buttonIn(view, 0, 'Delete…')).toBeDefined()
     view.dispose()
   })
@@ -257,9 +257,8 @@ describe('ArchivedWorktreesView', () => {
       workspace({ id: 'old', name: 'archived', parentID: 'a', archivedAt: now - twoDays }),
     ])
 
-    expect(view.el.querySelector('.archived-row__meta')?.textContent).toBe('steward · archived 2 days ago')
-    expect(view.el.querySelector('.archived-row__pill')?.textContent).toBe('Deletes in 5 days')
-    expect(view.el.querySelector('.archived-row__pill--soon')).toBeNull()
+    expect(descriptionOf(getByRole(view.el, 'group', { name: 'archived' }))).toBe('steward · archived 2 days ago Deletes in 5 days')
+    expect(getByText(view.el, 'Deletes in 5 days').hasAttribute('data-soon')).toBe(false)
     expect(getByText(view.el, '1 total')).toBeDefined()
     view.dispose()
   })
@@ -270,8 +269,7 @@ describe('ArchivedWorktreesView', () => {
     const now = toReferenceDate(Date.now())
     const view = await openList([workspace({ id: 'root', name: 'orphaned', archivedAt: now - 2 * 24 * 60 * 60 })])
 
-    expect(view.el.querySelector('.archived-row__meta')?.textContent).toBe('archived 2 days ago')
-    expect(view.el.querySelector('.archived-row__pill')).toBeNull()
+    expect(descriptionOf(getByRole(view.el, 'group', { name: 'orphaned' }))).toBe('archived 2 days ago')
     view.dispose()
   })
 
@@ -279,7 +277,8 @@ describe('ArchivedWorktreesView', () => {
     const view = await openList([workspace({ id: 'orphan', name: 'orphan', parentID: 'gone', archivedAt: 5 })])
 
     expect(rowNames(view)).toEqual(['orphan'])
-    expect(view.el.querySelector('.archived-row__meta')?.textContent).toMatch(/^archived \d+ years ago$/)
+    expect(descriptionOf(getByRole(view.el, 'group', { name: 'orphan' }))).toMatch(/^archived \d+ years ago Deletion pending$/)
+    expect(getByText(view.el, 'Deletion pending').hasAttribute('data-soon')).toBe(true)
     view.dispose()
   })
 

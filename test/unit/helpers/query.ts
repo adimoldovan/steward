@@ -91,7 +91,10 @@ function labelText(el: Element): string | null {
     return labelledBy
       .split(/\s+/)
       .filter(Boolean)
-      .map((id) => byID(root, id)?.textContent ?? '')
+      .map((id) => {
+        const ref = byID(root, id)
+        return ref?.getAttribute('aria-label') || (ref?.textContent ?? '')
+      })
       .join(' ')
   }
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
@@ -110,6 +113,16 @@ export function nameOf(el: Element): string {
   const text = normalize(el.textContent ?? '')
   if (text) return text
   return normalize(el.getAttribute('title') ?? '')
+}
+
+/** The raw text of the elements that `aria-describedby` names, such as an alert dialog's message. Not normalized: messages keep their line breaks. */
+export function descriptionOf(el: Element): string {
+  const root = el.getRootNode() as ParentNode
+  return (el.getAttribute('aria-describedby') ?? '')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((id) => byID(root, id)?.textContent ?? '')
+    .join(' ')
 }
 
 function single<T extends Element>(found: T[], what: string): T | null {

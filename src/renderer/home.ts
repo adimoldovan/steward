@@ -40,7 +40,7 @@ function stat(label: string, value: number, live = false): HTMLElement {
     'div',
     { class: 'home-stat' },
     h('dt', { class: 'home-stat__label' }, label),
-    h('dd', { class: 'home-stat__value' }, String(value), live ? h('span', { class: 'home-stat__live', 'aria-hidden': 'true' }) : null),
+    h('dd', { class: 'home-stat__value', 'data-live': live }, String(value)),
   )
 }
 

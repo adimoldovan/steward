@@ -30,7 +30,7 @@ test('New File… from the tree background creates the file and opens it in the 
 
   try {
     await workspaceRow(window, WORKSPACE.name).click()
-    const tree = window.locator('.file-tree')
+    const tree = window.getByRole('region', { name: 'Files', exact: true })
     await expect(tree).toBeVisible()
 
     await tree.click({ button: 'right', position: { x: 10, y: 10 } })
@@ -110,13 +110,13 @@ test('dragging a file from inside a folder onto the tree background moves it to 
     await workspaceRow(window, WORKSPACE.name).click()
     const folderRow = fileRow(window, '/frontend/sub')
     await expect(folderRow).toBeVisible()
-    await folderRow.locator('.file-row__twisty').click()
+    await folderRow.locator('[data-twisty="toggle"]').click()
 
     const sourceRow = fileRow(window, '/sub/nested.txt')
     await expect(sourceRow).toBeVisible()
 
     // The empty area below the rows, not a row itself — real hit-testing, not a direct dispatch.
-    const tree = window.locator('.file-tree')
+    const tree = window.getByRole('region', { name: 'Files', exact: true })
     const box = (await tree.boundingBox())!
     await sourceRow.dragTo(tree, { targetPosition: { x: box.width / 2, y: box.height - 10 } })
 

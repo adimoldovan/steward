@@ -13,13 +13,13 @@ import { clickMenuItem, launchApp } from './launchApp.ts'
 test('the sidebar collapses to a rail from the title bar and the menu, and comes back collapsed after a relaunch', async () => {
   let handle = await launchApp()
   const railWidth = async (): Promise<number> =>
-    (await handle.window.locator('.sidebar').boundingBox())?.width ?? 0
+    (await handle.window.getByRole('region', { name: 'Workspaces', exact: true }).boundingBox())?.width ?? 0
   const panesWidth = async (): Promise<number> =>
     (await handle.window.locator('.workspace-columns').boundingBox())?.width ?? 0
 
   try {
     const layout = handle.window.locator('.app-layout')
-    const sidebar = handle.window.locator('.sidebar')
+    const sidebar = handle.window.getByRole('region', { name: 'Workspaces', exact: true })
     await expect(sidebar).toBeVisible()
     const openWidth = await railWidth()
     const panesBefore = await panesWidth()
@@ -31,7 +31,7 @@ test('the sidebar collapses to a rail from the title bar and the menu, and comes
     // The rail: still visible, a fraction of the width, and the names it has no room for are gone.
     await expect(sidebar).toBeVisible()
     expect(await railWidth()).toBeLessThan(openWidth / 2)
-    await expect(handle.window.locator('.sidebar .sidebar-name').first()).toBeHidden()
+    await expect(sidebar.locator('[data-kind="workspace"] [data-state]').first()).toBeHidden()
 
     // The panes took the width the sidebar gave up, rather than disappearing with it.
     expect(await panesWidth()).toBeGreaterThan(panesBefore)
@@ -46,7 +46,7 @@ test('the sidebar collapses to a rail from the title bar and the menu, and comes
 
     await clickMenuItem(handle.app, ['View', 'Show Sidebar'])
     await expect(layout).not.toHaveClass(/app-layout--sidebar-collapsed/)
-    await expect(handle.window.locator('.sidebar .sidebar-name').first()).toBeVisible()
+    await expect(sidebar.locator('[data-kind="workspace"] [data-state]').first()).toBeVisible()
 
     // Collapsed again, then relaunched: the setting is on disk, not only in the window.
     await clickMenuItem(handle.app, ['View', 'Show Sidebar'])
@@ -54,7 +54,7 @@ test('the sidebar collapses to a rail from the title bar and the menu, and comes
 
     handle = await handle.relaunch()
     await expect(handle.window.locator('.app-layout')).toHaveClass(/app-layout--sidebar-collapsed/)
-    await expect(handle.window.locator('.sidebar')).toBeVisible()
+    await expect(handle.window.getByRole('region', { name: 'Workspaces', exact: true })).toBeVisible()
     expect(await panesWidth()).toBeGreaterThan(panesBefore)
   } finally {
     await handle.close()

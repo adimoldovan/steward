@@ -357,14 +357,19 @@ export function openSettingsPrompt(options: SettingsPromptOptions): () => void {
     const nameID = crypto.randomUUID()
     return h(
       'div',
-      { class: 'settings-prompt__command-row', role: 'listitem', 'aria-labelledby': nameID },
+      {
+        class: 'settings-prompt__command-row',
+        role: 'listitem',
+        'aria-labelledby': nameID,
+        'aria-describedby': shortcut === null ? `${nameID}-command` : `${nameID}-command ${nameID}-shortcut`,
+      },
       h(
         'div',
         { class: 'settings-prompt__command-text' },
         h('span', { class: 'settings-prompt__command-name', id: nameID }, command.name),
-        h('span', { class: 'settings-prompt__command-command' }, command.command),
+        h('span', { class: 'settings-prompt__command-command', id: `${nameID}-command` }, command.command),
       ),
-      shortcut === null ? null : h('span', { class: 'settings-prompt__command-shortcut' }, displayShortcut(shortcut)),
+      shortcut === null ? null : h('span', { class: 'settings-prompt__command-shortcut', id: `${nameID}-shortcut` }, displayShortcut(shortcut)),
       h(
         'button',
         {

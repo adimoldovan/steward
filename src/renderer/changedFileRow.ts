@@ -52,23 +52,26 @@ export function changedFileRow(
 ): HTMLElement {
   const dim = !isDiffViewable(status)
   const secondary = secondaryLine(status)
+  const id = crypto.randomUUID()
   return h(
     'div',
     {
       class: `changed-file-row${dim ? ' changed-file-row--dim' : ''}`,
       role: 'listitem',
+      'aria-labelledby': `${id}-badge ${id}-name`,
+      'aria-describedby': secondary !== null ? `${id}-secondary` : null,
       'data-path': status.path,
       'data-side': side,
       title: status.originalPath !== null ? `${status.originalPath} → ${status.path}` : status.path,
       onClick: dim ? null : onOpen,
       onContextmenu,
     },
-    h('span', { class: `changed-file-row__badge ${BADGE_CLASS[status.kind]}`, role: 'img', 'aria-label': BADGE_LABEL[status.kind] }, BADGE_LETTER[status.kind]),
+    h('span', { class: `changed-file-row__badge ${BADGE_CLASS[status.kind]}`, id: `${id}-badge`, role: 'img', 'aria-label': BADGE_LABEL[status.kind] }, BADGE_LETTER[status.kind]),
     h(
       'div',
       { class: 'changed-file-row__main' },
-      h('span', { class: 'changed-file-row__name' }, displayName(status)),
-      secondary !== null ? h('span', { class: 'changed-file-row__secondary' }, secondary) : null,
+      h('span', { class: 'changed-file-row__name', id: `${id}-name` }, displayName(status)),
+      secondary !== null ? h('span', { class: 'changed-file-row__secondary', id: `${id}-secondary` }, secondary) : null,
     ),
   )
 }

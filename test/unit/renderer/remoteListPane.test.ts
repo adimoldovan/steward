@@ -139,7 +139,7 @@ describe('content states, in branch order', () => {
     expect(getByText(view.el, 'Set one.')).not.toBeNull()
     expect(q(view, '.codicon-layers-dot')).not.toBeNull()
     expect(fetches).toHaveLength(0)
-    expect(q(view, '.remote-list__spinner')).toBeNull()
+    expect(queryByRole(view.el, 'progressbar', { name: 'Loading' })).toBeNull()
     expect(refreshButton(view)).toBeNull()
   })
 
@@ -147,7 +147,7 @@ describe('content states, in branch order', () => {
     const { view, source } = harness()
     view.show(source())
     expect(q(view, '.remote-list__content')!.children).toHaveLength(0)
-    expect(q(view, '.remote-list__spinner')).not.toBeNull()
+    expect(queryByRole(view.el, 'progressbar', { name: 'Loading' })).not.toBeNull()
     expect(refreshButton(view)!.disabled).toBe(true)
   })
 
@@ -158,7 +158,7 @@ describe('content states, in branch order', () => {
     await tick()
     expect(getByText(view.el, 'No Things')).not.toBeNull()
     expect(queryByText(view.el, /^n=/)).toBeNull()
-    expect(q(view, '.remote-list__spinner')).toBeNull()
+    expect(queryByRole(view.el, 'progressbar', { name: 'Loading' })).toBeNull()
   })
 
   it('renders a row per item and the count label', async () => {
@@ -209,7 +209,7 @@ describe('a rejected fetch', () => {
     const { view, source } = harness()
     view.show(source({ fetch: () => Promise.reject(new Error('bridge gone')) }))
     await tick()
-    expect(q(view, '.remote-list__spinner')).toBeNull()
+    expect(queryByRole(view.el, 'progressbar', { name: 'Loading' })).toBeNull()
     expect(refreshButton(view)!.disabled).toBe(false)
     expect(getByText(view.el, 'Things Unavailable')).not.toBeNull()
     expect(getByText(view.el, 'bridge gone')).not.toBeNull()
@@ -225,11 +225,11 @@ describe('refresh', () => {
     ;refreshButton(view)!.click()
     expect(fetches).toHaveLength(2)
     expect(rows(view)).toEqual(['old'])
-    expect(q(view, '.remote-list__spinner')).not.toBeNull()
+    expect(queryByRole(view.el, 'progressbar', { name: 'Loading' })).not.toBeNull()
     fetches[1]!.resolve({ status: 'ok', items: ['new'] })
     await tick()
     expect(rows(view)).toEqual(['new'])
-    expect(q(view, '.remote-list__spinner')).toBeNull()
+    expect(queryByRole(view.el, 'progressbar', { name: 'Loading' })).toBeNull()
   })
 
   it('refreshes on the foreground signal', async () => {

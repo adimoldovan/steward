@@ -64,10 +64,11 @@ test('Home counts the workspaces and lists the archived worktrees, and the View 
     const home = window.getByRole('region', { name: 'Home', exact: true })
     const archived = window.getByRole('region', { name: 'Archived Worktrees' })
     const stats = home.getByRole('definition')
-    const archivedRows = archived.locator('.archived-row__name')
+    const archivedRows = archived.getByRole('group')
     await expect(home.getByRole('term')).toHaveText(['Workspaces', 'Worktrees', 'Parked', 'Agents working'])
     await expect(stats).toHaveText(['5', '2', '0', /^\d+$/])
-    await expect(archivedRows).toHaveText(['old-experiment'])
+    await expect(archivedRows).toHaveCount(1)
+    await expect(archivedRows).toHaveAccessibleName('old-experiment')
     await expect(home.getByRole('button', { name: 'Add Workspace' })).toHaveText('Add Workspace…')
 
     await workspaceRow(window, 'frontend').click()

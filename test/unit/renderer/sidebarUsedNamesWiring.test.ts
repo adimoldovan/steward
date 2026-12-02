@@ -12,7 +12,7 @@ import type { NewWorktreeSheetOptions } from '../../../src/renderer/newWorktreeS
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
-import { getByRole } from '../helpers/query.ts'
+import { descriptionOf, getByRole } from '../helpers/query.ts'
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -157,6 +157,6 @@ describe('the New Worktree sheet’s source tabs wiring', () => {
     // `openPullRequestInWorktree` reports a failed checkout through the flows' error queue, not the create's return.
     const refusal = 'Could not check out PR #76:\nno pull requests found for branch'
     push({ creatingParentIDs: [], renamingIDs: [], archivingIDs: [], removingIDs: [], errors: [refusal], confirmingDirtyArchive: null })
-    expect(lastSidebar!.el.querySelector('.viewer-alert__message')?.textContent).toBe(refusal)
+    expect(descriptionOf(getByRole(lastSidebar!.el, 'alertdialog'))).toBe(refusal)
   })
 })

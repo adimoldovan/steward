@@ -95,7 +95,7 @@ export class FileTreeView implements View {
       closeTabsUnder(path)
     }
     this.listEl = h('div', { class: 'file-tree-list', role: 'tree', onKeydown: this.onTreeKeyDown, onFocusin: this.applyTabStop })
-    this.el = h('div', { class: 'file-tree' }, this.listEl)
+    this.el = h('div', { class: 'file-tree', role: 'region', 'aria-label': 'Files' }, this.listEl)
     this.el.addEventListener('contextmenu', this.onBackgroundContextMenu)
     // The root drop zone: a row's own dragover/drop stop propagation before reaching here
     // (`FileBrowserView.swift:424-426`), so this fires for a drop anywhere in the tree that a row

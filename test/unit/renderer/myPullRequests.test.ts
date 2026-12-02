@@ -460,7 +460,7 @@ describe('MyPullRequestsView', () => {
 })
 
 describe('avatars', () => {
-  const avatarOf = (view: MyPullRequestsView) => sectionOf(view, 'created').querySelector('.my-pulls-row__main')!.firstElementChild as HTMLElement
+  const avatarOf = (view: MyPullRequestsView) => getByRole(sectionOf(view, 'created'), 'link').firstElementChild!.firstElementChild as HTMLElement
 
   it('leads the row with the author picture, and puts their initials in its place when it fails', async () => {
     const view = new MyPullRequestsView()
@@ -565,7 +565,7 @@ describe('the tabs', () => {
       ['My teams0', 'false'],
       ['Recently closed11', 'false'],
     ])
-    expect(tabs(view)[0]!.querySelector('.my-pulls__count--accent')).not.toBeNull()
+    expect(tabs(view).map((tab) => tab.querySelector('[data-attention]') !== null)).toEqual([true, false, false, false])
     const visible = () => (['review', 'created', 'team', 'closed'] as const).filter((section) => !sectionOf(view, section).hidden)
     expect(visible()).toEqual(['review'])
 

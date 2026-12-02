@@ -8,7 +8,7 @@ import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/wo
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
-import { getByLabel, getByRole, getByText, queryAllByRole, queryByLabel, queryByRole } from '../helpers/query.ts'
+import { descriptionOf, getByLabel, getByRole, getByText, queryAllByRole, queryByLabel, queryByRole } from '../helpers/query.ts'
 
 /**
  * The row context menus, driven through the real rows: a right-click on the element the sidebar
@@ -422,7 +422,7 @@ describe('the worktree row menu', () => {
     pick('Archive')
     await tick()
 
-    expect(document.querySelector('.viewer-alert__message')?.textContent).toBe(
+    expect(descriptionOf(getByRole(document, 'alertdialog'))).toBe(
       "Can't archive the worktree: unknown workspace.",
     )
     sidebar.dispose()
@@ -492,7 +492,7 @@ describe('worktree row Rename…', () => {
     await tick()
 
     expect(spies.rename).toHaveBeenCalledWith('a1', 'renamed-thing')
-    expect(document.querySelector('.viewer-alert__message')?.textContent).toBe(spies.renameAnswer)
+    expect(descriptionOf(getByRole(document, 'alertdialog'))).toBe(spies.renameAnswer)
     sidebar.dispose()
   })
 

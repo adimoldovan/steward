@@ -175,19 +175,24 @@ export class ArchivedWorktreesView implements View {
     const meta = [parent?.name, worktree.archivedAt === null ? undefined : archivedAge(worktree.archivedAt, now)].filter((part) => part !== undefined)
     return h(
       'div',
-      { class: 'archived-row', role: 'group', 'aria-labelledby': nameID },
+      {
+        class: 'archived-row',
+        role: 'group',
+        'aria-labelledby': nameID,
+        'aria-describedby': [meta.length > 0 && `${nameID}-meta`, pill !== null && `${nameID}-pill`].filter(Boolean).join(' ') || null,
+      },
       h(
         'div',
         { class: 'archived-row__main' },
         h('span', { class: 'archived-row__name', id: nameID }, worktree.name),
         // No parent name when the parent is gone — a hand-edited orphan still has to be removable.
-        meta.length === 0 ? null : h('span', { class: 'archived-row__meta' }, meta.join(' · ')),
+        meta.length === 0 ? null : h('span', { class: 'archived-row__meta', id: `${nameID}-meta` }, meta.join(' · ')),
       ),
-      pill === null ? null : h('span', { class: `archived-row__pill${pill.soon ? ' archived-row__pill--soon' : ''}` }, pill.text),
+      pill === null ? null : h('span', { class: 'archived-row__pill', id: `${nameID}-pill`, 'data-soon': pill.soon }, pill.text),
       // Both buttons give way to one spinner while the delete runs (`ArchivedWorktreesView.swift:133-140`),
       // rather than staying clickable: `Delete…` would re-confirm and Restore would race the removal.
       ...(removing
-        ? [h('span', { class: 'archived-row__spinner', 'aria-hidden': 'true' })]
+        ? [h('span', { class: 'archived-row__spinner', role: 'progressbar', 'aria-label': 'Deleting' })]
         : [
             h(
               'button',

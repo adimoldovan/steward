@@ -35,7 +35,7 @@ test('a worktree shows working, blocked and done from the status reports of its 
     await window.keyboard.press('w')
     await expect(row).toHaveAttribute('data-working')
     await expect.poll(() => icon.evaluate((el) => el.getAnimations().length)).toBeGreaterThan(0)
-    await expect(row.locator('.sidebar-row-spinner')).toHaveCount(0)
+    await expect(row.getByRole('progressbar')).toHaveCount(0)
     await expect(icon).toHaveCSS('outline-style', 'none')
     await window.emulateMedia({ reducedMotion: 'reduce' })
     await expect(icon).toHaveCSS('outline-style', 'solid')

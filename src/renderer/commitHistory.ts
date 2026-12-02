@@ -27,7 +27,7 @@ export function relativeTime(date: string, now = Date.now(), format = RELATIVE):
 }
 
 function pill(kind: 'upstream' | 'base' | 'tag', text: string): HTMLElement {
-  return h('span', { class: `commit-row__tag commit-row__tag--${kind}` }, text)
+  return h('span', { class: 'commit-row__tag', 'data-ref': kind }, text)
 }
 
 /**
@@ -130,14 +130,16 @@ export class CommitHistory {
 
   private commitRow(commit: GitCommit, log: GitLog): HTMLElement {
     const toggle = (): void => this.toggleCommit(commit.hash)
-    const dot = ['commit-row__dot', commit.pushed ? '' : 'commit-row__dot--unpushed', commit.branchOnly ? 'commit-row__dot--branch' : '']
     // With a base, the commits it already holds are the ones to look past.
     const inherited = log.base !== null && !commit.branchOnly
     return h(
       'div',
       {
-        class: `commit-row${inherited ? ' commit-row--inherited' : ''}`,
+        class: 'commit-row',
         'data-commit': commit.hash,
+        'data-unpushed': !commit.pushed,
+        'data-branch-only': commit.branchOnly,
+        'data-inherited': inherited,
         'data-focus': `commit:${commit.hash}`,
         role: 'button',
         tabindex: 0,
@@ -146,7 +148,7 @@ export class CommitHistory {
         onClick: toggle,
         onKeydown: onEnterOrSpace(toggle),
       },
-      h('span', { class: dot.filter((c) => c !== '').join(' ') }),
+      h('span', { class: 'commit-row__dot' }),
       h(
         'div',
         { class: 'commit-row__line' },

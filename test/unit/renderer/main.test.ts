@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
-import { getByLabel, getByRole, queryAllByRole, queryByLabel, queryByRole } from '../helpers/query.ts'
+import { getByLabel, getByRole, nameOf, queryAllByRole, queryByLabel, queryByRole } from '../helpers/query.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
 /**
@@ -333,7 +333,7 @@ describe('main.ts wiring', () => {
     const [claude, issue, pullRequest, handover] = settingsFields()
     expect(document.activeElement, 'the first field takes focus').toBe(claude)
     expect([claude?.value, issue?.value, pullRequest?.value, handover?.value]).toEqual(['sv claude', '/implement', '/code-review', '/handover-pickup'])
-    expect(handover?.getAttribute('aria-label')).toBe('Handover Command')
+    expect(nameOf(handover!)).toBe('Handover Command')
 
     claude!.value = 'sv claude --model opus'
     claude!.dispatchEvent(new Event('change', { bubbles: true }))

@@ -137,7 +137,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
 
   const folderErrorEl = h(
     'div',
-    { class: 'new-worktree-sheet__error', hidden: true },
+    { class: 'new-worktree-sheet__error', role: 'alert', hidden: true },
     `That folder is outside ${options.parentName}.`,
   )
   const folderInput = h('input', {
@@ -230,7 +230,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
 
   // ---- Prompt tab ----
 
-  const promptFileErrorEl = h('div', { class: 'new-worktree-sheet__error', hidden: true })
+  const promptFileErrorEl = h('div', { class: 'new-worktree-sheet__error', role: 'alert', hidden: true })
   const promptTextarea = h('textarea', {
     class: 'new-worktree-sheet__textarea',
     placeholder: 'Type or paste a prompt…',
@@ -315,7 +315,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     }
     if (existingResult.type === 'unavailable') {
       existingListEl.replaceChildren(
-        h('div', { class: 'new-worktree-sheet__error' }, existingResult.message),
+        h('div', { class: 'new-worktree-sheet__error', role: 'alert' }, existingResult.message),
         h(
           'button',
           { class: 'new-worktree-sheet__retry', type: 'button', onClick: () => void loadExisting() },
@@ -337,6 +337,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
     existingListEl.replaceChildren(
       ...existingResult.worktrees.map((worktree) => {
         const selected = worktree.path === selectedExistingPath
+        const id = crypto.randomUUID()
         return h(
           'div',
           {
@@ -344,10 +345,12 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
               ? 'new-worktree-sheet__existing-row new-worktree-sheet__existing-row--selected'
               : 'new-worktree-sheet__existing-row',
             role: 'button',
+            'aria-labelledby': `${id}-branch`,
+            'aria-describedby': `${id}-path`,
             onClick: () => selectExisting(worktree.path),
           },
-          h('div', { class: 'new-worktree-sheet__existing-branch' }, worktree.branch ?? 'detached HEAD'),
-          h('div', { class: 'new-worktree-sheet__existing-path' }, worktree.path),
+          h('div', { class: 'new-worktree-sheet__existing-branch', id: `${id}-branch` }, worktree.branch ?? 'detached HEAD'),
+          h('div', { class: 'new-worktree-sheet__existing-path', id: `${id}-path` }, worktree.path),
         )
       }),
     )
@@ -832,7 +835,7 @@ export function openNewWorktreeSheet(options: NewWorktreeSheetOptions): () => vo
         'aria-selected': selected ? 'true' : 'false',
         onClick: select,
       },
-      h('i', { class: `codicon codicon-${icon} new-worktree-sheet__row-icon--${state}` }),
+      h('i', { class: `codicon codicon-${icon} new-worktree-sheet__row-icon--${state}`, ...(state === 'draft' ? { role: 'img', 'aria-label': 'Draft' } : { 'aria-hidden': 'true' }) }),
       h('span', { class: 'new-worktree-sheet__row-number' }, `#${number}`),
       h('span', { class: 'new-worktree-sheet__row-title' }, title),
     )

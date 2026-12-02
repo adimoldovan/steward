@@ -207,7 +207,7 @@ export class SidebarView implements View {
     // viewport rectangle, so a scroll leaves it pointing at nothing.
     this.el = h(
       'div',
-      { class: 'sidebar', onScroll: () => this.hoverSheets.hide() },
+      { class: 'sidebar', role: 'region', 'aria-label': 'Workspaces', onScroll: () => this.hoverSheets.hide() },
       h('div', { class: 'sidebar-toolbar' }, this.filterButton),
       this.listEl,
     )
@@ -1006,13 +1006,13 @@ export class SidebarView implements View {
 
   /** One line, drawn on the row the block would land in front of — or under the last row, appending. */
   private setDropLine(to: number | null): void {
-    this.dropLineEl?.classList.remove('sidebar-row--drop-above', 'sidebar-row--drop-below')
+    this.dropLineEl?.removeAttribute('data-drop')
     this.dropLineEl = null
     if (to === null) return
     const above = to < this.listEl.children.length
     const el = this.listEl.children[above ? to : this.listEl.children.length - 1]
     if (!(el instanceof HTMLElement)) return
-    el.classList.add(above ? 'sidebar-row--drop-above' : 'sidebar-row--drop-below')
+    el.setAttribute('data-drop', above ? 'above' : 'below')
     this.dropLineEl = el
   }
 

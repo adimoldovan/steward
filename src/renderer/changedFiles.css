@@ -197,12 +197,12 @@
   background: var(--fg-muted);
 }
 
-.commit-row__dot--branch {
+.commit-row[data-branch-only] .commit-row__dot {
   border-color: var(--commit-branch);
   background: var(--commit-branch);
 }
 
-.commit-row__dot--unpushed {
+.commit-row[data-unpushed] .commit-row__dot {
   background: transparent;
 }
 
@@ -232,7 +232,7 @@
   white-space: nowrap;
 }
 
-.commit-row--inherited .commit-row__subject {
+.commit-row[data-inherited] .commit-row__subject {
   color: var(--fg-muted);
 }
 
@@ -247,17 +247,17 @@
   white-space: nowrap;
 }
 
-.commit-row__tag--upstream {
+.commit-row__tag[data-ref='upstream'] {
   background: var(--ref-upstream-bg);
   color: var(--ref-upstream);
 }
 
-.commit-row__tag--base {
+.commit-row__tag[data-ref='base'] {
   background: var(--ref-base-bg);
   color: var(--ref-base);
 }
 
-.commit-row__tag--tag {
+.commit-row__tag[data-ref='tag'] {
   background: var(--ref-tag-bg);
   color: var(--ref-tag);
 }
