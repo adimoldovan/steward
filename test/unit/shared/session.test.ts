@@ -7,19 +7,15 @@ describe('sessionKey / parseSessionKey', () => {
     expect(parseSessionKey(key)).toEqual({ workspaceID: 'wt-123', pane })
   })
 
-  it('returns null for a malformed key', () => {
-    expect(parseSessionKey('not-a-session-key')).toBeNull()
-  })
-
-  it('returns null when the pane segment is not a known PaneKind', () => {
-    expect(parseSessionKey('wt-123' + '\x00' + 'bogus')).toBeNull()
-  })
-
   it('round-trips a command key, a name with a colon included', () => {
     expect(parseSessionKey(commandKey('wt-123', 'install:app'))).toEqual({ workspaceID: 'wt-123', command: 'install:app' })
   })
 
-  it('returns null for a command key with no name', () => {
-    expect(parseSessionKey('wt-123' + '\x00' + 'cmd:')).toBeNull()
+  it.each([
+    ['a key with no separator', 'not-a-session-key'],
+    ['an unknown pane', 'wt-123\x00bogus'],
+    ['a command key with no name', 'wt-123\x00cmd:'],
+  ])('returns null for %s', (_name, key) => {
+    expect(parseSessionKey(key)).toBeNull()
   })
 })

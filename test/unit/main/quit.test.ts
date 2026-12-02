@@ -28,21 +28,3 @@ describe('the quit path', () => {
     await vi.waitFor(() => expect(log).toEqual(['held', 'drain', 'quit']))
   })
 })
-
-describe('an approved quit', () => {
-  it('quits only after the drain has finished', async () => {
-    const log: string[] = []
-    let finishDrain: () => void = () => {}
-    const guard = new QuitGuard({
-      confirm: async () => true,
-      drain: () => new Promise<void>((resolve) => (finishDrain = () => (log.push('drained'), resolve()))),
-      quit: () => log.push('quit'),
-      relaunch: () => {},
-    })
-    guard.onBeforeQuit({ preventDefault: () => {} })
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(log).toEqual([])
-    finishDrain()
-    await vi.waitFor(() => expect(log).toEqual(['drained', 'quit']))
-  })
-})

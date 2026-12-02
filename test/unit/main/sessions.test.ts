@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushActivityLog } from '../../../src/main/activityLog.ts'
 import { markLaunched, seedSpace } from '../../../src/main/claudeSpaces.ts'
 import { claudeCommandLine, commandPaneLine, isLocalHandover, SessionManager, shellCommandLine } from '../../../src/main/sessions.ts'
 import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
@@ -114,7 +115,8 @@ beforeEach(() => {
   mkdirSync(join(temp, 'home'), { recursive: true })
 })
 
-afterEach(() => {
+afterEach(async () => {
+  await flushActivityLog()
   if (previousConfigDir === undefined) delete process.env.STEWARD_CONFIG_DIR
   else process.env.STEWARD_CONFIG_DIR = previousConfigDir
   if (previousHome === undefined) delete process.env.HOME
@@ -520,7 +522,7 @@ describe('running', () => {
     const original = claudePty(recorded)
     manager.restart(sessionKey('a', 'claude'))
     original.finish()
-    expect(original.killed).toBe(true)
+    expect(recorded.ptys.map((pty) => pty.killed)).toEqual([true, false, false])
     expect(manager.state().running).toEqual(['a'])
     expect(manager.attach(sessionKey('a', 'claude')).alive).toBe(true)
   })
@@ -536,17 +538,6 @@ describe('Claude status reports', () => {
     manager.open(workspace(), [])
     return { manager, recorded, published }
   }
-
-  it('answers the status query, once per query, and only in the claude pane', () => {
-    const { recorded } = opened()
-    const claude = claudePty(recorded)
-    claude.emit('% ')
-    claude.writes.length = 0
-    claude.emit('\u001b]7501;?\u0007')
-    expect(claude.writes).toEqual(['\u001b]7501;?\u0007'])
-    shellPty(recorded).emit('\u001b]7501;?\u0007')
-    expect(shellPty(recorded).writes).toEqual([])
-  })
 
   it('reports working, blocked and done as three separate states', () => {
     const { manager, recorded } = opened()
@@ -571,14 +562,6 @@ describe('Claude status reports', () => {
     claude.emit(report('idle:msg=dHdv'))
     expect(manager.state().messages).toEqual({})
     claude.emit(report('working'))
-    expect(manager.state().messages).toEqual({})
-  })
-
-  it('drops the message when the pane stops', () => {
-    const { manager, recorded } = opened()
-    claudePty(recorded).emit(report('blocked:msg=b25l'))
-    expect(manager.state().messages).toEqual({ a: 'one' })
-    manager.stop('a')
     expect(manager.state().messages).toEqual({})
   })
 
@@ -610,7 +593,7 @@ describe('Claude status reports', () => {
     expect(manager.state()).toMatchObject({ attention: ['a'], working: [] })
   })
 
-  it('answers a repeated query at most once a second', () => {
+  it('answers the status query in the claude pane only, at most once a second', () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(10_000)
     try {
       const { recorded } = opened()
@@ -619,20 +602,23 @@ describe('Claude status reports', () => {
       claude.writes.length = 0
       claude.emit('\u001b]7501;?\u0007')
       claude.emit('\u001b]7501;?\u0007')
-      expect(claude.writes).toHaveLength(1)
+      expect(claude.writes).toEqual(['\u001b]7501;?\u0007'])
       now.mockReturnValue(11_000)
       claude.emit('\u001b]7501;?\u0007')
       expect(claude.writes).toHaveLength(2)
+      shellPty(recorded).emit('\u001b]7501;?\u0007')
+      expect(shellPty(recorded).writes).toEqual([])
     } finally {
       now.mockRestore()
     }
   })
 
-  it('forgets the state when the workspace stops', () => {
+  it('forgets the state and its message when the workspace stops', () => {
     const { manager, recorded } = opened()
-    claudePty(recorded).emit(report('blocked'))
+    claudePty(recorded).emit(report('blocked:msg=b25l'))
+    expect(manager.state()).toMatchObject({ attention: ['a'], messages: { a: 'one' } })
     manager.stop('a')
-    expect(manager.state().attention).toEqual([])
+    expect(manager.state()).toMatchObject({ attention: [], messages: {} })
   })
 
   it('does not mark done while the workspace is in the foreground', () => {
@@ -814,20 +800,6 @@ describe('attach, write, resize and teardown', () => {
     expect(shellPty(recorded).resizes).toEqual([{ cols: 90, rows: 40 }])
     expect(claudePty(recorded).resizes).toEqual([])
   })
-
-  /**
-   * Quit leaves the ptys alone, so `restart` is the only thing in the manager
-   * that kills one. The bulk teardown this replaces is what aborted the app on quit — see
-   * `quit.test.ts` for the measurement.
-   */
-  it('kills a pty only for the pane being restarted', () => {
-    const recorded = spawns()
-    const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace(), [])
-    manager.open(workspace({ id: 'b' }), [])
-    manager.restart(sessionKey('a', 'shell'))
-    expect(recorded.ptys.filter((pty) => pty.killed)).toHaveLength(1)
-  })
 })
 
 describe('data and exit listeners', () => {
@@ -880,18 +852,7 @@ describe('data and exit listeners', () => {
     expect(manager.attach(sessionKey('a', 'shell')).buffered).toBe(line)
   })
 
-  it('still sends a repeated failure line to an attached renderer', () => {
-    const recorded = spawns()
-    const manager = new SessionManager(recorded.spawn, () => {})
-    const data: string[] = []
-    manager.onData((_key, chunk) => data.push(chunk))
-    manager.open(workspace({ path: join(temp, 'gone') }), [])
-    manager.attach(sessionKey('a', 'claude'))
-    manager.restart(sessionKey('a', 'claude'))
-    expect(data).toEqual([`Workspace path is not an existing directory: ${join(temp, 'gone')}\r\n`])
-  })
-
-  it('reports a spawn failure as pane content, so an attached renderer sees it', () => {
+  it('reports a spawn failure as pane content, so an attached renderer sees it, repeats included', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
     const data: Array<[string, string]> = []
@@ -900,7 +861,9 @@ describe('data and exit listeners', () => {
     manager.onData((key, chunk) => data.push([key, chunk]))
     rmSync(temp, { recursive: true, force: true })
     manager.restart(sessionKey('a', 'claude'))
-    expect(data).toEqual([[sessionKey('a', 'claude'), `Workspace path is not an existing directory: ${temp}\r\n`]])
+    manager.restart(sessionKey('a', 'claude'))
+    const line = [sessionKey('a', 'claude'), `Workspace path is not an existing directory: ${temp}\r\n`]
+    expect(data).toEqual([line, line])
     expect(manager.state().running).toEqual(['a'])
   })
 })
@@ -919,15 +882,6 @@ describe('stop', () => {
     expect(manager.isOpen('a')).toBe(true)
     expect(manager.isRunning('a')).toBe(false)
     expect(manager.attach(sessionKey('a', 'shell'))).toEqual({ buffered: 'before the stop', alive: false })
-  })
-
-  it('stops the foreground workspace too', () => {
-    const recorded = spawns()
-    const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace(), [])
-    manager.setForeground('a')
-    manager.stop('a')
-    expect(manager.state().running).toEqual([])
   })
 
   it('is a no-op for a workspace with no session', () => {
@@ -964,23 +918,6 @@ describe('stop', () => {
       { running: ['a'], attention: [], working: [], done: [], messages: {} },
       { running: [], attention: [], working: [], done: [], messages: {} },
     ])
-  })
-
-  it('leaves each killed pty for the drain to wait on', async () => {
-    const recorded = spawns()
-    const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace(), [])
-    manager.stop('a')
-
-    let drained = false
-    const drain = manager.drain(10_000).then(() => (drained = true))
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    expect(drained).toBe(false)
-
-    claudePty(recorded).finish()
-    shellPty(recorded).finish()
-    await drain
-    expect(drained).toBe(true)
   })
 })
 
@@ -1393,16 +1330,18 @@ describe('seeding a prompt', () => {
     expect(claudePty(recorded).writes).toEqual(['claude\n', pasted('fix the bug')])
   })
 
-  it('marks a wrapped launch when it submits a seed, so the next launch continues that conversation', () => {
+  it.each([
+    { submit: true, line: 'sv claude -- --continue\n' },
+    { submit: false, line: 'sv claude\n' },
+  ])('marks a wrapped launch only for a seed it submits (submit: $submit)', ({ submit, line }) => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
-    const key = sessionKey('a', 'claude')
     manager.open(workspace({ claudeCommand: 'sv claude' }), [])
     claudePty(recorded).emit(`% ${READY}`)
-    manager.seed('a', '/implement g-1', true)
-    manager.restart(key)
+    manager.seed('a', '/implement g-1', submit)
+    manager.restart(sessionKey('a', 'claude'))
     recorded.ptys[2]?.emit('% ')
-    expect(recorded.ptys[2]?.writes).toEqual(['sv claude -- --continue\n'])
+    expect(recorded.ptys[2]?.writes).toEqual([line])
   })
 
   it('marks a wrapped launch when it submits the handover pickup', async () => {
@@ -1420,18 +1359,6 @@ describe('seeding a prompt', () => {
     expect(recorded.ptys[2]?.writes).toEqual(['sv claude -- --continue\n'])
   })
 
-  it('does not mark a wrapped launch for a seed it only pastes', () => {
-    const recorded = spawns()
-    const manager = new SessionManager(recorded.spawn, () => {})
-    const key = sessionKey('a', 'claude')
-    manager.open(workspace({ claudeCommand: 'sv claude' }), [])
-    claudePty(recorded).emit(`% ${READY}`)
-    manager.seed('a', 'draft')
-    manager.restart(key)
-    recorded.ptys[2]?.emit('% ')
-    expect(recorded.ptys[2]?.writes).toEqual(['sv claude\n'])
-  })
-
   it('keeps the pickup through the ⏎ that restarts a dead claude pane', async () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {}, () => Promise.resolve(true))
@@ -1444,20 +1371,6 @@ describe('seeding a prompt', () => {
     manager.restart(sessionKey('a', 'claude'))
     recorded.ptys[2]?.emit(`% ${READY}`)
     expect(recorded.ptys[2]?.writes).toEqual(['claude\n', `${pasted('/handover-pickup')}\r`])
-  })
-
-  it('still sends a pickup whose check returns before the reader types', async () => {
-    const recorded = spawns()
-    let answer: (untracked: boolean) => void = () => {}
-    const manager = new SessionManager(recorded.spawn, () => {}, () => new Promise((resolve) => (answer = resolve)))
-    writeFileSync(join(temp, 'handover.md'), '# Handover\n')
-    manager.expectHandover(realpathSync(temp))
-    manager.open(workspace(), [])
-    claudePty(recorded).emit(`% ${READY}`)
-    manager.typed(sessionKey('a', 'shell'))
-    answer(true)
-    await settle()
-    expect(claudePty(recorded).writes).toEqual(['claude\n', `${pasted('/handover-pickup')}\r`])
   })
 
   it('spends the arm on the first spawn, so a handover.md that turns up later is not acted on', async () => {

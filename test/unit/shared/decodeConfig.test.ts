@@ -11,19 +11,11 @@ describe('jsonPrepass', () => {
     expect(jsonPrepass(input)).toBe(expected)
   })
 
-  it('leaves a comment marker inside a string literal untouched', () => {
-    expect(jsonPrepass('{ "url": "https://example.com" }')).toBe(
-      '{ "url": "https://example.com" }',
-    )
-  })
-
-  it('does not let an escaped quote end a string early', () => {
-    const input = String.raw`{ "name": "say \"hi\" // not a comment" }`
-    expect(jsonPrepass(input)).toBe(input)
-  })
-
-  it('does not strip a comma-then-bracket sequence inside a string', () => {
-    const input = '{ "note": "a, ]" }'
+  it.each([
+    ['a comment marker', '{ "url": "https://example.com" }'],
+    ['an escaped quote before a comment marker', String.raw`{ "name": "say \"hi\" // not a comment" }`],
+    ['a comma before a bracket', '{ "note": "a, ]" }'],
+  ])('leaves %s inside a string literal untouched', (_name, input) => {
     expect(jsonPrepass(input)).toBe(input)
   })
 })

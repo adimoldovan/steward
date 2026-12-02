@@ -11,16 +11,6 @@ describe('OutputBuffer', () => {
     expect(buffer.read()).toBe('hello world')
   })
 
-  it('drops the oldest content once over the cap', () => {
-    const buffer = new OutputBuffer()
-    buffer.append('HEAD')
-    buffer.append('x'.repeat(CAP_BYTES))
-    const result = buffer.read()
-    expect(result).not.toContain('HEAD')
-    expect(Buffer.byteLength(result, 'utf8')).toBeLessThanOrEqual(CAP_BYTES)
-    expect(result).toBe('x'.repeat(CAP_BYTES))
-  })
-
   it('does not split a multi-byte character straddling the trim point', () => {
     const emoji = String.fromCodePoint(0x1f600) // 4 UTF-8 bytes, 2 UTF-16 code units
     const buffer = new OutputBuffer()

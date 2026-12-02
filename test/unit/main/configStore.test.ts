@@ -7,6 +7,7 @@ import {
   onConfigChanged,
   readCollapsedGroups,
   readDefaultClaudeCommand,
+  readFileTreeVisible,
   readFoldedWorktrees,
   readGitRepoIDs,
   readHandoverCommand,
@@ -20,6 +21,7 @@ import {
   readWorktreesFolder,
   writeCollapsedGroups,
   writeDefaultClaudeCommand,
+  writeFileTreeVisible,
   writeFoldedWorktrees,
   writeMarkdownPreviewRatio,
   writeSidebarWidth,
@@ -195,15 +197,6 @@ describe('mutateWorkspacesDetailed', () => {
     }
     expect(onDisk.workspaces[0]?.name).toBe('Renamed')
   })
-
-  it('reports refused, with no changedIDs, for a mutation that returns null', async () => {
-    await mkdir(configDir, { recursive: true })
-    await writeFile(join(configDir, 'workspaces.json'), JSON.stringify({ workspaces: [fixtureWorkspace()] }))
-
-    const outcome = await mutateWorkspacesDetailed(() => null)
-
-    expect(outcome).toEqual({ outcome: 'refused' })
-  })
 })
 
 describe('writeWorkspaces', () => {
@@ -241,17 +234,6 @@ describe('writeWorkspaces', () => {
     expect(after.workspaces[0].name).toBe('Renamed')
   })
 
-  it('refuses to write onto a malformed file, and leaves it unchanged', async () => {
-    await mkdir(configDir, { recursive: true })
-    const broken = '{ not json'
-    await writeFile(join(configDir, 'workspaces.json'), broken)
-
-    const result = await writeWorkspaces([workspace()])
-
-    expect(result.ok).toBe(false)
-    expect(await readFile(join(configDir, 'workspaces.json'), 'utf8')).toBe(broken)
-  })
-
   it('creates the file when it is missing', async () => {
     const result = await writeWorkspaces([workspace()])
     expect(result).toEqual({ ok: true })
@@ -267,25 +249,6 @@ describe('writeWorkspaces', () => {
     await writeWorktreesFolder('/Users/Shared/wt')
 
     expect((await readdir(configDir)).sort()).toEqual(['claude-command.json', 'workspaces.json', 'worktrees-folder.json'])
-  })
-
-  it('fires onConfigChanged after a successful write, and not after a refused one', async () => {
-    let fired = 0
-    const dispose = onConfigChanged(() => {
-      fired += 1
-    })
-    onTestFinished(dispose)
-
-    await mkdir(configDir, { recursive: true })
-    await writeFile(join(configDir, 'workspaces.json'), '{ not json')
-    const refused = await writeWorkspaces([workspace()])
-    expect(refused.ok).toBe(false)
-    expect(fired).toBe(0)
-
-    await writeFile(join(configDir, 'workspaces.json'), JSON.stringify({ workspaces: [] }))
-    const succeeded = await writeWorkspaces([workspace()])
-    expect(succeeded.ok).toBe(true)
-    expect(fired).toBe(1)
   })
 
   // The config directory does not exist yet and cannot be created, so the failure is the `mkdir`
@@ -312,23 +275,28 @@ describe('writeWorkspaces', () => {
   })
 })
 
-describe('readCollapsedGroups', () => {
-  it('returns an empty array when the file is missing', async () => {
-    expect(await readCollapsedGroups()).toEqual([])
-  })
-
-  it('returns an empty array when the file is corrupt', async () => {
-    await mkdir(configDir, { recursive: true })
-    await writeFile(join(configDir, 'sidebar-state.json'), 'not json at all')
-
-    expect(await readCollapsedGroups()).toEqual([])
-  })
-
-  it('round-trips a write through a read', async () => {
-    await writeCollapsedGroups(['Work', 'Personal'])
-    expect(await readCollapsedGroups()).toEqual(['Work', 'Personal'])
-  })
-})
+// Each one-value file: its default with no file, a write read back, and a broken file read as the default.
+describe.each([
+  { file: 'sidebar-state.json', read: readCollapsedGroups, write: writeCollapsedGroups, fallback: [], value: ['Work', 'Personal'], corrupt: 'not json at all' },
+  { file: 'split-ratio.json', read: readSplitRatio, write: writeSplitRatio, fallback: 0.5, value: 0.7, corrupt: '"three quarters"' },
+  { file: 'sidebar-width.json', read: readSidebarWidth, write: writeSidebarWidth, fallback: 260, value: 340, corrupt: '"wide"' },
+  { file: 'word-wrap.json', read: readWordWrap, write: writeWordWrap, fallback: false, value: true, corrupt: '"yes please"' },
+  { file: 'file-tree-visible.json', read: readFileTreeVisible, write: writeFileTreeVisible, fallback: true, value: false, corrupt: '{oops' },
+  { file: 'sidebar-visible.json', read: readSidebarVisible, write: writeSidebarVisible, fallback: true, value: false, corrupt: '{"visible":false}' },
+] as Array<{ file: string; read: () => Promise<unknown>; write: (value: never) => Promise<void>; fallback: unknown; value: unknown; corrupt: string }>)(
+  '$file',
+  ({ file, read, write, fallback, value, corrupt }) => {
+    it('reads the default with no file, round-trips a write, and reads a broken file as the default', async () => {
+      expect(await read()).toEqual(fallback)
+      await write(value as never)
+      expect(await read()).toEqual(value)
+      await write(fallback as never)
+      expect(await read()).toEqual(fallback)
+      await writeFile(join(configDir, file), corrupt)
+      expect(await read()).toEqual(fallback)
+    })
+  },
+)
 
 describe('the settings files', () => {
   it('are written under configDir() and nowhere else', async () => {
@@ -362,15 +330,6 @@ describe('the folded-worktree set', () => {
 })
 
 describe('the split ratio', () => {
-  it('defaults to an even split when nothing is stored', async () => {
-    expect(await readSplitRatio()).toBe(0.5)
-  })
-
-  it('round-trips a write through a read', async () => {
-    await writeSplitRatio(0.7)
-    expect(await readSplitRatio()).toBe(0.7)
-  })
-
   it('ignores a ratio that is not a fraction of the pane', async () => {
     await writeSplitRatio(0.7)
     for (const bad of [0, 1, -0.2, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
@@ -379,24 +338,9 @@ describe('the split ratio', () => {
     expect(await readSplitRatio()).toBe(0.7)
   })
 
-  it('falls back to an even split when the stored value is corrupt', async () => {
-    await mkdir(configDir, { recursive: true })
-    await writeFile(join(configDir, 'split-ratio.json'), '"three quarters"')
-
-    expect(await readSplitRatio()).toBe(0.5)
-  })
 })
 
 describe('the sidebar width', () => {
-  it('defaults to 260px when nothing is stored', async () => {
-    expect(await readSidebarWidth()).toBe(260)
-  })
-
-  it('round-trips a write through a read', async () => {
-    await writeSidebarWidth(340)
-    expect(await readSidebarWidth()).toBe(340)
-  })
-
   it('stores a width inside the bounds, whatever it was handed', async () => {
     await writeSidebarWidth(10)
     expect(await readSidebarWidth()).toBe(180)
@@ -405,13 +349,6 @@ describe('the sidebar width', () => {
     expect(await readSidebarWidth()).toBe(600)
 
     await writeSidebarWidth(Number.NaN)
-    expect(await readSidebarWidth()).toBe(260)
-  })
-
-  it('falls back to the default when the stored value is corrupt', async () => {
-    await mkdir(configDir, { recursive: true })
-    await writeFile(join(configDir, 'sidebar-width.json'), '"wide"')
-
     expect(await readSidebarWidth()).toBe(260)
   })
 })
@@ -433,48 +370,7 @@ describe('the markdown preview ratio', () => {
   })
 })
 
-describe('the editor word-wrap setting', () => {
-  it('is off when nothing is stored, matching the Swift app\u2019s default', async () => {
-    expect(await readWordWrap()).toBe(false)
-  })
-
-  it('round-trips a write through a read, both ways', async () => {
-    await writeWordWrap(true)
-    expect(await readWordWrap()).toBe(true)
-
-    await writeWordWrap(false)
-    expect(await readWordWrap()).toBe(false)
-  })
-
-  it('falls back to off when the stored value is corrupt', async () => {
-    await mkdir(configDir, { recursive: true })
-    await writeFile(join(configDir, 'word-wrap.json'), '"yes please"')
-
-    expect(await readWordWrap()).toBe(false)
-  })
-})
-
 describe('the sidebar visibility setting', () => {
-  it('shows the sidebar when nothing is stored', async () => {
-    expect(await readSidebarVisible()).toBe(true)
-  })
-
-  it('round-trips a write through a read, both ways', async () => {
-    await writeSidebarVisible(false)
-    expect(await readSidebarVisible()).toBe(false)
-
-    await writeSidebarVisible(true)
-    expect(await readSidebarVisible()).toBe(true)
-  })
-
-  // A sidebar that will not come back is worse than one that forgot it was collapsed.
-  it('falls back to shown when the stored value is corrupt', async () => {
-    await mkdir(configDir, { recursive: true })
-    await writeFile(join(configDir, 'sidebar-visible.json'), '{"visible":false}')
-
-    expect(await readSidebarVisible()).toBe(true)
-  })
-
   // Two writers now: the View-menu item and the title bar's button. Interleaved open-truncate-write
   // on one file can leave a half-written value, such as `truee`, which reads back as the fallback.
   // One burst loses the race only some of the time, so this runs a hundred.

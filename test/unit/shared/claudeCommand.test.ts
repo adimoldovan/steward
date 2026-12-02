@@ -11,112 +11,36 @@ function resolution(overrides: Partial<Resolution> = {}): Resolution {
   }
 }
 
+const stored = resolution({ hasStoredSession: true })
+const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
+const pinned = "STEWARD_SPACE_ID='wt1' claude --settings '/cfg/hook.json'"
+
 // StewardTests/ClaudeSessionStoreTests.swift:142,158,173,189
 describe('resolveClaudeCommand', () => {
-  it('returns bare claude when there is no stored session and no space', () => {
-    expect(resolveClaudeCommand('claude', null, resolution({ hasStoredSession: false }))).toBe('claude')
-  })
-
-  it('appends --continue when a stored session exists and there is no space', () => {
-    expect(resolveClaudeCommand('claude', null, resolution({ hasStoredSession: true }))).toBe(
-      'claude --continue',
-    )
-  })
-
-  it('passes --continue through a wrapper, after the separator it forwards flags with', () => {
-    expect(resolveClaudeCommand('sv claude', null, resolution({ hasStoredSession: true }))).toBe(
-      'sv claude -- --continue',
-    )
-  })
-
-  it('reuses a separator the wrapped command already has', () => {
-    expect(
-      resolveClaudeCommand('sv claude -- --model opus', null, resolution({ hasStoredSession: true })),
-    ).toBe('sv claude -- --model opus --continue')
-  })
-
-  it("reads a flag before the claude token as the wrapper's own, not as a resume flag", () => {
-    // `-r` is `sv --rebuild`. Read as `--resume`, it would leave that workspace never continuing.
-    expect(resolveClaudeCommand('sv -r claude', null, resolution({ hasStoredSession: true }))).toBe(
-      'sv -r claude -- --continue',
-    )
-  })
-
-  it('leaves a wrapped command alone when nothing has been launched yet', () => {
-    expect(resolveClaudeCommand('sv claude', null, resolution({ hasStoredSession: false }))).toBe('sv claude')
-  })
-
-  it('leaves a wrapped command alone in a shared folder, which it cannot pin', () => {
-    expect(
-      resolveClaudeCommand('sv claude', null, resolution({ hasStoredSession: true, sharedCwd: true })),
-    ).toBe('sv claude')
-  })
-
-  it('reads a leading assignment as the environment of claude itself, not as a wrapper', () => {
-    expect(resolveClaudeCommand('FOO=1 claude', null, resolution({ hasStoredSession: true }))).toBe(
-      'FOO=1 claude --continue',
-    )
-  })
-
-  it('returns a wrapped command that already resumes verbatim', () => {
-    expect(
-      resolveClaudeCommand('sv claude -- --continue', null, resolution({ hasStoredSession: true })),
-    ).toBe('sv claude -- --continue')
-  })
-
-  it('returns a command that names no claude at all verbatim', () => {
-    expect(resolveClaudeCommand('sv shell', null, resolution({ hasStoredSession: true }))).toBe('sv shell')
-  })
-
-  it('resumes the pinned id when its transcript exists', () => {
-    const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
-    expect(resolveClaudeCommand('claude', space, resolution({ hasTranscript: true }))).toBe(
-      "STEWARD_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --resume '<uuid>'",
-    )
-  })
-
-  it('starts the pinned id when its transcript is absent', () => {
-    const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
-    expect(resolveClaudeCommand('claude', space, resolution({ hasTranscript: false }))).toBe(
-      "STEWARD_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --session-id '<uuid>'",
-    )
-  })
-
-  it('starts a fresh session when the space has no pinned id', () => {
-    const space = { id: 'wt1', liveSessionID: null, settingsPath: '/cfg/hook.json' }
-    expect(resolveClaudeCommand('claude', space, resolution({ freshSessionID: '<fresh>' }))).toBe(
-      "STEWARD_SPACE_ID='wt1' claude --settings '/cfg/hook.json' --session-id '<fresh>'",
-    )
-  })
-
-  it('omits --settings when the hook install failed', () => {
-    const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: null }
-    expect(resolveClaudeCommand('claude', space, resolution({ hasTranscript: true }))).toBe(
-      "STEWARD_SPACE_ID='wt1' claude --resume '<uuid>'",
-    )
-  })
-
-  it('never pins a wrapped command, whatever the space holds', () => {
-    const base = 'mise exec -- claude'
-    const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
-    expect(resolveClaudeCommand(base, space, resolution({ hasTranscript: true }))).toBe(base)
-    // The separator it already carries is where the continue goes.
-    expect(resolveClaudeCommand(base, null, resolution({ hasStoredSession: true }))).toBe(
-      'mise exec -- claude --continue',
-    )
-  })
-
-  it('finds no claude token inside a quoted script, and so leaves a remote line alone', () => {
-    const base = 'orb -m dev-vm sh -c \'exec claude\''
-    const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
-    expect(resolveClaudeCommand(base, space, resolution({ hasTranscript: true }))).toBe(base)
-  })
-
-  it('leaves a command already carrying any resume/continue flag alone, even for a space', () => {
-    const space = { id: 'wt1', liveSessionID: '<uuid>', settingsPath: '/cfg/hook.json' }
-    for (const base of ['claude --continue', 'claude -c', 'claude --resume', 'claude -r', 'claude --session-id x']) {
-      expect(resolveClaudeCommand(base, space, resolution({ hasTranscript: true }))).toBe(base)
-    }
+  it.each<[string, string, Parameters<typeof resolveClaudeCommand>[1], Resolution, string]>([
+    ['bare claude with no stored session and no space', 'claude', null, resolution(), 'claude'],
+    ['--continue for a stored session and no space', 'claude', null, stored, 'claude --continue'],
+    ['--continue through a wrapper, after the separator it forwards flags with', 'sv claude', null, stored, 'sv claude -- --continue'],
+    ['--continue after a separator the wrapped command already has', 'sv claude -- --model opus', null, stored, 'sv claude -- --model opus --continue'],
+    // `-r` is `sv --rebuild`. Read as `--resume`, that workspace would never continue.
+    ["--continue past a flag before the claude token, which is the wrapper's own", 'sv -r claude', null, stored, 'sv -r claude -- --continue'],
+    ['a wrapped command alone when nothing has been launched yet', 'sv claude', null, resolution(), 'sv claude'],
+    ['a wrapped command alone in a shared folder, which it cannot pin', 'sv claude', null, resolution({ hasStoredSession: true, sharedCwd: true }), 'sv claude'],
+    ['a leading assignment as the environment of claude itself, not a wrapper', 'FOO=1 claude', null, stored, 'FOO=1 claude --continue'],
+    ['a wrapped command that already resumes as it is', 'sv claude -- --continue', null, stored, 'sv claude -- --continue'],
+    ['a command that names no claude at all as it is', 'sv shell', null, stored, 'sv shell'],
+    ['the pinned id resumed when its transcript exists', 'claude', space, resolution({ hasTranscript: true }), `${pinned} --resume '<uuid>'`],
+    ['the pinned id started when its transcript is absent', 'claude', space, resolution(), `${pinned} --session-id '<uuid>'`],
+    ['a fresh session when the space has no pinned id', 'claude', { ...space, liveSessionID: null }, resolution({ freshSessionID: '<fresh>' }), `${pinned} --session-id '<fresh>'`],
+    ['no --settings when the hook install failed', 'claude', { ...space, settingsPath: null }, resolution({ hasTranscript: true }), "STEWARD_SPACE_ID='wt1' claude --resume '<uuid>'"],
+    ['a wrapped command unpinned, whatever the space holds', 'mise exec -- claude', space, resolution({ hasTranscript: true }), 'mise exec -- claude'],
+    ['--continue after the separator a wrapped command carries', 'mise exec -- claude', null, stored, 'mise exec -- claude --continue'],
+    ['a remote line alone, finding no claude token inside its quoted script', "orb -m dev-vm sh -c 'exec claude'", space, resolution({ hasTranscript: true }), "orb -m dev-vm sh -c 'exec claude'"],
+    ...['claude --continue', 'claude -c', 'claude --resume', 'claude -r', 'claude --session-id x'].map(
+      (base): [string, string, typeof space, Resolution, string] => [`${base} alone, even for a space`, base, space, resolution({ hasTranscript: true }), base],
+    ),
+  ])('gives %s', (_name, base, given, facts, expected) => {
+    expect(resolveClaudeCommand(base, given, facts)).toBe(expected)
   })
 })
 

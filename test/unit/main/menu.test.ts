@@ -127,11 +127,17 @@ describe('menuTemplate', () => {
 
   // Replacing the default menu is what removes ⌘C, ⌘V and ⌘Q from the whole app. A terminal you
   // cannot copy out of is not usable, so the standard roles are a contract, not decoration.
-  it('keeps the standard Edit roles', () => {
-    const roles = rolesOf(submenuOf(menuTemplate(vi.fn()), 'Edit'))
-    for (const role of ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll']) {
-      expect(roles).toContain(role)
-    }
+  // Devtools is the View one that bites: Steward runs unpackaged in dev, with no other route to it.
+  it('keeps the standard Edit and View roles, but not reload', () => {
+    const template = menuTemplate(vi.fn())
+    expect(rolesOf(submenuOf(template, 'Edit'))).toEqual(
+      expect.arrayContaining(['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll']),
+    )
+    expect(rolesOf(submenuOf(template, 'View'))).toEqual(
+      expect.arrayContaining(['toggleDevTools', 'togglefullscreen', 'resetZoom', 'zoomIn', 'zoomOut']),
+    )
+    // Cmd-R would throw both xterm views away.
+    expect(rolesOf(flatten(template))).not.toContain('reload')
   })
 
   // No key equivalent, never disabled; main runs it through the quit guard.
@@ -158,21 +164,17 @@ describe('menuTemplate', () => {
     expect(file.filter((item) => item.accelerator === 'Cmd+W').map((item) => item.label)).toEqual(['Close Tab'])
   })
 
-  // The default View menu went with the default menu. Devtools is the one that bites: Steward runs
-  // unpackaged in dev, and there would be no keyboard route to the inspector.
-  it('keeps the standard View roles, but not reload', () => {
-    const roles = rolesOf(submenuOf(menuTemplate(vi.fn()), 'View'))
-    for (const role of ['toggleDevTools', 'togglefullscreen', 'resetZoom', 'zoomIn', 'zoomOut']) {
-      expect(roles).toContain(role)
-    }
-    // Cmd-R would throw both xterm views away.
-    expect(rolesOf(flatten(menuTemplate(vi.fn())))).not.toContain('reload')
-  })
-
   // Both toggles are checkboxes, so the menu shows what the app is currently doing. Electron flips
   // `checked` before the handler runs, which is why the new value can be read off the item rather
   // than tracked beside it.
   it('starts the View toggles at the persisted settings and reports the flipped value', () => {
+    const defaults = submenuOf(menuTemplate(vi.fn()), 'View')
+    expect(['Show Sidebar', 'Show File Tree', 'Word Wrap'].map((label) => defaults.find((item) => item.label === label)?.checked)).toEqual([
+      true,
+      true,
+      false,
+    ])
+
     const send = vi.fn<(channel: MenuChannel, clickedIn: BaseWindow | undefined, checked: boolean) => void>()
     const view = submenuOf(menuTemplate(send, { sidebarVisible: true, fileTreeVisible: false, wordWrap: true }), 'View')
 
@@ -209,12 +211,5 @@ describe('menuTemplate', () => {
 
     invoke(item!)
     expect(send).toHaveBeenCalledWith(channel, undefined, false)
-  })
-
-  it('shows the sidebar and the left column, and wraps nothing, when nothing has been persisted yet', () => {
-    const view = submenuOf(menuTemplate(vi.fn()), 'View')
-    expect(view.find((item) => item.label === 'Show Sidebar')?.checked).toBe(true)
-    expect(view.find((item) => item.label === 'Show File Tree')?.checked).toBe(true)
-    expect(view.find((item) => item.label === 'Word Wrap')?.checked).toBe(false)
   })
 })

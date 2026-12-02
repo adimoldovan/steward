@@ -38,11 +38,13 @@ afterEach(() => {
 describe('the login shell it spawns', () => {
   // MUTATION: `-l` without `-i` passes a naive "is it a login shell?" check and still can't find a
   // `gh` defined only as a `.zshrc` alias, which is the whole reason for the interactive flag
-  // (f-227). The order is pinned too: `-c` must be last, and its operand is one whole string.
-  it('runs the command line through $SHELL with -l -i -c, in that order, in cwd', async () => {
+  // (f-227). The order is pinned too: `-c` must be last, and its operand is the line exactly as
+  // given — quoting or re-splitting it would break a remote prefix's `<remote> sh -c '<script>'`.
+  it('runs the line as given through $SHELL with -l -i -c, in that order, in cwd', async () => {
     const { spawn, calls, children } = fakeSpawn()
+    const line = "orb -m dev-vm sh -c 'cd '\\''/srv/app'\\'' && exec gh pr list --head '\\''fix/a'\\'''"
 
-    const result = runCli('gh issue list', CWD, { spawn })
+    const result = runCli(line, CWD, { spawn })
     await settle()
     children[0]!.emit('close', 0)
     await result
@@ -50,7 +52,7 @@ describe('the login shell it spawns', () => {
     expect(calls).toEqual([
       {
         file: process.env.SHELL ?? '/bin/zsh',
-        args: ['-l', '-i', '-c', 'gh issue list'],
+        args: ['-l', '-i', '-c', line],
         options: { cwd: CWD, stdio: ['ignore', 'pipe', 'pipe'] },
       },
     ])
@@ -70,36 +72,9 @@ describe('the login shell it spawns', () => {
       if (shell !== undefined) process.env.SHELL = shell
     }
   })
-
-  // MUTATION: quoting or re-splitting the line here would break the remote prefix, whose whole
-  // point is that `<remote> sh -c '<script>'` reaches the shell as written.
-  it('spawns the line exactly as given, adding no quoting of its own', async () => {
-    const { spawn, calls, children } = fakeSpawn()
-    const line = "orb -m dev-vm sh -c 'cd '\\''/srv/app'\\'' && exec gh pr list --head '\\''fix/a'\\'''"
-
-    const result = runCli(line, CWD, { spawn })
-    await settle()
-    children[0]!.emit('close', 0)
-    await result
-
-    expect(calls[0]!.args[3]).toBe(line)
-  })
 })
 
 describe('the result it returns', () => {
-  it('keeps stdout and stderr apart and passes the exit status through', async () => {
-    const { spawn, children } = fakeSpawn()
-
-    const result = runCli('gh pr list', CWD, { spawn })
-    await settle()
-    const child = children[0]!
-    child.stdout.emit('data', Buffer.from('[{"number":1}]'))
-    child.stderr.emit('data', Buffer.from('a warning\n'))
-    child.emit('close', 3)
-
-    expect(await result).toEqual({ status: 3, stdout: '[{"number":1}]', stderr: 'a warning\n', timedOut: false })
-  })
-
   it('strips the escape sequences a .zshrc shell integration writes before the answer', async () => {
     const { spawn, children } = fakeSpawn()
 
@@ -134,7 +109,7 @@ describe('the result it returns', () => {
 
   // MUTATION: reading one stream to completion before the other deadlocks a command that floods
   // both past the pipe buffer. Interleaving the chunks here is what a flooding command looks like.
-  it('drains both streams as they arrive, interleaved', async () => {
+  it('drains both streams apart as they arrive, interleaved, and passes the exit status through', async () => {
     const { spawn, children } = fakeSpawn()
 
     const result = runCli('gh pr list', CWD, { spawn })
@@ -144,11 +119,9 @@ describe('the result it returns', () => {
     child.stderr.emit('data', Buffer.from('err1'))
     child.stdout.emit('data', Buffer.from('out2'))
     child.stderr.emit('data', Buffer.from('err2'))
-    child.emit('close', 0)
+    child.emit('close', 3)
 
-    const run = await result
-    expect(run.stdout).toBe('out1out2')
-    expect(run.stderr).toBe('err1err2')
+    expect(await result).toEqual({ status: 3, stdout: 'out1out2', stderr: 'err1err2', timedOut: false })
   })
 
   // MUTATION: collapsing the two no-exit-code cases into one loses the distinction every caller

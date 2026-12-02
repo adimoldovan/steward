@@ -131,7 +131,7 @@ describe('the shared guard gate', () => {
 })
 
 describe('QuitGuard, during the drain', () => {
-  it('asks nothing for a second quit while the approved one drains', async () => {
+  it('quits only once the drain has finished, and asks nothing for a second quit meanwhile', async () => {
     const log: string[] = []
     let finishDrain: () => void = () => {}
     const quitGuard = new QuitGuard({
@@ -145,6 +145,7 @@ describe('QuitGuard, during the drain', () => {
     const repeat = event()
     quitGuard.onBeforeQuit(repeat)
     expect(repeat.prevented).toBe(1)
+    expect(log).toEqual(['confirm:quit'])
     finishDrain()
     await flush()
     expect(log).toEqual(['confirm:quit', 'quit'])
@@ -324,7 +325,8 @@ describe('RendererRequests', () => {
     }
     const listening = () => [...gone.values()].flat().length
     const reply = (sender: unknown, id: unknown, value: unknown) => listeners.get('lifecycle:reply')?.({ sender }, id, value)
-    return { requests: new RendererRequests(ipc), contents, sent, gone, listening, reply }
+    const ready = (sender: unknown) => listeners.get('lifecycle:ready')?.({ sender })
+    return { requests: new RendererRequests(ipc), contents, sent, gone, listening, reply, ready }
   }
 
   it('resolves with the reply that carries its id, from the window it asked', async () => {
@@ -348,15 +350,28 @@ describe('RendererRequests', () => {
     w.reply(w.contents, w.sent[0]![1], ['late'])
   })
 
-  it('resolves null when the window goes away first, and at once for one already gone', async () => {
+  // A renderer process that goes away does not destroy its webContents, so both events end it.
+  it.each(['destroyed', 'render-process-gone'])('resolves null when the window raises %s first', async (name) => {
     const w = wiring()
     const pending = w.requests.request(w.contents, 'lifecycle:saveDocuments', [], null)
-    w.gone.get('destroyed')![0]!()
+    w.gone.get(name)![0]!()
     expect(await pending).toBeNull()
     expect(w.listening()).toBe(0)
+  })
 
+  it('resolves null at once for a window already gone', async () => {
+    const w = wiring()
     const gone = { ...w.contents, isDestroyed: () => true }
     expect(await w.requests.request(gone, 'lifecycle:saveDocuments', [], null)).toBeNull()
+  })
+
+  it('knows a renderer only once it said it is ready', () => {
+    const w = wiring()
+    expect(w.requests.isReady(w.contents)).toBe(false)
+    w.ready({})
+    expect(w.requests.isReady(w.contents)).toBe(false)
+    w.ready(w.contents)
+    expect(w.requests.isReady(w.contents)).toBe(true)
   })
 })
 
@@ -382,39 +397,6 @@ describe('the renderer’s answers', () => {
     expect(asSaveResult({ cancelled: 'no', failed: [] })).toBeNull()
     expect(asSaveResult({ cancelled: false, failed: [{ name: 'a' }] })).toBeNull()
     expect(asSaveResult(null)).toBeNull()
-  })
-})
-
-describe('RendererRequests, M1 and M2', () => {
-  type Listener = (event: { sender: unknown }, ...args: unknown[]) => void
-
-  function wiring() {
-    const listeners = new Map<string, Listener>()
-    const gone = new Map<string, () => void>()
-    const contents = {
-      isDestroyed: () => false,
-      send: () => {},
-      once: (name: 'destroyed' | 'render-process-gone', listener: () => void) => void gone.set(name, listener),
-      removeListener: () => {},
-    }
-    const requests = new RendererRequests({ on: (channel: string, listener: Listener) => void listeners.set(channel, listener) })
-    return { requests, contents, gone, ready: (sender: unknown) => listeners.get('lifecycle:ready')?.({ sender }) }
-  }
-
-  it('ends a pending request when the renderer process goes away, which does not destroy the webContents', async () => {
-    const w = wiring()
-    const pending = w.requests.request(w.contents, 'lifecycle:saveDocuments', [], null)
-    w.gone.get('render-process-gone')!()
-    expect(await pending).toBeNull()
-  })
-
-  it('knows a renderer only once it said it is ready', () => {
-    const w = wiring()
-    expect(w.requests.isReady(w.contents)).toBe(false)
-    w.ready({})
-    expect(w.requests.isReady(w.contents)).toBe(false)
-    w.ready(w.contents)
-    expect(w.requests.isReady(w.contents)).toBe(true)
   })
 })
 

@@ -50,23 +50,14 @@ function pickSettings(w: Workspace): Settings {
 }
 
 describe('resolvedGroup', () => {
-  it.each([
+  it.each<[string, string | null, string | null]>([
     ['trims surrounding whitespace', ' Work ', 'Work'],
     ['collapses a blank or whitespace-only group to null', '   ', null],
     ['returns null for an absent group', null, null],
-    ['flattens interior newlines to spaces', 'Work\nStuff', 'Work Stuff'],
+    // Every line break Swift treats as a newline, not only \r\n, \r and \n.
+    ...['\n', '\v', '\f', '\u0085', '\u2028', '\u2029'].map((lineBreak): [string, string, string] => [`flattens ${JSON.stringify(lineBreak)} to a space`, `Work${lineBreak}Stuff`, 'Work Stuff']),
   ])('%s', (_name, group, expected) => {
     expect(resolvedGroup(workspace({ id: 'a', group }))).toBe(expected)
-  })
-
-  // Match every character Unicode treats as a line
-  // break (vertical tab, form feed, NEL, line/paragraph separator), not just \r\n/\r/\n.
-  it('flattens the wider set of Unicode line breaks Swift treats as newlines', () => {
-    const lineBreaks = ['\v', '\f', '\u0085', '\u2028', '\u2029']
-    for (const lineBreak of lineBreaks) {
-      const group = 'Work' + lineBreak + 'Stuff'
-      expect(resolvedGroup(workspace({ id: 'a', group }))).toBe('Work Stuff')
-    }
   })
 })
 
@@ -227,36 +218,33 @@ describe('autoPullsOnActivate', () => {
   })
 })
 
-describe('isGitBackedWorktree', () => {
-  // Unlike isLiveGitWorktree, an archived git worktree still counts — the archive/delete paths
-  // need this true exactly while a worktree is archived, since that's when they run.
+// The archived row is the asymmetry: the archive and delete paths run while a worktree is
+// archived, so it is still git-backed, but the detectors must stop polling it.
+describe('isGitBackedWorktree and isLiveGitWorktree', () => {
   it.each([
-    ['false for a top-level workspace', workspace({ id: 'a' }), false],
-    ['false for a plain worktree', workspace({ id: 'a1', parentID: 'a', plainWorktree: true }), false],
-    ['true for an archived git worktree', workspace({ id: 'a1', parentID: 'a', archivedAt: 100 }), true],
-  ])('is %s', (_name, candidate, expected) => {
-    expect(isGitBackedWorktree(candidate)).toBe(expected)
+    ['a top-level workspace', workspace({ id: 'a' }), false, false],
+    ['a plain worktree', workspace({ id: 'a1', parentID: 'a', plainWorktree: true }), false, false],
+    ['an archived git worktree', workspace({ id: 'a1', parentID: 'a', archivedAt: 100 }), true, false],
+    ['a live git worktree', workspace({ id: 'a1', parentID: 'a' }), true, true],
+  ])('read %s as git-backed %s and live %s', (_name, candidate, backed, live) => {
+    expect([isGitBackedWorktree(candidate), isLiveGitWorktree(candidate)]).toEqual([backed, live])
   })
 })
 
-describe('isLiveGitWorktree', () => {
-  // The asymmetry with isGitBackedWorktree, deliberately: the detectors must stop polling an
-  // archived worktree even though it is still git-backed.
-  it.each([
-    ['false for a top-level workspace', workspace({ id: 'a' }), false],
-    ['false for a plain worktree', workspace({ id: 'a1', parentID: 'a', plainWorktree: true }), false],
-    ['false for an archived git worktree, unlike isGitBackedWorktree', workspace({ id: 'a1', parentID: 'a', archivedAt: 100 }), false],
-    ['true for a live (non-archived) git worktree', workspace({ id: 'a1', parentID: 'a' }), true],
-  ])('is %s', (_name, candidate, expected) => {
-    expect(isLiveGitWorktree(candidate)).toBe(expected)
+describe.each([
+  ['forWorktree', (parent: Workspace) => forWorktree('id-1', 'fix', '/x', '/Users/me', parent)],
+  ['forPlainWorktree', (parent: Workspace) => forPlainWorktree('id-1', 'fix', parent)],
+])('%s', (_name, build) => {
+  it("does not copy the parent's group, archive date, work status or parked flag", () => {
+    const w = build(workspace({ id: 'repo-id', group: 'Work', archivedAt: 1, workStatus: 'waitingForCI', parked: true }))
+    expect([w.group, w.archivedAt, w.workStatus, w.parked]).toEqual([null, null, null, false])
   })
-})
 
-describe('a worktree of a parked parent', () => {
-  it('starts unparked, from either builder', () => {
-    const parent = workspace({ id: 'repo-id', parked: true })
-    expect(forWorktree('id-1', 'fix', '/x', '/Users/me', parent).parked).toBe(false)
-    expect(forPlainWorktree('id-2', 'fix', parent).parked).toBe(false)
+  // MUTATION: `commands ?? []` anywhere on this path would flatten a null list into [] — both
+  // decode back to no buttons, but they are different on disk.
+  it('copies the commands list verbatim, null vs [] preserved', () => {
+    expect(build(workspace({ id: 'repo-id', commands: null })).commands).toBeNull()
+    expect(build(workspace({ id: 'repo-id', commands: [] })).commands).toEqual([])
   })
 })
 
@@ -272,22 +260,9 @@ describe('forWorktree', () => {
     expect(w.plainWorktree).toBe(false)
   })
 
-  // MUTATION: `commands ?? []` anywhere on this path would flatten a null list into [] — both
-  // decode back to no buttons, but they are different on disk.
-  it('copies the commands list verbatim, null vs [] preserved', () => {
-    expect(forWorktree('id-1', 'fix-bug', '/x', home, workspace({ id: 'repo-id', commands: null })).commands).toBeNull()
-    expect(forWorktree('id-1', 'fix-bug', '/x', home, workspace({ id: 'repo-id', commands: [] })).commands).toEqual([])
-  })
-
   it("copies every one of the parent's settings verbatim", () => {
     const w = forWorktree('id-1', 'fix-bug', '/x', home, workspace({ id: 'repo-id', ...EVERY_SETTING }))
     expect(pickSettings(w)).toEqual(EVERY_SETTING)
-  })
-
-  it("does not copy the parent's group, archive date or work status", () => {
-    const parent = workspace({ id: 'repo-id', group: 'Work', archivedAt: 1, workStatus: 'waitingForCI' })
-    const w = forWorktree('id-1', 'fix-bug', '/x', home, parent)
-    expect([w.group, w.archivedAt, w.workStatus]).toEqual([null, null, null])
   })
 })
 
@@ -326,17 +301,6 @@ describe('forPlainWorktree', () => {
     expect(w.plainWorktree).toBe(true)
     expect(w.parentID).toBe('parent-id')
     expect(pickSettings(w)).toEqual({ ...EVERY_SETTING, remoteCommand: null })
-  })
-
-  it("does not copy the parent's group, archive date or work status", () => {
-    const parent = workspace({ id: 'parent-id', group: 'Work', archivedAt: 1, workStatus: 'waitingForCI' })
-    const w = forPlainWorktree('id-1', 'second', parent)
-    expect([w.group, w.archivedAt, w.workStatus]).toEqual([null, null, null])
-  })
-
-  it('copies commands verbatim, null vs [] preserved', () => {
-    expect(forPlainWorktree('id-1', 'second', workspace({ id: 'parent-id', commands: null })).commands).toBeNull()
-    expect(forPlainWorktree('id-1', 'second', workspace({ id: 'parent-id', commands: [] })).commands).toEqual([])
   })
 })
 

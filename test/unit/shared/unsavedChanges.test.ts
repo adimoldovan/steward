@@ -49,23 +49,16 @@ describe('saveAll', () => {
     expect(target.written).toEqual([])
   })
 
-  it('force-writes on Overwrite and goes on', async () => {
+  it.each([
+    ['overwrite', ['a.md']],
+    ['keepDisk', []],
+  ] as const)('on %s, force-writes only what it says to, and goes on', async (choice, forced) => {
     const target = disk({ conflicts: ['a.md'] })
-    expect(await saveAll([doc('a.md'), doc('b.md')], target.save, answer('overwrite').resolve)).toEqual({
+    expect(await saveAll([doc('a.md'), doc('b.md')], target.save, answer(choice).resolve)).toEqual({
       cancelled: false,
       failed: [],
     })
-    expect(target.forced).toEqual(['a.md'])
-    expect(target.written).toEqual(['b.md'])
-  })
-
-  it('leaves the disk alone on Keep Disk Version and goes on', async () => {
-    const target = disk({ conflicts: ['a.md'] })
-    expect(await saveAll([doc('a.md'), doc('b.md')], target.save, answer('keepDisk').resolve)).toEqual({
-      cancelled: false,
-      failed: [],
-    })
-    expect(target.forced).toEqual([])
+    expect(target.forced).toEqual(forced)
     expect(target.written).toEqual(['b.md'])
   })
 

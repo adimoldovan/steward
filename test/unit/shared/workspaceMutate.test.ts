@@ -8,175 +8,64 @@ import {
 import { workspace } from '../helpers/workspace.ts'
 import { idsToRemove } from '../../../src/shared/workspaceMutations.ts'
 
-describe('validateMutation — remove', () => {
-  // `workspaces:remove` holds the gate, checks the cascade's buffers and asks. A remove
-  // that arrived over `workspaces:mutate` would take all three away, so the payload is refused.
-  it('refuses a remove op, whatever its ids', () => {
-    expect(validateMutation({ op: 'remove', ids: ['a'] })).toBeNull()
-    expect(validateMutation({ op: 'remove', ids: [] })).toBeNull()
-  })
-})
+const SETTINGS = {
+  claudeCommand: 'claude',
+  remoteCommand: null,
+  ghCommand: 'ghe',
+  browserURL: 'http://localhost:3000',
+  archiveCommand: 'stop',
+  autoPullOnActivate: true,
+  issuesEnabled: false,
+  issueSource: 'fizzy',
+  fizzyBoardID: 'b1',
+  pullRequestsFilter: 'noPullRequests',
+}
+const settings = (overrides: Record<string, unknown>): unknown => ({ op: 'setWorkspaceSettings', id: 'a', settings: { ...SETTINGS, ...overrides } })
+const command = { name: 'Build', command: 'npm run build', shortcut: null }
 
-describe('validateMutation — setWorkStatus', () => {
-  it('accepts a valid payload', () => {
-    expect(validateMutation({ op: 'setWorkStatus', id: 'a', status: 'waitingForCI' })).toEqual({
-      op: 'setWorkStatus',
-      id: 'a',
-      status: 'waitingForCI',
-    })
-  })
-
-  it('accepts a null status (clear)', () => {
-    expect(validateMutation({ op: 'setWorkStatus', id: 'a', status: null })).toEqual({
-      op: 'setWorkStatus',
-      id: 'a',
-      status: null,
-    })
-  })
-
-  it('rejects an unrecognized status token', () => {
-    expect(validateMutation({ op: 'setWorkStatus', id: 'a', status: 'in-progress' })).toBeNull()
-  })
-
-  it('rejects a missing id', () => {
-    expect(validateMutation({ op: 'setWorkStatus', status: 'waitingForCI' })).toBeNull()
-  })
-})
-
-describe('validateMutation — setParked', () => {
-  it('accepts a valid payload', () => {
-    expect(validateMutation({ op: 'setParked', id: 'a', parked: true })).toEqual({ op: 'setParked', id: 'a', parked: true })
-  })
-
-  it('rejects a non-boolean parked', () => {
-    expect(validateMutation({ op: 'setParked', id: 'a', parked: 'yes' })).toBeNull()
-  })
-
-  it('rejects a missing id', () => {
-    expect(validateMutation({ op: 'setParked', parked: true })).toBeNull()
-  })
-})
-
-describe('validateMutation — setCommands', () => {
+describe('validateMutation', () => {
   it.each([
-    ['a valid payload, shortcut included', [{ name: 'Build', command: 'npm run build', shortcut: 'cmd+shift+b' }]],
-    ['a null shortcut', [{ name: 'Build', command: 'npm run build', shortcut: null }]],
-    ['an empty array', []],
-  ])('accepts %s', (_name, commands) => {
-    const payload = { op: 'setCommands', id: 'a', commands }
+    { op: 'setWorkStatus', id: 'a', status: 'waitingForCI' },
+    { op: 'setWorkStatus', id: 'a', status: null },
+    { op: 'setParked', id: 'a', parked: true },
+    { op: 'setCommands', id: 'a', commands: [{ ...command, shortcut: 'cmd+shift+b' }] },
+    { op: 'setCommands', id: 'a', commands: [command] },
+    { op: 'setCommands', id: 'a', commands: [] },
+    { op: 'setWorkspaceSettings', id: 'a', settings: SETTINGS },
+    settings({ browserURL: null, ghCommand: null, archiveCommand: null, fizzyBoardID: null }),
+    settings({ browserURL: '  ' }),
+  ])('accepts %j as it is', (payload) => {
     expect(validateMutation(payload)).toEqual(payload)
   })
 
+  // `workspaces:remove` holds the gate, checks the cascade's buffers and asks. A remove that
+  // arrived over `workspaces:mutate` would take all three away, so the payload is refused.
   it.each([
-    ['a commands entry missing a required string field', [{ name: 'Build', shortcut: null }]],
-    ['a commands entry with a non-string, non-null shortcut', [{ name: 'Build', command: 'npm run build', shortcut: 7 }]],
-    ['a commands entry missing the shortcut key entirely', [{ name: 'Build', command: 'npm run build' }]],
-    ['commands that is not an array', 'nope'],
-  ])('rejects %s', (_name, commands) => {
-    expect(validateMutation({ op: 'setCommands', id: 'a', commands })).toBeNull()
-  })
-})
-
-describe('validateMutation — setWorkspaceSettings', () => {
-  it('accepts a valid payload', () => {
-    const payload = {
-      op: 'setWorkspaceSettings',
-      id: 'a',
-      settings: {
-        claudeCommand: 'claude',
-        remoteCommand: null,
-        ghCommand: null,
-        browserURL: null,
-        archiveCommand: null,
-        autoPullOnActivate: true,
-        issuesEnabled: false,
-        issueSource: 'fizzy',
-        fizzyBoardID: 'b1',
-        pullRequestsFilter: 'noPullRequests',
-      },
-    }
-    expect(validateMutation(payload)).toEqual(payload)
-  })
-
-  it('rejects a settings object missing a field', () => {
-    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { claudeCommand: null } })).toBeNull()
-  })
-
-  // MUTATION: dropping the `autoPullOnActivate` check from `isWorkspaceSettingsPatch` leaves this
-  // red — a payload missing it, or carrying a non-boolean, would otherwise pass through.
-  it('rejects a settings object missing autoPullOnActivate', () => {
-    expect(
-      validateMutation({
-        op: 'setWorkspaceSettings',
-        id: 'a',
-        settings: { claudeCommand: null, remoteCommand: null, archiveCommand: null, ghCommand: null, browserURL: null, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
-      }),
-    ).toBeNull()
-  })
-
-  it('rejects a settings object with a non-boolean autoPullOnActivate', () => {
-    expect(
-      validateMutation({
-        op: 'setWorkspaceSettings',
-        id: 'a',
-        settings: { claudeCommand: null, remoteCommand: null, archiveCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: 'yes', issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
-      }),
-    ).toBeNull()
-  })
-
-  it('rejects a settings object with a malformed issue field', () => {
-    const valid = { claudeCommand: null, remoteCommand: null, archiveCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
-    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: valid })).not.toBeNull()
-    for (const broken of [{ issuesEnabled: 'yes' }, { issueSource: 'linear' }, { fizzyBoardID: 7 }, { pullRequestsFilter: 'none' }, { pullRequestsFilter: undefined }]) {
-      expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, ...broken } })).toBeNull()
-    }
-  })
-
-  it('rejects a settings object whose archiveCommand is not a string or null', () => {
-    const valid = { claudeCommand: null, remoteCommand: null, archiveCommand: 'stop', ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
-    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: valid })).not.toBeNull()
-    for (const archiveCommand of [7, undefined, ['stop']]) {
-      expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, archiveCommand } })).toBeNull()
-    }
-  })
-
-  it('rejects a settings object whose ghCommand is not a string or null', () => {
-    const valid = { claudeCommand: null, remoteCommand: null, archiveCommand: null, ghCommand: 'ghe', browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
-    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: valid })).not.toBeNull()
-    for (const ghCommand of [7, undefined, ['gh']]) {
-      expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, ghCommand } })).toBeNull()
-    }
-  })
-
-  it('rejects a settings object whose browserURL is not a string or null, or will not load', () => {
-    const valid = { claudeCommand: null, remoteCommand: null, archiveCommand: null, ghCommand: null, browserURL: 'http://localhost:3000', autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
-    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: valid })).not.toBeNull()
-    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, browserURL: null } })).not.toBeNull()
-    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, browserURL: '  ' } })).not.toBeNull()
-    for (const browserURL of [7, undefined, ['x'], 'file:///etc/hosts', 'http://', 'javascript:alert(1)']) {
-      expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: { ...valid, browserURL } }), String(browserURL)).toBeNull()
-    }
-  })
-
-  it('rejects a non-object settings payload', () => {
-    expect(validateMutation({ op: 'setWorkspaceSettings', id: 'a', settings: null })).toBeNull()
-  })
-})
-
-describe('validateMutation — unrecognized op', () => {
-  it('returns null rather than throwing', () => {
-    expect(validateMutation({ op: 'setWorkspaceSettingsTypo', id: 'a' })).toBeNull()
-    expect(validateMutation('not an object')).toBeNull()
-  })
-})
-
-describe('applyMutation dispatch', () => {
-  const at = 0
-
-  it('dispatches setWorkStatus', () => {
-    const list = [workspace({ id: 'a' })]
-    const mutation: Mutation = { op: 'setWorkStatus', id: 'a', status: 'waitingForCI' }
-    expect(applyMutation(list, mutation, at)?.[0]?.workStatus).toBe('waitingForCI')
+    { op: 'remove', ids: ['a'] },
+    { op: 'remove', ids: [] },
+    { op: 'setWorkStatus', id: 'a', status: 'in-progress' },
+    { op: 'setWorkStatus', status: 'waitingForCI' },
+    { op: 'setParked', id: 'a', parked: 'yes' },
+    { op: 'setParked', parked: true },
+    { op: 'setCommands', id: 'a', commands: [{ name: 'Build', shortcut: null }] },
+    { op: 'setCommands', id: 'a', commands: [{ ...command, shortcut: 7 }] },
+    { op: 'setCommands', id: 'a', commands: [{ name: 'Build', command: 'npm run build' }] },
+    { op: 'setCommands', id: 'a', commands: 'nope' },
+    { op: 'setWorkspaceSettings', id: 'a', settings: { claudeCommand: null } },
+    { op: 'setWorkspaceSettings', id: 'a', settings: null },
+    settings({ autoPullOnActivate: undefined }),
+    settings({ autoPullOnActivate: 'yes' }),
+    settings({ issuesEnabled: 'yes' }),
+    settings({ issueSource: 'linear' }),
+    settings({ fizzyBoardID: 7 }),
+    settings({ pullRequestsFilter: 'none' }),
+    settings({ pullRequestsFilter: undefined }),
+    ...[7, undefined, ['x']].flatMap((bad) => [settings({ archiveCommand: bad }), settings({ ghCommand: bad }), settings({ browserURL: bad })]),
+    ...['file:///etc/hosts', 'http://', 'javascript:alert(1)'].map((browserURL) => settings({ browserURL })),
+    { op: 'setWorkspaceSettingsTypo', id: 'a' },
+    'not an object',
+  ])('refuses %j', (payload) => {
+    expect(validateMutation(payload)).toBeNull()
   })
 })
 
@@ -198,11 +87,13 @@ describe('applyMutationDetailed — the widened dispatch that carries changedIDs
     expect(result?.list.find((w) => w.id === 'a1')?.remoteCommand).toBe('orb -m dev')
   })
 
-  // The other eight ops carry no cascade concept, so changedIDs stays undefined rather than [].
-  it('leaves changedIDs undefined for every other op', () => {
+  // The other ops carry no cascade concept, so changedIDs stays undefined rather than [].
+  it('dispatches every other op, with changedIDs undefined', () => {
     const list = [workspace({ id: 'a' })]
     const mutation: Mutation = { op: 'setWorkStatus', id: 'a', status: 'waitingForCI' }
+    expect(applyMutation(list, mutation, at)?.[0]?.workStatus).toBe('waitingForCI')
     const result = applyMutationDetailed(list, mutation, at)
+    expect(result?.list[0]?.workStatus).toBe('waitingForCI')
     expect(result?.changedIDs).toBeUndefined()
   })
 

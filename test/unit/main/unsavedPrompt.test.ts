@@ -42,15 +42,12 @@ describe('confirmDiscarding', () => {
     expect(f.calls.presented).toBe(0)
   })
 
-  it('does not proceed on Cancel, and saves nothing', async () => {
-    const f = flow('cancel')
-    expect(await confirmDiscarding({ dirtyDocuments: [doc('a.txt')], ...f })).toBe(false)
-    expect(f.calls.saved).toEqual([])
-  })
-
-  it('proceeds on Don’t Save, and saves nothing', async () => {
-    const f = flow('discard')
-    expect(await confirmDiscarding({ dirtyDocuments: [doc('a.txt')], ...f })).toBe(true)
+  it.each([
+    ['cancel', false],
+    ['discard', true],
+  ] as const)('saves nothing on %s, and proceeds: %s', async (choice, proceeds) => {
+    const f = flow(choice)
+    expect(await confirmDiscarding({ dirtyDocuments: [doc('a.txt')], ...f })).toBe(proceeds)
     expect(f.calls.saved).toEqual([])
   })
 
@@ -100,34 +97,18 @@ describe('the wording', () => {
     )
   })
 
-  it('counts several failures and leads with the reason they share', () => {
+  it.each([
+    ['the reason they share', 'ENOSPC: no space left on device', 'ENOSPC: no space left on device', 'ENOSPC: no space left on device. '],
+    ['no reason when they share an empty one', '', '', ''],
+    ['no reason when they disagree', 'ENOSPC: no space left on device', 'EACCES: permission denied', ''],
+  ])('counts several failures and leads with %s', (_name, first, second, lead) => {
     const failures = [
-      { name: 'a.md', reason: 'ENOSPC: no space left on device' },
-      { name: 'b.md', reason: 'ENOSPC: no space left on device' },
+      { name: 'a.md', reason: first },
+      { name: 'b.md', reason: second },
     ]
     expect(saveFailureMessageText(failures)).toBe('Couldn’t save 2 files.')
     expect(saveFailureInformativeText(failures, 'Quitting was cancelled.')).toBe(
-      'ENOSPC: no space left on device. Quitting was cancelled. These files still have unsaved edits: a.md, b.md.',
-    )
-  })
-
-  it('leads with no reason when the failures share an empty one', () => {
-    const failures = [
-      { name: 'a.md', reason: '' },
-      { name: 'b.md', reason: '' },
-    ]
-    expect(saveFailureInformativeText(failures, 'Quitting was cancelled.')).toBe(
-      'Quitting was cancelled. These files still have unsaved edits: a.md, b.md.',
-    )
-  })
-
-  it('leads with no reason when several failures disagree', () => {
-    const failures = [
-      { name: 'a.md', reason: 'ENOSPC: no space left on device' },
-      { name: 'b.md', reason: 'EACCES: permission denied' },
-    ]
-    expect(saveFailureInformativeText(failures, 'Quitting was cancelled.')).toBe(
-      'Quitting was cancelled. These files still have unsaved edits: a.md, b.md.',
+      `${lead}Quitting was cancelled. These files still have unsaved edits: a.md, b.md.`,
     )
   })
 })

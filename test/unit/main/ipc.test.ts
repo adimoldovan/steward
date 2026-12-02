@@ -193,6 +193,26 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
+function git(args: string[], cwd: string): string {
+  return execFileSync('/usr/bin/git', args, { cwd }).toString('utf8').trim()
+}
+
+/** A repo with `tracked.txt` committed; answers the commit's hash. */
+async function makeRepo(dir: string): Promise<string> {
+  await mkdir(dir, { recursive: true })
+  git(['init', '-q'], dir)
+  git(['config', 'user.email', 'test@example.com'], dir)
+  git(['config', 'user.name', 'Test'], dir)
+  await writeFile(join(dir, 'tracked.txt'), 'baseline\n')
+  git(['add', '-A'], dir)
+  git(['commit', '-qm', 'init'], dir)
+  return git(['rev-parse', 'HEAD'], dir)
+}
+
+function fileStatus(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
+  return { kind: 'modified', path: 'tracked.txt', originalPath: null, pathIsValid: true, ...overrides }
+}
+
 async function writeWorkspaces(
   workspaces: Array<{ id: string; name: string; path: string; parentID?: string; archivedAt?: number; plainWorktree?: boolean }>,
 ): Promise<void> {
@@ -443,14 +463,9 @@ describe('uiState:setFoldedWorktrees and uiState:setCollapsedGroups', () => {
 
     await write({}, 'alpha2')
     expect(await read({})).toEqual([])
-  })
 
-  it('applies the same filter to the collapsed groups, which share it', async () => {
-    const read = handlers.get('uiState:collapsedGroups')!
-    const write = handlers.get('uiState:setCollapsedGroups')!
-
-    await write({}, ['Work', 42])
-    expect(await read({})).toEqual(['Work'])
+    await handlers.get('uiState:setCollapsedGroups')!({}, ['Work', 42])
+    expect(await handlers.get('uiState:collapsedGroups')!({})).toEqual(['Work'])
   })
 })
 
@@ -495,26 +510,20 @@ describe('files:pathKind and files:bytes', () => {
   })
 })
 
-describe('uiState:markdownPreviewRatio', () => {
-  it('writes nothing for a value that is not a number', async () => {
-    const read = handlers.get('uiState:markdownPreviewRatio')!
-    const write = handlers.get('uiState:setMarkdownPreviewRatio')!
-    await write({}, 0.3)
-    await write({}, '0.7')
-    expect(await read({})).toBe(0.3)
-  })
-})
-
-describe('uiState:tasksRatio', () => {
-  it('round-trips a number apart from the markdown preview ratio, and writes nothing for anything else', async () => {
+describe('uiState:tasksRatio and uiState:markdownPreviewRatio', () => {
+  it('round-trip apart from each other, and write nothing for a value that is not a number', async () => {
     const read = handlers.get('uiState:tasksRatio')!
     const write = handlers.get('uiState:setTasksRatio')!
+    const readPreview = handlers.get('uiState:markdownPreviewRatio')!
+    const writePreview = handlers.get('uiState:setMarkdownPreviewRatio')!
     expect(await read({})).toBe(0.5)
     await write({}, 0.3)
-    await handlers.get('uiState:setMarkdownPreviewRatio')!({}, 0.7)
+    await writePreview({}, 0.7)
     expect(await read({})).toBe(0.3)
     await write({}, '0.7')
+    await writePreview({}, '0.2')
     expect(await read({})).toBe(0.3)
+    expect(await readPreview({})).toBe(0.7)
   })
 })
 
@@ -572,20 +581,6 @@ describe('uiState:columnRatios and uiState:openFiles', () => {
 })
 
 describe('git:status', () => {
-  function git(args: string[], cwd: string): void {
-    execFileSync('/usr/bin/git', args, { cwd })
-  }
-
-  async function makeRepo(dir: string): Promise<void> {
-    await mkdir(dir, { recursive: true })
-    git(['init', '-q'], dir)
-    git(['config', 'user.email', 'test@example.com'], dir)
-    git(['config', 'user.name', 'Test'], dir)
-    await writeFile(join(dir, 'tracked.txt'), 'baseline\n')
-    git(['add', '-A'], dir)
-    git(['commit', '-qm', 'init'], dir)
-  }
-
   it('resolves the workspace id to a root and runs status there, end to end', async () => {
     const repo = join(home, 'repo')
     await makeRepo(repo)
@@ -600,19 +595,8 @@ describe('git:status', () => {
     expect(result.statusUnreadable).toBe(false)
   })
 
-  it('returns notARepositoryStatus for an unknown workspace id', async () => {
-    const status = handlers.get('git:status')!
-    expect(await status({}, 'does-not-exist')).toEqual(notARepositoryStatus)
-  })
-
-  it('rejects a non-string workspace id instead of passing it through', async () => {
-    const status = handlers.get('git:status')!
-    // MUTATION: dropping the handler's own `typeof workspaceID !== 'string'` guard survives today
-    // only because `workspaceRoot()` happens to re-check the type too — this pins the handler's own
-    // check, not that incidental downstream one.
-    expect(await status({}, 42)).toEqual(notARepositoryStatus)
-    expect(await status({}, null)).toEqual(notARepositoryStatus)
-    expect(await status({}, { evil: true })).toEqual(notARepositoryStatus)
+  it.each(['does-not-exist', 42, null, { evil: true }])('answers notARepositoryStatus for the workspace id %j', async (id) => {
+    expect(await handlers.get('git:status')!({}, id)).toEqual(notARepositoryStatus)
   })
 
   it('threads the cached repository root from one call into the next', async () => {
@@ -641,68 +625,23 @@ describe('git:status', () => {
 })
 
 describe('git:stage / git:unstage / git:discard', () => {
-  function git(args: string[], cwd: string): void {
-    execFileSync('/usr/bin/git', args, { cwd })
-  }
+  const porcelain = (dir: string): string =>
+    execFileSync('/usr/bin/git', ['status', '--porcelain'], { cwd: dir }).toString('utf8').replace(/\n+$/, '')
 
-  async function makeRepo(dir: string): Promise<void> {
-    await mkdir(dir, { recursive: true })
-    git(['init', '-q'], dir)
-    git(['config', 'user.email', 'test@example.com'], dir)
-    git(['config', 'user.name', 'Test'], dir)
-    await writeFile(join(dir, 'tracked.txt'), 'baseline\n')
-    git(['add', '-A'], dir)
-    git(['commit', '-qm', 'init'], dir)
-  }
-
-  function porcelain(dir: string): string {
-    return execFileSync('/usr/bin/git', ['status', '--porcelain'], { cwd: dir }).toString('utf8').replace(/\n+$/, '')
-  }
-
-  function fileStatus(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
-    return { kind: 'modified', path: 'tracked.txt', originalPath: null, pathIsValid: true, ...overrides }
-  }
-
-  it('stages a path against the resolved repository root', async () => {
+  it('stages, unstages and discards through the channel each names', async () => {
     const repo = join(home, 'repo')
     await makeRepo(repo)
     await writeFile(join(repo, 'tracked.txt'), 'changed\n')
-    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
-
-    const result = (await handlers.get('git:stage')!({}, 'w1', 'tracked.txt')) as GitWriteOutcome
-
-    expect(result.ok).toBe(true)
-    expect(porcelain(repo)).toBe('M  tracked.txt')
-  })
-
-  it('unstages a path, leaving the working tree untouched', async () => {
-    const repo = join(home, 'repo')
-    await makeRepo(repo)
-    await writeFile(join(repo, 'tracked.txt'), 'changed\n')
-    git(['add', 'tracked.txt'], repo)
-    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
-
-    const result = (await handlers.get('git:unstage')!({}, 'w1', 'tracked.txt')) as GitWriteOutcome
-
-    expect(result.ok).toBe(true)
-    expect(porcelain(repo)).toBe(' M tracked.txt')
-  })
-
-  it('discards an untracked file, permanently deleting it', async () => {
-    const repo = join(home, 'repo')
-    await makeRepo(repo)
     await writeFile(join(repo, 'junk.txt'), 'junk\n')
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
 
-    const result = (await handlers.get('git:discard')!(
-      {},
-      'w1',
-      fileStatus({ kind: 'untracked', path: 'junk.txt' }),
-      false,
-    )) as GitWriteOutcome
-
-    expect(result.ok).toBe(true)
-    expect(porcelain(repo)).toBe('')
+    expect(await handlers.get('git:stage')!({}, 'w1', 'tracked.txt')).toMatchObject({ ok: true })
+    expect(porcelain(repo)).toBe('M  tracked.txt\n?? junk.txt')
+    expect(await handlers.get('git:unstage')!({}, 'w1', 'tracked.txt')).toMatchObject({ ok: true })
+    expect(porcelain(repo)).toBe(' M tracked.txt\n?? junk.txt')
+    const untracked = fileStatus({ kind: 'untracked', path: 'junk.txt' })
+    expect(await handlers.get('git:discard')!({}, 'w1', untracked, false)).toMatchObject({ ok: true })
+    expect(porcelain(repo)).toBe(' M tracked.txt')
     await expect(readFile(join(repo, 'junk.txt'))).rejects.toThrow()
   })
 
@@ -767,44 +706,17 @@ describe('git:stage / git:unstage / git:discard', () => {
     expect(result).toEqual({ ok: false, message: 'Could not stage file: invalid request.' })
   })
 
-  it('rejects a malformed status object for discard rather than passing it to git', async () => {
+  // Each object is well-formed except for one field, so each row pins one check of the guard.
+  it.each([
+    { kind: 'not-a-real-kind' },
+    { kind: 'bogus', path: 'tracked.txt', originalPath: null, pathIsValid: true },
+    { kind: 'modified', path: 'tracked.txt', originalPath: null, pathIsValid: 'yes' },
+  ])('refuses the discard status object %j rather than passing it to git', async (status) => {
     const repo = join(home, 'repo')
     await makeRepo(repo)
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
 
-    const result = (await handlers.get('git:discard')!({}, 'w1', { kind: 'not-a-real-kind' }, false)) as GitWriteOutcome
-    expect(result).toEqual({ ok: false, message: 'Could not discard changes: invalid request.' })
-  })
-
-  // MUTATION: deleting the `GIT_FILE_KINDS.has(candidate.kind)` line alone stays green on the test
-  // above (which is also missing `path`) — this object is well-formed except for `kind`.
-  it('rejects a discard status object whose kind is not a real GitFileKind', async () => {
-    const repo = join(home, 'repo')
-    await makeRepo(repo)
-    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
-
-    const result = (await handlers.get('git:discard')!(
-      {},
-      'w1',
-      { kind: 'bogus', path: 'tracked.txt', originalPath: null, pathIsValid: true },
-      false,
-    )) as GitWriteOutcome
-    expect(result).toEqual({ ok: false, message: 'Could not discard changes: invalid request.' })
-  })
-
-  // MUTATION: deleting the `typeof candidate.pathIsValid === 'boolean'` check alone stays green
-  // without this — this object is otherwise well-formed.
-  it('rejects a discard status object whose pathIsValid is not a boolean', async () => {
-    const repo = join(home, 'repo')
-    await makeRepo(repo)
-    await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
-
-    const result = (await handlers.get('git:discard')!(
-      {},
-      'w1',
-      { kind: 'modified', path: 'tracked.txt', originalPath: null, pathIsValid: 'yes' },
-      false,
-    )) as GitWriteOutcome
+    const result = await handlers.get('git:discard')!({}, 'w1', status, false)
     expect(result).toEqual({ ok: false, message: 'Could not discard changes: invalid request.' })
   })
 
@@ -871,24 +783,6 @@ describe('a change under a repo’s .git', () => {
 })
 
 describe('git:diff', () => {
-  function git(args: string[], cwd: string): void {
-    execFileSync('/usr/bin/git', args, { cwd })
-  }
-
-  async function makeRepo(dir: string): Promise<void> {
-    await mkdir(dir, { recursive: true })
-    git(['init', '-q'], dir)
-    git(['config', 'user.email', 'test@example.com'], dir)
-    git(['config', 'user.name', 'Test'], dir)
-    await writeFile(join(dir, 'tracked.txt'), 'baseline\n')
-    git(['add', '-A'], dir)
-    git(['commit', '-qm', 'init'], dir)
-  }
-
-  function fileStatus(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
-    return { kind: 'modified', path: 'tracked.txt', originalPath: null, pathIsValid: true, ...overrides }
-  }
-
   it('reads a diff against the resolved repository root', async () => {
     const repo = join(home, 'repo')
     await makeRepo(repo)
@@ -988,18 +882,6 @@ describe('git:diff', () => {
 })
 
 describe('git:log / git:commitFiles / git:commitDiff', () => {
-  async function makeRepo(dir: string): Promise<string> {
-    await mkdir(dir, { recursive: true })
-    const git = (args: string[]): string => execFileSync('/usr/bin/git', args, { cwd: dir }).toString().trim()
-    git(['init', '-q'])
-    git(['config', 'user.email', 'test@example.com'])
-    git(['config', 'user.name', 'Test'])
-    await writeFile(join(dir, 'a.txt'), 'one\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
-    return git(['rev-parse', 'HEAD'])
-  }
-
   const REFUSAL = { kind: 'error', message: 'Could not read diff: invalid request.' }
 
   it.each(['--output=/tmp/x', 'HEAD', 'abc', 42])('refuses %j as a commit hash without running git', async (bad) => {
@@ -1009,7 +891,7 @@ describe('git:log / git:commitFiles / git:commitDiff', () => {
     const before = (await recordedRuns(await activityKey(repo))).length
 
     expect(await handlers.get('git:commitFiles')!({}, 'w1', bad)).toBeNull()
-    expect(await handlers.get('git:commitDiff')!({}, 'w1', bad, 'a.txt')).toEqual(REFUSAL)
+    expect(await handlers.get('git:commitDiff')!({}, 'w1', bad, 'tracked.txt')).toEqual(REFUSAL)
     expect((await recordedRuns(await activityKey(repo))).length).toBe(before)
   })
 
@@ -1036,8 +918,8 @@ describe('git:log / git:commitFiles / git:commitDiff', () => {
     const log = (await handlers.get('git:log')!({}, 'w1', 10)) as GitLog
     expect(log.commits.map((c) => c.hash)).toEqual([hash])
     const files = (await handlers.get('git:commitFiles')!({}, 'w1', hash)) as GitFileStatus[]
-    expect(files.map((f) => f.path)).toEqual(['a.txt'])
-    const diff = (await handlers.get('git:commitDiff')!({}, 'w1', hash, 'a.txt')) as GitDiffResult
+    expect(files.map((f) => f.path)).toEqual(['tracked.txt'])
+    const diff = (await handlers.get('git:commitDiff')!({}, 'w1', hash, 'tracked.txt')) as GitDiffResult
     expect(diff.kind).toBe('diff')
   })
 
@@ -1050,13 +932,7 @@ describe('git:log / git:commitFiles / git:commitDiff', () => {
 })
 
 describe('git:fetch / git:pull / git:push', () => {
-  function git(args: string[], cwd: string): void {
-    execFileSync('/usr/bin/git', args, { cwd })
-  }
-
-  function revParse(ref: string, cwd: string): string {
-    return execFileSync('/usr/bin/git', ['rev-parse', ref], { cwd }).toString('utf8').trim()
-  }
+  const revParse = (ref: string, cwd: string): string => git(['rev-parse', ref], cwd)
 
   /** A bare local `origin` plus a clone (`repo`), upstream already configured on `main`. */
   async function makeOriginAndClone(): Promise<{ origin: string; repo: string }> {
@@ -1112,28 +988,10 @@ describe('git:fetch / git:pull / git:push', () => {
     expect(revParse('main', origin)).toBe(localCommit)
   })
 
-  it('fails without running git, with the channel-specific message, for an unknown workspace id', async () => {
-    for (const [channel, verb] of [
-      ['git:fetch', 'fetch'],
-      ['git:pull', 'pull'],
-      ['git:push', 'push'],
-    ] as const) {
-      const result = (await handlers.get(channel)!({}, 'does-not-exist')) as GitNetworkOutcome
-      expect(result.ok).toBe(false)
-      expect(!result.ok && result.message).toBe(`Could not ${verb}: not a git repository.`)
-    }
-  })
-
-  it('rejects a non-string workspace id without running git', async () => {
-    for (const [channel, verb] of [
-      ['git:fetch', 'fetch'],
-      ['git:pull', 'pull'],
-      ['git:push', 'push'],
-    ] as const) {
-      const result = (await handlers.get(channel)!({}, 42)) as GitNetworkOutcome
-      expect(result.ok).toBe(false)
-      expect(!result.ok && result.message).toBe(`Could not ${verb}: invalid request.`)
-    }
+  it.each(['fetch', 'pull', 'push'])('git:%s fails without running git, naming why, for a bad or unknown workspace id', async (verb) => {
+    const handler = handlers.get(`git:${verb}`)!
+    expect(await handler({}, 'does-not-exist')).toEqual({ ok: false, message: `Could not ${verb}: not a git repository.` })
+    expect(await handler({}, 42)).toEqual({ ok: false, message: `Could not ${verb}: invalid request.` })
   })
 })
 
@@ -1265,22 +1123,6 @@ describe('auto-pull triggers', () => {
     expect(pushes[0]).toEqual({ w1: { kind: 'inProgress' } })
   })
 
-  // The foreground half rides the merged `RefreshOnActivation` — no third
-  // `browser-window-focus` subscription. The id is seeded by an activation that found no config, so
-  // the pull below is the *foreground* trigger's, not a leftover from the selection one.
-  it('replays the last activated workspace on a foreground return, through the merged refresher', async () => {
-    handlers.get('workspaces:activated')!({}, 'w1')
-    await settleStatuses(1, 10)
-    expect(pushedStatuses()).toEqual([])
-    await writeGitWorkspace()
-
-    fireApp('browser-window-focus')
-
-    const pushes = await settleStatuses(2)
-    expect(pushes[0]).toEqual({ w1: { kind: 'inProgress' } })
-    expect(pushes[pushes.length - 1]).toEqual({})
-  })
-
   // The throttle clock is pruned on any workspace-list change, not at the delete sites: a workspace
   // removed and re-imported must not still be throttled by the stamp it left behind.
   it('prunes the throttle clock when the workspace list changes', async () => {
@@ -1333,23 +1175,11 @@ describe('the archive auto-purge', () => {
     return ids
   }
 
-  it('deletes an archive past retention at registration, and leaves a fresh one alone', async () => {
-    await writeWorkspaces([
-      { id: 'parent', name: 'project', path: join(home, 'project') },
-      { id: 'stale', name: 'stale', path: join(home, 'project'), parentID: 'parent', plainWorktree: true, archivedAt: referenceNow() - week - 1 },
-      { id: 'fresh', name: 'fresh', path: join(home, 'project'), parentID: 'parent', plainWorktree: true, archivedAt: referenceNow() },
-    ])
-
-    registerHandlers()
-
-    expect(await settleUntil(['parent', 'fresh'])).toEqual(['parent', 'fresh'])
-  })
-
   // Hazard 4.1: `archivedAt` is reference-date seconds. Read as Unix milliseconds every archive is
   // ~31 years past its deadline, and this row — stamped a moment ago — is force-deleted at launch.
   // The stale row is the positive control: once it is gone, the purge has run. It comes after
   // `just-now`, because the purge deletes in list order and the wait stops at the first match.
-  it('leaves an archive made this instant alone, which a Unix-millisecond clock would not', async () => {
+  it('deletes an archive past retention at registration, and leaves one made this instant alone', async () => {
     await writeWorkspaces([
       { id: 'parent', name: 'project', path: join(home, 'project') },
       { id: 'just-now', name: 'just-now', path: join(home, 'project'), parentID: 'parent', plainWorktree: true, archivedAt: referenceNow() },

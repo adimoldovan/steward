@@ -98,7 +98,10 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 1000): Promise<vo
 }
 
 describe('external:openInVSCode / external:openInITerm', () => {
-  it('resolves the workspace root and passes it to the launcher', async () => {
+  // Neither launcher may reach the activity log.
+  // MUTATION: adding `await runGit(['--version'], root)` to the handler leaves every other
+  // assertion in this file green; only the last one catches it.
+  it('resolves the workspace root and passes it to the launcher, filing no activity-log entry', async () => {
     await writeWorkspaces([{ id: 'w1', name: 'project', path: '/code/project' }])
     launchers.openInVSCode.mockResolvedValue(null)
 
@@ -107,18 +110,6 @@ describe('external:openInVSCode / external:openInITerm', () => {
 
     expect(launchers.openInVSCode).toHaveBeenCalledWith('/code/project')
     expect(dialog.showMessageBox).not.toHaveBeenCalled()
-  })
-
-  // Neither launcher may reach the activity log.
-  // MUTATION: adding `await runGit(['--version'], root)` to the handler leaves every other
-  // assertion in this file green; only this one catches it.
-  it('never files an activity-log entry for a VS Code launch', async () => {
-    await writeWorkspaces([{ id: 'w1', name: 'project', path: '/code/project' }])
-    launchers.openInVSCode.mockResolvedValue(null)
-
-    handlers.get('external:openInVSCode')!({}, 'w1')
-    await waitUntil(() => launchers.openInVSCode.mock.calls.length > 0)
-
     expect((await recordedRuns(await activityKey('/code/project')))).toEqual([])
   })
 
@@ -150,7 +141,10 @@ describe('external:openInVSCode / external:openInITerm', () => {
 })
 
 describe('external:openOnGitHub', () => {
-  it('opens the resolved URL through shell.openExternal', async () => {
+  // Unlike the two launches, Open on GitHub runs through `runGit` with no `attributedTo` override,
+  // so it attributes to its own `cwd` and is logged. MUTATION: rewriting `repoURL` to shell out
+  // directly (bypassing `runGit`) leaves every other assertion in this file green.
+  it('opens the resolved URL through openWebURL, and logs the git run', async () => {
     await writeWorkspaces([{ id: 'w1', name: 'project', path: home }])
     execFileSync('/usr/bin/git', ['init', '--quiet'], { cwd: home })
     execFileSync('/usr/bin/git', ['remote', 'add', 'origin', 'git@github.com:acme/steward.git'], { cwd: home })
@@ -165,19 +159,6 @@ describe('external:openOnGitHub', () => {
     // `shell.openExternal` directly — real behavior is identical for this always-https URL, so
     // only the spy on the real function tells the two apart.
     expect(openWebURLSpy).toHaveBeenCalledWith('https://github.com/acme/steward', expect.any(Function))
-  })
-
-  // Unlike the two launches, Open on GitHub runs through
-  // `runGit` with no `attributedTo` override, so it attributes to its own `cwd` and is logged.
-  // MUTATION: rewriting `repoURL` to shell out directly (bypassing `runGit`) leaves every other
-  // assertion in this file green; only this one catches it.
-  it('files the git remote get-url origin run in the activity log', async () => {
-    await writeWorkspaces([{ id: 'w1', name: 'project', path: home }])
-    execFileSync('/usr/bin/git', ['init', '--quiet'], { cwd: home })
-    execFileSync('/usr/bin/git', ['remote', 'add', 'origin', 'git@github.com:acme/steward.git'], { cwd: home })
-
-    handlers.get('external:openOnGitHub')!({}, 'w1')
-    await waitUntil(() => shell.openExternal.mock.calls.length > 0)
 
     const entries = (await recordedRuns(await activityKey(home)))
     expect(entries.some((entry) => entry.command === 'git remote get-url origin')).toBe(true)

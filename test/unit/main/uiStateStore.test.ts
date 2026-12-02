@@ -5,10 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   evictWorktreeState,
   readColumnRatios,
-  readFileTreeVisible,
   readOpenFiles,
   writeColumnRatios,
-  writeFileTreeVisible,
   writeOpenFiles,
 } from '../../../src/main/configStore.ts'
 
@@ -73,14 +71,11 @@ describe('column ratios', () => {
     writeColumnRatios('a', { tree: 0.4, viewer: 0.6 })
     expect(JSON.parse(await readFile(layoutPath(), 'utf8'))).toEqual({ a: { tree: 0.25, viewer: 0.6 } })
 
+    // A read inside the window answers the queued value, so a workspace switch mid-window is current.
+    expect(readColumnRatios('a')).toEqual({ tree: 0.4, viewer: 0.6 })
+
     vi.advanceTimersByTime(250)
     expect(JSON.parse(await readFile(layoutPath(), 'utf8'))).toEqual({ a: { tree: 0.4, viewer: 0.6 } })
-  })
-
-  it('reads a queued value back before it reaches disk, so a workspace switch mid-window is current', () => {
-    writeColumnRatios('a', { tree: 0.25, viewer: 0.6 })
-    writeColumnRatios('a', { tree: 0.4, viewer: 0.6 })
-    expect(readColumnRatios('a')).toEqual({ tree: 0.4, viewer: 0.6 })
   })
 
   it('restores nothing from a corrupt, half-written, or out-of-range file', async () => {
@@ -245,19 +240,5 @@ describe('evictWorktreeState', () => {
     // And it survives the debounce's own flush, landing on disk without 'a'.
     vi.runOnlyPendingTimers()
     expect(JSON.parse(await readFile(layoutPath(), 'utf8'))).toEqual({ b: { tree: 0.4, viewer: 0.5 } })
-  })
-})
-
-describe('the left column setting', () => {
-  it('is shown until it is hidden, and stays hidden across a read', async () => {
-    await expect(readFileTreeVisible()).resolves.toBe(true)
-    await writeFileTreeVisible(false)
-    await expect(readFileTreeVisible()).resolves.toBe(false)
-  })
-
-  it('falls back to shown when the file is corrupt', async () => {
-    await mkdir(configDir, { recursive: true })
-    await writeFile(join(configDir, 'file-tree-visible.json'), '{oops', 'utf8')
-    await expect(readFileTreeVisible()).resolves.toBe(true)
   })
 })
