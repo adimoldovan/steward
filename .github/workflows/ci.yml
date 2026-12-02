@@ -1,6 +1,3 @@
-# The part of `npm run ci` a Linux runner can do. `test:live` and `verify:pty` need a real Mac
-# (FSEvents, node-pty built for Electron's ABI) and run from `githooks/pre-push` instead. The e2e
-# suite runs on the Linux build, in the container `test/e2e/linux/run.sh` builds.
 name: CI
 
 on:
