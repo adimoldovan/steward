@@ -71,16 +71,23 @@ async function expanded(id = 'a'): Promise<ActivityPaneView> {
 }
 
 describe('ActivityPaneView', () => {
-  it('starts collapsed, with just the header and no read', async () => {
+  it('starts collapsed, reading nothing even when the app returns to the foreground, and re-reads on it once expanded', async () => {
     const view = new ActivityPaneView()
     document.body.append(view.el)
     view.show(workspace())
     await tick()
 
     expect(header(view).getAttribute('aria-expanded')).toBe('false')
-    expect(header(view).textContent?.trim()).toBe('Activity')
     expect(getByRole(view.el, 'region', { name: 'Activity log' }).hasAttribute('hidden')).toBe(true)
+    for (const cb of stubs.refreshHandlers) cb()
+    await tick()
     expect(stubs.logCalls).toEqual([])
+
+    header(view).click()
+    await tick()
+    for (const cb of stubs.refreshHandlers) cb()
+    await tick()
+    expect(stubs.logCalls).toEqual(['a', 'a'])
     view.dispose()
   })
 
@@ -119,24 +126,6 @@ describe('ActivityPaneView', () => {
 
     expect(stubs.logCalls).toEqual(['a', 'a'])
     expect(view.el.querySelector('pre')).toBe(before)
-    view.dispose()
-  })
-
-  it('re-reads when the app returns to the foreground, but only while expanded', async () => {
-    const view = new ActivityPaneView()
-    document.body.append(view.el)
-    view.show(workspace())
-    await tick()
-
-    for (const cb of stubs.refreshHandlers) cb()
-    await tick()
-    expect(stubs.logCalls).toEqual([])
-
-    header(view).click()
-    await tick()
-    for (const cb of stubs.refreshHandlers) cb()
-    await tick()
-    expect(stubs.logCalls).toEqual(['a', 'a'])
     view.dispose()
   })
 

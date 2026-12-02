@@ -70,11 +70,8 @@ describe('WebviewGuest link routing', () => {
     return sent
   }
 
-  it('asks main to route a PR guest once, at its first dom-ready', () => {
+  it('asks main to route a PR guest once, at its first dom-ready, and never for the Browser view’s guest', () => {
     expect(marks(true)).toEqual([42])
-  })
-
-  it('never asks for the Browser view’s guest', () => {
     expect(marks(false)).toEqual([])
   })
 })

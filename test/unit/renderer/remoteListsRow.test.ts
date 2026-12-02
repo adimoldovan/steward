@@ -100,16 +100,10 @@ describe('RemoteListsRowView', () => {
     row.dispose()
   })
 
-  it('shows nothing, reading nothing, when neither shows', () => {
+  it('shows nothing, reading nothing, with both panes off, for a worktree, or for a folder with no repository', () => {
     const row = mounted()
-    expect(row.show(workspace({ issuesEnabled: false, pullRequestsEnabled: false }), true)).toBe(false)
+    expect(row.show(workspace({ issuesEnabled: false, pullRequestsFilter: 'noPullRequests' }), true)).toBe(false)
     expect(row.el.children).toHaveLength(0)
-    expect(calls).toEqual({ issues: [], pullRequests: [] })
-    row.dispose()
-  })
-
-  it('shows nothing for a worktree or a folder with no repository', () => {
-    const row = mounted()
     expect(row.show(workspace({ parentID: 'w0' }), true)).toBe(false)
     expect(row.show(workspace(), false)).toBe(false)
     expect(row.show(null, true)).toBe(false)

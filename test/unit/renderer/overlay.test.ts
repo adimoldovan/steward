@@ -21,29 +21,20 @@ afterEach(() => {
 
 // Why the stack exists, and what it does not claim, is in `overlay.ts`'s own comment.
 describe('onDocumentEscape', () => {
-  it('runs only the last handler registered, not every one of them', () => {
-    const under = vi.fn()
-    const over = vi.fn()
-    register(under)
-    register(over)
-
-    escape()
-
-    expect(over).toHaveBeenCalledTimes(1)
-    expect(under).not.toHaveBeenCalled()
-  })
-
-  it('hands the key back to the one underneath once the top unregisters', () => {
+  it('runs only the last handler registered, and hands the key back to the one underneath once it unregisters', () => {
     const under = vi.fn()
     const over = vi.fn()
     register(under)
     const disposeOver = register(over)
 
+    escape()
+    expect(over).toHaveBeenCalledTimes(1)
+    expect(under).not.toHaveBeenCalled()
+
     disposeOver()
     escape()
-
     expect(under).toHaveBeenCalledTimes(1)
-    expect(over).not.toHaveBeenCalled()
+    expect(over).toHaveBeenCalledTimes(1)
   })
 
   // Out-of-order teardown is the ordinary case, not a corner: `mountOverlay` registers an

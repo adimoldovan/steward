@@ -76,20 +76,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('clampRatio', () => {
-  it('falls back to an even split when the container cannot hold two minimum panes', () => {
-    expect(clampRatio(0.2, 200)).toBe(0.5)
-    expect(clampRatio(0.2, 0)).toBe(0.5)
-    expect(clampRatio(0.2, -50)).toBe(0.5)
-  })
-
-  it('falls back to an even split for a ratio that is not a number', () => {
-    for (const ratio of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-      expect(clampRatio(ratio, 1000, 200, 200)).toBe(0.5)
-    }
-  })
-})
-
 /** The markdown preview's split: 200 px each side, measured on the space the divider leaves. */
 describe('clampRatio for the markdown preview split', () => {
   const MIN = 200
@@ -108,14 +94,18 @@ describe('clampRatio for the markdown preview split', () => {
     expect(clamp(4, 1000)).toBeCloseTo(0.8, 10)
   })
 
-  it('falls back to an even split when both minimums do not fit', () => {
-    for (const flexible of [300, 399, 400]) expect(clamp(0.2, flexible)).toBe(0.5)
+  it('falls back to an even split when both minimums do not fit, or for a ratio that is not a number', () => {
+    for (const flexible of [300, 399, 400, 0, -50]) expect(clamp(0.2, flexible)).toBe(0.5)
+    for (const ratio of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) expect(clamp(ratio, 1000)).toBe(0.5)
   })
 })
 
 describe('SplitterView', () => {
-  it('renders the starting ratio', () => {
-    expect(mount(0.3).el.style.gridTemplateRows).toBe('0.3fr 6px 0.7fr')
+  it('renders the starting ratio, and one that arrives after construction', () => {
+    const splitter = mount(0.3)
+    expect(splitter.el.style.gridTemplateRows).toBe('0.3fr 6px 0.7fr')
+    splitter.setRatio(0.25)
+    expect(splitter.el.style.gridTemplateRows).toBe('0.25fr 6px 0.75fr')
   })
 
   it('tracks the pointer during a drag', () => {
@@ -134,26 +124,15 @@ describe('SplitterView', () => {
     expect(topFraction(splitter)).toBeCloseTo(expected, 10)
   })
 
-  it('keeps the minimum when the container shrinks under a legal ratio', () => {
+  it('keeps the minimum when the container shrinks under a legal ratio, and restores the ratio when it grows back', () => {
     const splitter = mount(0.9, () => {}, 1400)
     expect(topFraction(splitter)).toBe(0.9)
 
     resizeTo(splitter, 300)
     // the bottom pane is the one at its minimum now, so the top keeps the rest
     expect(topFraction(splitter)).toBeCloseTo(1 - 120 / (300 - DIVIDER), 10)
-  })
-
-  it('restores the asked-for ratio when the container grows back', () => {
-    const splitter = mount(0.9, () => {}, 1400)
-    resizeTo(splitter, 300)
     resizeTo(splitter, 1400)
     expect(topFraction(splitter)).toBe(0.9)
-  })
-
-  it('applies a ratio that arrives after construction', () => {
-    const splitter = mount(0.5)
-    splitter.setRatio(0.25)
-    expect(splitter.el.style.gridTemplateRows).toBe('0.25fr 6px 0.75fr')
   })
 
   it('commits the ratio once, on release', () => {
@@ -185,7 +164,7 @@ describe('SplitterView', () => {
     expect(topFraction(splitter)).toBe(settled)
   })
 
-  it('commits nothing for a press that moves nothing, so a double-click writes only its reset', () => {
+  it('commits nothing for a press that moves nothing, and a double-click returns to the reset ratio and commits it', () => {
     const onCommit = vi.fn()
     const splitter = mount(0.3, onCommit, HEIGHT, { resetRatio: 0.5 })
     const el = divider(splitter)
@@ -195,6 +174,7 @@ describe('SplitterView', () => {
     }
     expect(onCommit).not.toHaveBeenCalled()
     el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    expect(splitter.el.style.gridTemplateRows).toBe('0.5fr 6px 0.5fr')
     expect(onCommit.mock.calls).toEqual([[0.5]])
   })
 
@@ -211,14 +191,6 @@ describe('SplitterView', () => {
       expect(topFraction(splitter), `the stored ratio survived at ${height}px`).toBe(0.3)
       splitter.dispose()
     }
-  })
-
-  it('returns to its reset ratio on a double-click, and commits it', () => {
-    const onCommit = vi.fn()
-    const splitter = mount(0.3, onCommit, HEIGHT, { resetRatio: 0.5 })
-    divider(splitter).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
-    expect(splitter.el.style.gridTemplateRows).toBe('0.5fr 6px 0.5fr')
-    expect(onCommit.mock.calls).toEqual([[0.5]])
   })
 
   it('drags a column split to the pointer and stops at each side\'s minimum', () => {

@@ -164,15 +164,6 @@ describe('TasksPageView', () => {
     expect(problem().hidden).toBe(true)
   })
 
-  it('keeps a refused save on the page through a reload', async () => {
-    await shown()
-    field<HTMLInputElement>('Name').value = 'New task'
-    await submit()
-    window.dispatchEvent(new Event('focus'))
-    await settle()
-    expect(problem().hidden).toBe(false)
-  })
-
   it('takes one save at a time, and takes the next one after a failure', async () => {
     await shown()
     const button = submitButton()
@@ -204,14 +195,8 @@ describe('TasksPageView', () => {
     expect(project.value).toBe('w1')
   })
 
-  it('does not count an archived worktree as made', async () => {
-    workspaces = [...workspaces, workspace('w9', 'task-s-1', 'w1', 1_700_000_000)]
-    await shown()
-    await menuItem(1, 'Open in New Worktree in Background')
-    expect(updates).toEqual([])
-  })
-
-  it('sets a todo task to in progress only when the worktree was made', async () => {
+  it('sets a todo task to in progress only when a live worktree was made', async () => {
+    workspaces = [...workspaces, workspace('w8', 'task-s-1', 'w1', 1_700_000_000)]
     await shown()
     await menuItem(1, 'Open in New Worktree in Background')
     expect(updates).toEqual([])
@@ -361,13 +346,16 @@ describe('TasksPageView', () => {
     expect(row(1).getAttribute('aria-current')).toBe('false')
   })
 
-  it('keeps the form and says so when a save is refused, and empties it when the save works', async () => {
+  it('keeps the form and the refusal through a reload, and empties it when the save works', async () => {
     await shown()
     const name = field<HTMLInputElement>('Name')
     name.value = 'New task'
     await submit()
     expect(name.value).toBe('New task')
     expect(problem().textContent).toBe('Not saved. The project must be a workspace, and the task must still be there.')
+    window.dispatchEvent(new Event('focus'))
+    await settle()
+    expect(problem().hidden).toBe(false)
 
     addAnswer = task({ id: 2, name: 'New task' })
     await submit()

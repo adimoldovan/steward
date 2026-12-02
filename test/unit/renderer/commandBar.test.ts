@@ -75,26 +75,19 @@ describe('CommandBarView', () => {
     bar.dispose()
   })
 
-  it('always shows the trailing "+", and clicking it opens settings', () => {
+  // An enabled "+" with no settings to open would show a sheet whose edits the store would drop.
+  it('always shows the trailing "+": it opens settings, or is disabled when they cannot be opened', () => {
     const onOpenSettings = vi.fn()
     const bar = new CommandBarView([], { ...noop, onOpenSettings })
     document.body.append(bar.el)
-
-    expect(addButton()).not.toBeNull()
     addButton().dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
     expect(onOpenSettings).toHaveBeenCalledTimes(1)
     bar.dispose()
-  })
 
-  // MUTATION: always enabling the "+" (dropping `disabled: options.onOpenSettings === null`)
-  // leaves this red — clicking it would open a sheet whose edits the store would drop.
-  it('disables the "+" when settings can\'t be opened', () => {
-    const bar = new CommandBarView([], { ...noop, onOpenSettings: null })
-    document.body.append(bar.el)
-
+    const frozen = new CommandBarView([], { ...noop, onOpenSettings: null })
+    document.body.append(frozen.el)
     expect(addButton().disabled).toBe(true)
-    bar.dispose()
+    frozen.dispose()
   })
 
   // MUTATION: copying `command.name` instead of `command.command` leaves this red.
@@ -115,28 +108,19 @@ describe('CommandBarView', () => {
   // The two branches above (empty state vs. buttons) are each proven only at construction time,
   // never at a same-instance transition — the 0↔1 boundary a workspace switch or a settings edit
   // actually exercises via `WorkspacePanesView.show()`.
-  it('update() from zero commands to one replaces the empty state with a button', () => {
+  it('update() swaps the empty state and the buttons across the 0↔1 boundary, both ways', () => {
     const bar = new CommandBarView([], { ...noop, onOpenSettings: () => {} })
     document.body.append(bar.el)
     expect(queryByText(document, 'No commands — add one with +')).not.toBeNull()
     expect(buttons()).toHaveLength(0)
 
     bar.update([command('build', 'make build')])
-
     expect(queryByText(document, 'No commands — add one with +')).toBeNull()
     expect(buttons().map((el) => el.textContent)).toEqual(['build'])
-    bar.dispose()
-  })
-
-  it('update() from one command to zero replaces the button with the empty state', () => {
-    const bar = new CommandBarView([command('build', 'make build')], { ...noop, onOpenSettings: () => {} })
-    document.body.append(bar.el)
-    expect(buttons()).toHaveLength(1)
 
     bar.update([])
-
     expect(buttons()).toHaveLength(0)
-    expect(queryByText(document, 'No commands — add one with +')?.textContent).toBe('No commands — add one with +')
+    expect(queryByText(document, 'No commands — add one with +')).not.toBeNull()
     bar.dispose()
   })
 
@@ -224,11 +208,12 @@ describe('CommandBarView', () => {
     bar.dispose()
   })
 
-  // MUTATION: dropping the listed-name test from `setStatus` leaves this red.
-  it('ignores a status that comes after its command was removed', () => {
-    const bar = new CommandBarView([], { ...noop, onOpenSettings: () => {} })
+  it('forgets the status of a command that update() removed, and ignores one that comes after', () => {
+    const bar = new CommandBarView([command('build', 'make build')], { ...noop, onOpenSettings: () => {} })
     document.body.append(bar.el)
+    bar.setStatus('build', { exitCode: 0 })
 
+    bar.update([])
     bar.setStatus('build', { exitCode: 129 })
     bar.update([command('build', 'make build')])
 
@@ -244,18 +229,6 @@ describe('CommandBarView', () => {
     document.body.append(bar.el)
 
     expect(buttons().map((el) => el.title)).toEqual(['npm test'])
-    bar.dispose()
-  })
-
-  it('forgets the status of a command that update() removed', () => {
-    const bar = new CommandBarView([command('build', 'make build')], { ...noop, onOpenSettings: () => {} })
-    document.body.append(bar.el)
-    bar.setStatus('build', { exitCode: 0 })
-
-    bar.update([])
-    bar.update([command('build', 'make build')])
-
-    expect(buttons()[0]!.getAttribute('aria-description')).toBe('Not run')
     bar.dispose()
   })
 })

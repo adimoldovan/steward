@@ -29,29 +29,17 @@ function newStore(b: ReturnType<typeof bridge>): PushedMapStore<Snapshot> {
 }
 
 describe('PushedMapStore', () => {
-  it('reads once at construction and tells subscribers the answer', async () => {
+  it('reads once at construction, then adopts each push, telling subscribers each answer', async () => {
     const b = bridge(() => Promise.resolve({ w1: 'x' }))
     const store = newStore(b)
     const seen: Snapshot[] = []
     store.subscribe((map) => seen.push(map))
     await store.ready
-
-    expect(b.read).toHaveBeenCalledOnce()
-    expect(store.value).toEqual({ w1: 'x' })
-    expect(seen).toEqual([{ w1: 'x' }])
-  })
-
-  it('adopts each push', async () => {
-    const b = bridge(() => Promise.resolve({}))
-    const store = newStore(b)
-    await store.ready
-    const seen: Snapshot[] = []
-    store.subscribe((map) => seen.push(map))
-
     b.push({ w1: 'y' })
 
+    expect(b.read).toHaveBeenCalledOnce()
     expect(store.value).toEqual({ w1: 'y' })
-    expect(seen).toEqual([{ w1: 'y' }])
+    expect(seen).toEqual([{ w1: 'x' }, { w1: 'y' }])
   })
 
   it('keeps the empty map when the read fails', async () => {

@@ -33,19 +33,14 @@ describe('BrowserController loading', () => {
     expect(guests[0]!.calls).toEqual(['load http://localhost:3000/'])
   })
 
-  it('takes a new default URL before the first load', () => {
+  it('takes a new default URL before the first load, and ignores one after it', () => {
     const { c, guests } = controller()
     c.updateDefaultURLIfUnloaded('http://localhost:5173')
     expect(c.urlString).toBe('http://localhost:5173')
     c.loadInitialIfNeeded()
     expect(guests[0]!.calls).toEqual(['load http://localhost:5173/'])
-  })
-
-  it('ignores a new default URL after the first load', () => {
-    const { c } = controller('http://localhost:3000')
-    c.loadInitialIfNeeded()
     c.updateDefaultURLIfUnloaded('http://localhost:9999')
-    expect(c.urlString).toBe('http://localhost:3000')
+    expect(c.urlString).toBe('http://localhost:5173')
   })
 
   it('writes the canonical address back into the field on submit', () => {
@@ -179,16 +174,18 @@ describe('BrowserController load failures', () => {
     expect(c.addressError).toBeNull()
   })
 
-  for (const action of ['goBack', 'goForward', 'reloadOrStop'] as const) {
-    it(`${action} clears the address error`, () => {
-      const { c, guests } = controller()
-      c.loadInitialIfNeeded()
-      c.load('file:///x')
-      c[action]()
-      expect(c.addressError).toBeNull()
-      expect(guests[0]!.calls.at(-1)).toBe(action === 'reloadOrStop' ? 'reload' : action)
-    })
-  }
+  it.each([
+    ['goBack', 'goBack'],
+    ['goForward', 'goForward'],
+    ['reloadOrStop', 'reload'],
+  ] as const)('%s clears the address error', (action, call) => {
+    const { c, guests } = controller()
+    c.loadInitialIfNeeded()
+    c.load('file:///x')
+    c[action]()
+    expect(c.addressError).toBeNull()
+    expect(guests[0]!.calls.at(-1)).toBe(call)
+  })
 
   it('stops a load in progress without clearing the address error', () => {
     const { c, guests } = controller()
@@ -261,17 +258,13 @@ describe('syncPullRequestBrowser', () => {
     expect(guests[0]!.calls).toEqual(['load https://github.com/o/r/pull/1', 'load https://github.com/o/r/pull/2'])
   })
 
-  it('does nothing for an unchanged PR', () => {
+  it.each([
+    ['is unchanged', 'https://github.com/o/r/pull/1'],
+    ['goes away', null],
+  ])('leaves the page alone when the PR %s', (_case, next) => {
     const { c, guests } = controller('https://github.com/o/r/pull/1')
     c.loadInitialIfNeeded()
-    syncPullRequestBrowser(c, 'https://github.com/o/r/pull/1', 'https://github.com/o/r/pull/1')
-    expect(guests[0]!.calls).toHaveLength(1)
-  })
-
-  it('leaves the page alone when the PR goes away', () => {
-    const { c, guests } = controller('https://github.com/o/r/pull/1')
-    c.loadInitialIfNeeded()
-    syncPullRequestBrowser(c, 'https://github.com/o/r/pull/1', null)
+    syncPullRequestBrowser(c, 'https://github.com/o/r/pull/1', next)
     expect(c.urlString).toBe('https://github.com/o/r/pull/1')
     expect(guests[0]!.calls).toHaveLength(1)
   })

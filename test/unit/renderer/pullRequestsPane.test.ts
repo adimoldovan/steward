@@ -83,13 +83,12 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 }
 
 describe('the source', () => {
-  it('makes All and Mine two identities, and includes the gh override and the remote prefix', () => {
+  // The identity keys the list cache, so anything that changes what a read returns must change it.
+  it('keys the source by the filter, the gh command, the remote and the root', () => {
     const identity = (args: Partial<typeof base> & { gh?: string }): string =>
       githubPullRequestsSource({ ...base, ...args, actions: actions() }).presentation.identity
-    expect(identity({ filter: 'all' })).toBe('github-pulls:/tmp/steward-test:gh::all')
-    expect(identity({ filter: 'all' })).not.toBe(identity({ filter: 'mine' }))
-    expect(identity({ gh: 'ghe' })).toBe('github-pulls:/tmp/steward-test:ghe::mine')
-    expect(identity({ remote: 'orb -m dev-vm' })).toBe('github-pulls:/tmp/steward-test:gh:orb -m dev-vm:mine')
+    const identities = [identity({}), identity({ filter: 'all' }), identity({ gh: 'ghe' }), identity({ remote: 'orb -m dev-vm' }), identity({ root: '/elsewhere' })]
+    expect(new Set(identities).size).toBe(identities.length)
   })
 
   it('fetches and resolves the browse link by workspace id alone', async () => {
@@ -105,23 +104,14 @@ describe('the row', () => {
   const row = (item: GitHubPullRequest, rowActions: PullRequestRowActions = actions()): HTMLElement =>
     githubPullRequestsSource({ ...base, actions: rowActions }).row(item)
 
-  it('shows the number and title as one line, the branch icon, and a stable test id', () => {
+  it('shows the number and title as one line, a stable test id, no second line, and dims a draft\'s icon', () => {
     const el = row(pull())
     expect(el.dataset.testid).toBe('github-pr-76')
     getByText(el, '#76 Fix the crash')
-    expect(getByRole(el, 'img').className).toContain('codicon-git-pull-request')
-    expect(getByRole(el, 'img').className).toContain('remote-list-row__state--open')
-  })
-
-  it('dims the icon for a draft without changing its shape', () => {
-    const state = getByRole(row(pull({ isDraft: true })), 'img')
-    expect(state.className).toContain('codicon-git-pull-request')
-    expect(state.className).toContain('remote-list-row__state--draft')
-    expect(state.className).not.toContain('remote-list-row__state--open')
-  })
-
-  it('has no second line with no author, no draft and no review request', () => {
-    expect(queryByRole(row(pull()), 'group')).toBeNull()
+    expect(queryByRole(el, 'group')).toBeNull()
+    const draft = getByRole(row(pull({ isDraft: true })), 'img').className
+    expect(draft).toContain('remote-list-row__state--draft')
+    expect(draft).not.toContain('remote-list-row__state--open')
   })
 
   it.each([
@@ -239,25 +229,15 @@ describe('PullRequestsPaneView', () => {
     pane.dispose()
   })
 
-  it('resets on an All to Mine edit under the same id instead of keeping the old list', async () => {
+  it.each([
+    ['an All to Mine edit', { pullRequestsFilter: 'all' }, { pullRequestsFilter: 'mine' }],
+    ['a gh command edit', {}, { ghCommand: 'ghe' }],
+  ] as const)('resets on %s under the same id instead of keeping the old list', async (_case, before, after) => {
     bridge.pulls = [pull()]
-    const { pane } = await shown(workspace({ pullRequestsFilter: 'all' }))
+    const { pane } = await shown(workspace(before))
     expect(pane.el.querySelector('[data-testid="github-pr-76"]')).not.toBeNull()
     bridge.pulls = []
-    pane.show(workspace({ pullRequestsFilter: 'mine' }))
-    expect(pane.el.querySelector('[data-testid="github-pr-76"]')).toBeNull()
-    await tick()
-    expect(bridge.pullCalls).toEqual([['w1'], ['w1']])
-    getByText(pane.el, "You're not involved in any open pull requests on this repository.")
-    pane.dispose()
-  })
-
-  it('resets on a gh command edit under the same id instead of keeping the old list', async () => {
-    bridge.pulls = [pull()]
-    const { pane } = await shown(workspace())
-    expect(pane.el.querySelector('[data-testid="github-pr-76"]')).not.toBeNull()
-    bridge.pulls = []
-    pane.show(workspace({ ghCommand: 'ghe' }))
+    pane.show(workspace(after))
     expect(pane.el.querySelector('[data-testid="github-pr-76"]')).toBeNull()
     await tick()
     expect(bridge.pullCalls).toEqual([['w1'], ['w1']])
@@ -266,9 +246,7 @@ describe('PullRequestsPaneView', () => {
 
   it('shows the header browse link to the pulls page', async () => {
     const { pane } = await shown(workspace())
-    const browse = getByRole(pane.el, 'button', { name: 'Open pull requests on GitHub' })
-    expect(browse.title).toBe('Open pull requests on GitHub')
-    browse.click()
+    getByRole(pane.el, 'button', { name: 'Open pull requests on GitHub' }).click()
     expect(bridge.opened).toEqual(['https://github.com/o/r/pulls'])
     pane.dispose()
   })

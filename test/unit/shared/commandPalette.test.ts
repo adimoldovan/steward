@@ -9,15 +9,9 @@ const build = command('build', 'make build')
 const test = command('test', 'swift test')
 
 describe('results', () => {
-  it('returns every command and no files for an empty query', () => {
-    const r = results('', [build, test], [file('Main.swift')])
+  it.each(['', '   '])('returns every command and no files for the empty query %j', (query) => {
+    const r = results(query, [build, test], [file('Main.swift')])
     expect(r.commands).toEqual([build, test])
-    expect(r.files).toEqual([])
-  })
-
-  it('treats a whitespace-only query as empty', () => {
-    const r = results('   ', [build], [file('Main.swift')])
-    expect(r.commands).toEqual([build])
     expect(r.files).toEqual([])
   })
 
@@ -95,15 +89,9 @@ describe('results', () => {
     expect(r.files.map((f) => f.relativePath)).toEqual(['file1.txt', 'file3.txt', 'zzz-file0.txt'])
   })
 
-  it('is empty when nothing matches', () => {
-    const r = results('zzz', [build], [file('Main.swift')])
-    expect(isEmpty(r)).toBe(true)
-  })
-
-  // The one existing isEmpty call had both arrays empty, so `&&` vs `||` never mattered. An
-  // empty-query palette always has commands and no files — the single most common state this
-  // predicate is asked about — so both mixed cases need to read as non-empty.
-  it('is not empty when only one side has matches', () => {
+  // An empty-query palette has commands and no files, the most common state, so one side is enough.
+  it('is empty only when neither side matches', () => {
+    expect(isEmpty(results('zzz', [build], [file('Main.swift')]))).toBe(true)
     expect(isEmpty(results('', [build], []))).toBe(false)
     expect(isEmpty(results('main', [], [file('Main.swift')]))).toBe(false)
   })

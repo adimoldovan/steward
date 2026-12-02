@@ -8,155 +8,58 @@ import {
 } from '../../../src/shared/commandShortcut.ts'
 import type { WorkspaceCommand } from '../../../src/shared/workspace.ts'
 
-// Previous / Next Workspace menu combo keys — `[` and `]`.
-const MENU_COMBO_KEYS = ['[', ']']
-
 describe('parse / parseShortcut', () => {
-  it('parses command plus a letter', () => {
-    const shortcut = parseShortcut('cmd+d')
-    expect(shortcut?.character).toBe('d')
-    expect(shortcut?.modifiers).toEqual({ control: false, option: false, shift: false, command: true })
-  })
-
-  it('parses all modifiers', () => {
-    const shortcut = parseShortcut('ctrl+opt+shift+cmd+b')
-    expect(shortcut?.character).toBe('b')
-    expect(shortcut?.modifiers).toEqual({ control: true, option: true, shift: true, command: true })
-  })
-
-  it('accepts modifier aliases', () => {
-    expect(parseShortcut('command+d')?.modifiers).toEqual({
-      control: false,
-      option: false,
-      shift: false,
-      command: true,
-    })
-    expect(parseShortcut('cmd+option+b')?.modifiers).toEqual({
-      control: false,
-      option: true,
-      shift: false,
-      command: true,
-    })
-    expect(parseShortcut('cmd+alt+b')?.modifiers).toEqual({
-      control: false,
-      option: true,
-      shift: false,
-      command: true,
-    })
-    expect(parseShortcut('cmd+control+b')?.modifiers).toEqual({
-      control: true,
-      option: false,
-      shift: false,
-      command: true,
-    })
-  })
-
-  it('accepts mac modifier symbol tokens', () => {
-    const shortcut = parseShortcut('⌘+⇧+b')
-    expect(shortcut?.character).toBe('b')
-    expect(shortcut?.modifiers).toEqual({ control: false, option: false, shift: true, command: true })
-  })
-
-  it('is case-insensitive and lowercases the key', () => {
-    expect(parseShortcut('CMD+SHIFT+B')?.character).toBe('b')
-    expect(parseShortcut('Cmd+D')?.character).toBe('d')
-  })
-
-  it('ignores surrounding whitespace', () => {
-    const shortcut = parseShortcut('  cmd + shift + b  ')
-    expect(shortcut?.character).toBe('b')
-    expect(shortcut?.modifiers).toEqual({ control: false, option: false, shift: true, command: true })
-  })
-
-  it('accepts digit and punctuation keys', () => {
-    expect(parseShortcut('cmd+4')?.character).toBe('4')
-    expect(parseShortcut('cmd+/')?.character).toBe('/')
-  })
-
-  it('rejects reserved cmd+l', () => {
-    expect(parse('cmd+l')).toEqual({ ok: false, reason: 'reservedKey' })
-    expect(parseShortcut('CMD+L')).toBeNull()
-    expect(parseShortcut('cmd+shift+l')?.character).toBe('l')
-  })
-
-  it('allows an unreserved bare-command letter', () => {
-    expect(parseShortcut('cmd+d')?.character).toBe('d')
-    expect(parseShortcut('cmd+g')?.character).toBe('g')
-  })
-
-  it('allows reserved keys with extra modifiers', () => {
-    expect(parseShortcut('cmd+shift+k')?.modifiers).toEqual({
-      control: false,
-      option: false,
-      shift: true,
-      command: true,
-    })
-    expect(parseShortcut('cmd+opt+c')?.modifiers).toEqual({
-      control: false,
-      option: true,
-      shift: false,
-      command: true,
-    })
-    expect(parseShortcut('ctrl+cmd+w')?.character).toBe('w')
-  })
-
-  it('reports missingCommand', () => {
-    expect(parse('b')).toEqual({ ok: false, reason: 'missingCommand' })
-    expect(parse('shift+b')).toEqual({ ok: false, reason: 'missingCommand' })
-    expect(parse('ctrl+opt+b')).toEqual({ ok: false, reason: 'missingCommand' })
-  })
-
-  it('reports reservedKey for every bare-command reserved key', () => {
-    const keys = [
-      'a', 'b', 'c', 'f', 'h', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 's', 't', 'v', 'w', 'x', 'z', ',', '0', '-', '1', '2', '3',
-    ]
-    for (const key of keys) {
-      expect(parse(`cmd+${key}`), `cmd+${key} should report reservedKey`).toEqual({
-        ok: false,
-        reason: 'reservedKey',
-      })
-    }
-  })
-
-  it('reports reservedKey for the menu combos', () => {
-    for (const key of MENU_COMBO_KEYS) {
-      expect(parse(`ctrl+cmd+${key}`), `ctrl+cmd+${key} should report reservedKey`).toEqual({
-        ok: false,
-        reason: 'reservedKey',
-      })
-    }
-  })
-
-  it('leaves the menu combo keys free with other modifiers', () => {
-    for (const key of MENU_COMBO_KEYS) {
-      expect(parseShortcut(`cmd+${key}`)).not.toBeNull()
-      expect(parseShortcut(`cmd+shift+${key}`)).not.toBeNull()
-    }
-  })
-
-  // The reservation compares the whole modifier set — an extra modifier (⌥, here) on a
-  // reserved combo's own keys must still escape it, the same as any other reserved key.
-  it('leaves a menu combo key free with a third modifier added', () => {
-    const shortcut = parseShortcut('ctrl+opt+cmd+[')
+  // Read back through `display`, whose own test pins the ⌃⌥⇧⌘ order.
+  it.each([
+    ['cmd+d', '⌘D'],
+    ['ctrl+opt+shift+cmd+b', '⌃⌥⇧⌘B'],
+    ['command+d', '⌘D'],
+    ['cmd+option+b', '⌥⌘B'],
+    ['cmd+alt+b', '⌥⌘B'],
+    ['cmd+control+b', '⌃⌘B'],
+    ['⌘+⇧+b', '⇧⌘B'],
+    ['CMD+SHIFT+B', '⇧⌘B'],
+    ['  cmd + shift + b  ', '⇧⌘B'],
+    ['cmd+4', '⌘4'],
+    ['cmd+/', '⌘/'],
+    ['cmd+g', '⌘G'],
+    // A reserved key escapes its reservation with any extra modifier.
+    ['cmd+shift+l', '⇧⌘L'],
+    ['cmd+shift+k', '⇧⌘K'],
+    ['cmd+opt+c', '⌥⌘C'],
+    ['ctrl+cmd+w', '⌃⌘W'],
+    ['cmd+[', '⌘['],
+    ['cmd+shift+]', '⇧⌘]'],
+    ['ctrl+opt+cmd+[', '⌃⌥⌘['],
+  ])('parses %j as %s', (raw, shown) => {
+    const shortcut = parseShortcut(raw)
     expect(shortcut).not.toBeNull()
-    expect(shortcut?.character).toBe('[')
+    expect(display(shortcut!)).toBe(shown)
   })
 
-  it('rejects unknown tokens inherited from Object.prototype', () => {
-    // A plain object literal's lookup would resolve these to Object's own members instead of
-    // `undefined` — must fail exactly like any other unrecognized token.
-    expect(parseShortcut('cmd+constructor+b')).toBeNull()
-    expect(parseShortcut('cmd+__proto__+b')).toBeNull()
+  it.each([
+    ['b', 'missingCommand'],
+    ['shift+b', 'missingCommand'],
+    ['ctrl+opt+b', 'missingCommand'],
+    ['CMD+L', 'reservedKey'],
+    // The Previous / Next Workspace menu combos.
+    ['ctrl+cmd+[', 'reservedKey'],
+    ['ctrl+cmd+]', 'reservedKey'],
+    ...['', '   ', 'cmd', 'cmd+shift', 'cmd+a+b', 'cmd+cmd+b', 'cmd+foo+b', 'cmd+b+'].map((raw) => [raw, 'malformed']),
+    // A plain object lookup would resolve these to Object's own members.
+    ['cmd+constructor+b', 'malformed'],
+    ['cmd+__proto__+b', 'malformed'],
+  ])('refuses %j as %s', (raw, reason) => {
+    expect(parse(raw)).toEqual({ ok: false, reason })
+    expect(parseShortcut(raw)).toBeNull()
   })
 
-  it('reports malformed for structural problems', () => {
-    for (const raw of [
-      '', '   ', 'cmd', 'cmd+shift', 'cmd+a+b', 'cmd+cmd+b', 'cmd+foo+b', 'cmd+b+',
-      'cmd+constructor+b', 'cmd+__proto__+b',
-    ]) {
-      expect(parse(raw), `"${raw}" should report malformed`).toEqual({ ok: false, reason: 'malformed' })
-    }
-  })
+  it.each(['a', 'b', 'c', 'f', 'h', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 's', 't', 'v', 'w', 'x', 'z', ',', '0', '-', '1', '2', '3'])(
+    'reserves bare ⌘%s for the system or the app',
+    (key) => {
+      expect(parse(`cmd+${key}`)).toEqual({ ok: false, reason: 'reservedKey' })
+    },
+  )
 })
 
 describe('display', () => {

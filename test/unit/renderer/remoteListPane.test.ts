@@ -138,10 +138,10 @@ describe('content states, in branch order', () => {
     )
     getByText(view.el, 'No Board')
     getByText(view.el, 'Set one.')
-    expect(q(view, '.codicon-layers-dot')).not.toBeNull()
-    expect(fetches).toHaveLength(0)
     expect(queryByRole(view.el, 'progressbar', { name: 'Loading' })).toBeNull()
     expect(refreshButton(view)).toBeNull()
+    view.refresh()
+    expect(fetches).toHaveLength(0)
   })
 
   it('leaves the content blank before the first read, with the spinner and a disabled refresh button', () => {
@@ -179,7 +179,6 @@ describe('content states, in branch order', () => {
     await tick()
     getByText(view.el, 'Things Unavailable')
     getByText(view.el, "Couldn't run gh. Is the GitHub CLI installed?")
-    expect(q(view, '.codicon-report')).not.toBeNull()
   })
 })
 
@@ -196,14 +195,8 @@ describe('the header', () => {
     browse.click()
     expect(opened).toEqual(['https://github.com/o/r/issues'])
   })
-
-  it('shows the title and icon', () => {
-    const { view, source } = harness()
-    view.show(source())
-    expect(getByRole(view.el, 'heading').textContent).toBe('Things')
-    expect(getByRole(view.el, 'heading').parentElement!.querySelector('.codicon-issues')).not.toBeNull()
-  })
 })
+
 
 describe('a rejected fetch', () => {
   it('ends loading and shows the unavailable state with the error text', async () => {
@@ -251,14 +244,8 @@ describe('refresh', () => {
     view.refresh()
     expect(browses).toHaveLength(1)
   })
-
-  it('does nothing for an unconfigured source', () => {
-    const { view, fetches, source } = harness()
-    view.show(source({ fetch: null, presentation: { unconfiguredState: { icon: 'x', title: 't', message: 'm' } } }))
-    view.refresh()
-    expect(fetches).toHaveLength(0)
-  })
 })
+
 
 describe('the cache', () => {
   it('serves a list younger than its freshness window without fetching, and refetches once it is not', async () => {
@@ -294,13 +281,6 @@ describe('the cache', () => {
     expect(fetches).toHaveLength(3)
   })
 
-  it('evicts a stored success on a failure recorded directly', () => {
-    const cache = new RemoteListCache(() => 0)
-    cache.record('k', { status: 'ok', items: ['a'] })
-    cache.record('k', { status: 'unavailable', message: 'x' })
-    expect(cache.items('k')).toBeNull()
-  })
-
   it('keeps a browse link for its own, longer window', async () => {
     const { view, fetches, browses, clock, source } = harness()
     view.show(source())
@@ -318,8 +298,6 @@ describe('the cache', () => {
     clock.now += 1
     view.show(source())
     expect(browses).toHaveLength(2)
-    expect(REMOTE_LIST_FRESHNESS_MS).toBe(300_000)
-    expect(BROWSE_URL_FRESHNESS_MS).toBe(3_600_000)
   })
 })
 

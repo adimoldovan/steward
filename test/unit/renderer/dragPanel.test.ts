@@ -42,18 +42,11 @@ beforeEach(() => {
 })
 
 describe('dragPanelByHeader', () => {
-  it('moves the panel by the distance the pointer moved', () => {
+  it('moves the panel by the distance the pointer moved, and carries the offset over to the next drag', () => {
     const { panel, header } = mount()
 
     drag(header, [600, 320], [680, 380])
-
     expect(offsetOf(panel)).toEqual([80, 60])
-  })
-
-  it('carries the offset over from one drag to the next rather than jumping', () => {
-    const { panel, header } = mount()
-
-    drag(header, [600, 320], [680, 380])
     drag(header, [600, 320], [620, 340])
 
     expect(offsetOf(panel)).toEqual([100, 80])
@@ -73,22 +66,15 @@ describe('dragPanelByHeader', () => {
     expect(PANEL.top + nearY).toBe(0)
   })
 
-  it('ignores a pointer that never pressed the header', () => {
+  it('ignores a pointer that never pressed the header, and leaves a press on a control inside it to that control', () => {
     const { panel, header } = mount()
-
     header.dispatchEvent(new PointerEvent('pointermove', { clientX: 900, clientY: 900, pointerId: 1, bubbles: true }))
-
     expect(panel.style.transform).toBe('')
-  })
 
-  it('leaves a press on a control inside the header to that control', () => {
-    const { panel, header } = mount()
     const button = document.createElement('button')
     header.append(button)
-
     button.dispatchEvent(new PointerEvent('pointerdown', { clientX: 600, clientY: 320, pointerId: 1, bubbles: true }))
     header.dispatchEvent(new PointerEvent('pointermove', { clientX: 700, clientY: 400, pointerId: 1, bubbles: true }))
-
     expect(panel.style.transform).toBe('')
   })
 

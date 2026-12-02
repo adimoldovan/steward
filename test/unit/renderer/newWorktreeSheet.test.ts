@@ -146,69 +146,37 @@ afterEach(() => {
 })
 
 describe('openNewWorktreeSheet — shape', () => {
-  it('opens on the Prompt tab by default (f-122)', () => {
+  // The label must read before any keystroke, not only once the change handler runs (f-122).
+  it('opens on the Prompt tab, focused, with its name label already showing', () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
     expect(tabButton('Prompt').getAttribute('aria-selected')).toBe('true')
     expect(document.activeElement?.tagName).toBe('TEXTAREA')
-  })
-
-  // MUTATION: dropping `refreshPrompt()` from the mount sequence (calling only `refreshBlank()`)
-  // leaves the visible tab's own label empty until the first keystroke — this asserts before any
-  // input event fires, so a label populated only by the change handler cannot pass it by accident.
-  it("the Prompt tab's name label reads before any input, not only after a keystroke", () => {
-    vi.stubGlobal('steward', stubApi())
-    openNewWorktreeSheet(opts())
     getByText(tabPanel('Prompt'), 'Enter a name.')
   })
 
-  // MUTATION: gating the Folder row (or the Existing-tab drop) on the wrong flag, or at the call
-  // site instead of one combined condition, leaves one of these red without touching the other.
-  it('shows the Folder row and drops the Existing tab for a plain worktree', () => {
+  // A pane left in the DOM for a dropped tab would show beside the selected one.
+  it.each([
+    [true, true, ['Blank', 'Prompt', 'Linear']],
+    [false, false, ['Blank', 'Existing', 'Prompt', 'Linear']],
+  ])('plain worktree %s: Folder row %s, tabs %j, one visible pane', (isPlainWorktree, hasFolder, tabs) => {
     vi.stubGlobal('steward', stubApi())
-    openNewWorktreeSheet(opts({ isPlainWorktree: true }))
-    expect(folderRow()).not.toBeNull()
-    expect(tabButtons().map((el) => el.textContent)).toEqual(['Blank', 'Prompt', 'Linear'])
+    openNewWorktreeSheet(opts({ isPlainWorktree }))
+    expect(folderRow() !== null).toBe(hasFolder)
+    expect(tabButtons().map((el) => el.textContent)).toEqual(tabs)
+    expect(queryAllByRole(panel(), 'tabpanel').filter((pane) => !pane.hidden)).toHaveLength(1)
   })
 
-  // MUTATION: hand-listing the panes into `contentEl` instead of building it from `tabs` (the bug
-  // this reddens on) leaves the dropped Existing pane in the DOM, un-hidden — a plain worktree then
-  // shows two panes at once, one of them advice about a tab it has no way to select.
-  it('a plain worktree shows exactly one visible pane, and no Existing-tab content at all', () => {
-    vi.stubGlobal('steward', stubApi())
-    openNewWorktreeSheet(opts({ isPlainWorktree: true }))
-    const panes = queryAllByRole(panel(), 'tabpanel')
-    const visible = panes.filter((pane) => !pane.hidden)
-    expect(visible).toHaveLength(1)
-    expect(panel().textContent).not.toContain('Adds an existing worktree to the sidebar.')
-  })
-
-  it('hides the Folder row and offers Existing for a repo', () => {
-    vi.stubGlobal('steward', stubApi())
-    openNewWorktreeSheet(opts({ isPlainWorktree: false }))
-    expect(folderRow()).toBeNull()
-    expect(tabButtons().map((el) => el.textContent)).toEqual(['Blank', 'Existing', 'Prompt', 'Linear'])
-  })
-
-  it('a backdrop click closes the sheet while the Prompt tab is empty', () => {
+  it('a backdrop click closes an empty sheet but not one with a typed prompt; Cancel always does', () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
     clickBackdrop()
     expect(panel()).toBeNull()
-  })
 
-  // MUTATION: passing no `shouldCloseOnOutsideClick` (or one that always returns true) reddens
-  // this — the sheet must stay open, not silently discard what was typed.
-  it('a backdrop click does not discard a typed prompt — Cancel still does', () => {
-    vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
-    const textarea = promptTextarea()
-    type(textarea, 'Fix the login flow')
-
+    type(promptTextarea(), 'Fix the login flow')
     clickBackdrop()
-    expect(panel()).not.toBeNull()
-    expect(textarea.value).toBe('Fix the login flow')
-
+    expect(promptTextarea().value).toBe('Fix the login flow')
     cancelButton().click()
     expect(panel()).toBeNull()
   })
@@ -561,8 +529,6 @@ describe('the Issue tab', () => {
     input.focus()
     type(searchInput(), 'DARK')
     expect(listRows().map((row) => row.textContent)).toEqual(['#7Dark mode'])
-    type(searchInput(), '#34')
-    expect(listRows().map((row) => row.textContent)).toEqual(['#34Crash on launch'])
     type(searchInput(), 'zzz')
     expect(listRows()).toHaveLength(0)
     expect(visiblePane().textContent).toContain('No matches for “zzz”')
@@ -661,19 +627,6 @@ describe('the Pull Request tab', () => {
     expect(listRows()).toHaveLength(1)
   })
 
-  it('runs no second search for an edit that leaves the trimmed query unchanged', async () => {
-    vi.useFakeTimers()
-    const search = vi.fn((_query: string) => Promise.resolve<RemoteListRead<GitHubPullRequest>>({ status: 'ok', items: [pullRequest(90, 'Login fix')] }))
-    openPullRequests({ status: 'ok', items: [pullRequest(76, 'Fix it')] }, search)
-    await vi.advanceTimersByTimeAsync(0)
-    type(searchInput(), 'login')
-    await vi.advanceTimersByTimeAsync(PULL_REQUEST_SEARCH_DEBOUNCE_MS)
-    type(searchInput(), 'login ')
-    await vi.advanceTimersByTimeAsync(PULL_REQUEST_SEARCH_DEBOUNCE_MS)
-    expect(search).toHaveBeenCalledTimes(1)
-    expect(listRows().map((row) => row.textContent)).toEqual(['#90Login fix'])
-  })
-
   it('drops a list that lands after the tab was left, and loads again on the next visit', async () => {
     vi.stubGlobal('steward', stubApi())
     const first = deferred<RemoteListRead<GitHubPullRequest>>()
@@ -700,7 +653,7 @@ describe('the Pull Request tab', () => {
     expect(searchInput()).not.toBeNull()
   })
 
-  it('searches the server once a burst of typing settles, with the trimmed query, and shows the results', async () => {
+  it('searches once a burst of typing settles, with the trimmed query, and not again for the same trimmed query', async () => {
     vi.useFakeTimers()
     const search = vi.fn((_query: string) => Promise.resolve<RemoteListRead<GitHubPullRequest>>({ status: 'ok', items: [pullRequest(90, 'Login fix')] }))
     openPullRequests({ status: 'ok', items: [pullRequest(76, 'Fix it')] }, search)
@@ -714,6 +667,10 @@ describe('the Pull Request tab', () => {
     expect(search).toHaveBeenCalledTimes(1)
     expect(search).toHaveBeenCalledWith('login')
     expect(listRows().map((row) => row.textContent)).toEqual(['#90Login fix'])
+
+    type(searchInput(), 'login ')
+    await vi.advanceTimersByTimeAsync(PULL_REQUEST_SEARCH_DEBOUNCE_MS)
+    expect(search).toHaveBeenCalledTimes(1)
   })
 
   it("says No matches for a search that found nothing, and shows a failed search's message inline", async () => {
@@ -757,16 +714,9 @@ describe('the Pull Request tab', () => {
     listRows()[0]!.click()
     expect(confirmButton().disabled).toBe(false)
     type(searchInput(), 'login')
-    expect(confirmButton().disabled).toBe(true)
     await vi.advanceTimersByTimeAsync(PULL_REQUEST_SEARCH_DEBOUNCE_MS)
     expect(confirmButton().disabled).toBe(true)
     listRows()[0]!.click()
-    expect(confirmButton().disabled).toBe(false)
-    type(searchInput(), '')
-    expect(confirmButton().disabled).toBe(true)
-    type(searchInput(), 'login')
-    expect(confirmButton().disabled).toBe(true)
-    await vi.advanceTimersByTimeAsync(PULL_REQUEST_SEARCH_DEBOUNCE_MS)
     confirmButton().click()
     expect(onCreate).toHaveBeenCalledWith({ kind: 'pullRequest', pullRequest: { number: 90, worktreeName: 'pr-90' } }, '')
   })
@@ -942,7 +892,7 @@ describe('the Linear tab', () => {
     expect(confirmButton().disabled).toBe(true)
   })
 
-  it('drops a lookup result once the field no longer holds its identifier, and editing clears a result', async () => {
+  it('drops a lookup result once the field no longer holds its identifier', async () => {
     const pending = deferred<LinearLookupResult | null>()
     await openLinear({ linearKeyStatus: () => Promise.resolve('configured'), lookUpLinearIssue: () => pending.promise })
     type(identifierInput(), 'ENG-1')

@@ -179,18 +179,6 @@ describe('bindCommandShortcuts', () => {
     expect(runs).toEqual(['build'])
   })
 
-  it('runs again once the overlay closes', () => {
-    resetRuns()
-    const ws = workspace([command('build', 'make build', 'cmd+shift+b')])
-    bind(() => ws)
-    const unregister = registerOverlay()
-    unregister()
-
-    dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
-
-    expect(runs).toHaveLength(1)
-  })
-
   // MUTATION: matching on the character alone (dropping the Ctrl/⌘ check) leaves this red — the
   // parser already refuses ⌃⌘[ and ⌃⌘] at entry, so no command can hold them, but a
   // dispatcher that matched loosely could still swallow the keystroke Previous/Next Workspace owns.

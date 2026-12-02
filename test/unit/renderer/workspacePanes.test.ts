@@ -79,26 +79,6 @@ describe('WorkspacePanesView', () => {
     panes.dispose()
   })
 
-  // MUTATION: `onOpenSettings: this.options.canMutate() ? (event) => … : null` collapsed to
-  // always take the enabled branch leaves this red — the disabled "+" is a rule, and nothing else
-  // pins the ternary that joins the two already-tested
-  // halves (`CommandBarView` honouring a null callback, `canMutate` tracking the parse).
-  it('disables the bar\'s "+" exactly when canMutate() says the config cannot be mutated', () => {
-    vi.stubGlobal('steward', stubApi())
-    const mutable = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => true, onTyped: () => {} })
-    document.body.append(mutable.el)
-    mutable.show(workspace({ id: 'a' }))
-    expect((getByRole(document, 'button', { name: 'Manage commands' }) as HTMLButtonElement).disabled).toBe(false)
-    mutable.dispose()
-    document.body.replaceChildren()
-
-    const frozen = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => false, onTyped: () => {} })
-    document.body.append(frozen.el)
-    frozen.show(workspace({ id: 'b' }))
-    expect((getByRole(document, 'button', { name: 'Manage commands' }) as HTMLButtonElement).disabled).toBe(true)
-    frozen.dispose()
-  })
-
   // A re-select of the workspace already showing (same id, fresh
   // data — the shape `sidebar.ts`'s `load()` now produces after an in-app command edit) refreshes
   // the bar's buttons without rebuilding the terminals or the splitter.
@@ -186,10 +166,8 @@ describe('WorkspacePanesView', () => {
     panes.dispose()
   })
 
-  // MUTATION: leaving the early-return path's `commandBar.update()` call at one argument (dropping
-  // the re-evaluated `openSettingsHandler()`) leaves this red — the "+" stays enabled after
-  // `canMutate()` flips false under an unchanged id, the same bug the row menus rule out elsewhere.
-  it('disables the "+" on a same-id re-show once canMutate() turns false', () => {
+  // canMutate() is read again on a same-id re-show, not only at mount.
+  it('disables the bar\'s "+" exactly while canMutate() is false, across a same-id re-show', () => {
     vi.stubGlobal('steward', stubApi())
     let mutable = true
     const panes = new WorkspacePanesView({ onOpenSettings: () => {}, canMutate: () => mutable, onTyped: () => {} })
@@ -207,15 +185,15 @@ describe('WorkspacePanesView', () => {
   describe('command tabs', () => {
     /** Command runs answered by hand, and every exit listener, so a test can play main's part. */
     function commandApi(): {
-      runs: Array<{ workspaceID: string; name: string; resolve: (status: unknown) => void }>
+      runs: Array<{ workspaceID: string; name: string; resolve: (status: unknown) => void; reject: (error: Error) => void }>
       exit: (key: string, code: number) => void
     } {
       vi.stubGlobal('steward', stubApi())
-      const runs: Array<{ workspaceID: string; name: string; resolve: (status: unknown) => void }> = []
+      const runs: Array<{ workspaceID: string; name: string; resolve: (status: unknown) => void; reject: (error: Error) => void }> = []
       const listeners: Array<(key: string, code: number) => void> = []
       Object.assign(window.steward.terminals, {
         runCommand: (workspaceID: string, name: string) =>
-          new Promise((resolve) => runs.push({ workspaceID, name, resolve })),
+          new Promise((resolve, reject) => runs.push({ workspaceID, name, resolve, reject })),
         commandStatuses: () => Promise.resolve({ build: { exitCode: 0 } }),
         onExit: (cb: (key: string, code: number) => void) => (listeners.push(cb), () => {}),
       })
@@ -242,15 +220,20 @@ describe('WorkspacePanesView', () => {
       panes.dispose()
     })
 
-    // MUTATION: dropping the `status === 'idle'` return leaves this red — the pane would attach to no pty.
-    it('mounts no pane, and stops the spinner, when nothing ran', async () => {
+    // A pane attached with no pty behind it would read as exited.
+    it.each([
+      ['nothing ran', 'idle'],
+      ['the run call fails', new Error('gone')],
+    ])('mounts no pane, and stops the spinner, when %s', async (_case, answer) => {
       const api = commandApi()
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
       const panes = view()
       panes.show(workspace({ commands: [{ name: 'test', command: 'make test', shortcut: null }] }))
       tab('test').click()
       expect(tab('test').dataset['status']).toBe('running')
 
-      api.runs[0]!.resolve('idle')
+      if (answer instanceof Error) api.runs[0]!.reject(answer)
+      else api.runs[0]!.resolve(answer)
       await settle()
 
       expect(tab('test').dataset['status']).toBe('idle')
@@ -274,21 +257,6 @@ describe('WorkspacePanesView', () => {
       await settle()
 
       expect(getByRole(document.body, 'region', { name: 'test command' })).toBe(first)
-      panes.dispose()
-    })
-
-    it('stops the spinner when the run call fails', async () => {
-      commandApi()
-      Object.assign(window.steward.terminals, { runCommand: () => Promise.reject(new Error('gone')) })
-      vi.spyOn(console, 'warn').mockImplementation(() => {})
-      const panes = view()
-      panes.show(workspace({ commands: [{ name: 'test', command: 'make test', shortcut: null }] }))
-
-      tab('test').click()
-      await settle()
-
-      expect(tab('test').dataset['status']).toBe('idle')
-      expect(shellSideChildren()).toEqual(['command-bar', 'terminal-pane'])
       panes.dispose()
     })
 

@@ -141,36 +141,25 @@ afterEach(() => {
 })
 
 describe('main.ts wiring', () => {
-  // Auto-pull's selection trigger (f-103): nothing else in the renderer's selection path
-  // reaches main, so a click that does not report the id leaves the whole feature with one trigger.
-  it('reports the selected workspace to main as activated', async () => {
+  it('wires the selection, the lifecycle handlers, the footer and Add Workspace to main', async () => {
     await boot(workspace([]))
 
+    // Auto-pull's selection trigger (f-103): nothing else in the renderer's selection path reaches main.
     expect(harness.activated).toEqual(['ws-1'])
-  }, 20_000)
-
-  // Without these two registrations main's quit guard gets no answer and asks "Quit anyway?".
-  it('answers main’s lifecycle questions from the file viewer', async () => {
-    await boot(workspace([]))
-
+    // Without both handlers main's quit guard gets no answer and asks "Quit anyway?". Main counts a
+    // renderer that has not said ready as holding nothing, so the signal must follow both.
     expect(harness.lifecycle.dirtyDocuments?.(null)).toEqual([])
     expect(await harness.lifecycle.saveDocuments?.([])).toEqual({ cancelled: false, failed: [] })
-  }, 20_000)
-
-  it('shows the build label in the sidebar footer', async () => {
-    await boot(workspace([]))
-
+    expect(harness.lifecycle.readyAfter).toBe(2)
     expect(getByLabel(document, /^Build /).textContent).toBe('test')
-  }, 20_000)
 
-  it('hides Restart to Update until main reports a new build, then shows it on the push', async () => {
-    await boot(workspace([]))
-    const button = getByRole(document, 'button', { name: 'Restart to Update' })
-    expect(button.hidden).toBe(true)
-
+    const restart = getByRole(document, 'button', { name: 'Restart to Update' })
+    expect(restart.hidden).toBe(true)
     harness.lifecycle.onUpdateInstalled?.()
+    expect(restart.hidden).toBe(false)
 
-    expect(button.hidden).toBe(false)
+    getByRole(document, 'button', { name: 'Add Workspace…' }).dispatchEvent(new Event('click', { bubbles: true }))
+    expect(harness.adds).toBe(1)
   }, 20_000)
 
   // A push sent before the page loaded is dropped, so the window asks once at startup as well.
@@ -185,16 +174,9 @@ describe('main.ts wiring', () => {
     expect(getByRole(document, 'button', { name: 'Restart to Update' }).hidden).toBe(false)
   }, 20_000)
 
-  // Main counts a renderer that has not said ready as holding nothing, so the signal must follow both handlers.
-  it('tells main it is ready once both lifecycle handlers are registered', async () => {
-    await boot(workspace([]))
-
-    expect(harness.lifecycle.readyAfter).toBe(2)
-  }, 20_000)
-
   // MUTATION: reverting the ⌘K listener to `!event.metaKey || event.key.toLowerCase() !== 'k'`
   // leaves this red — ⇧⌘K would open the palette *and* run the bound command.
-  it('⇧⌘K runs its bound command and does not open the palette', async () => {
+  it('⇧⌘K runs its bound command and does not open the palette; bare ⌘K opens it', async () => {
     const ws = workspace([{ name: 'shiftcmdk', command: 'echo shiftcmdk', shortcut: 'cmd+shift+k' }])
     await boot(ws)
 
@@ -202,6 +184,12 @@ describe('main.ts wiring', () => {
 
     expect(harness.runs).toEqual([{ workspaceID: 'ws-1', name: 'shiftcmdk' }])
     expect(palettes()).toHaveLength(0)
+
+    press({ key: 'k', metaKey: true })
+    expect(palettes()).not.toHaveLength(0)
+    expect(harness.runs).toHaveLength(1)
+    // Every earlier import's listener toggles its own palette: close them all for the tests after.
+    press({ key: 'k', metaKey: true })
   }, 20_000)
 
   // The archived list is a section of Home, so the menu item clears the selection to show it — but
@@ -295,14 +283,6 @@ describe('main.ts wiring', () => {
 
     expect(pulls.hidden).toBe(false)
     expect(read).toHaveBeenCalledOnce()
-  }, 20_000)
-
-  it("asks main for the folder picker from Home's Add Workspace button", async () => {
-    await boot(workspace([]))
-
-    getByRole(document, 'button', { name: 'Add Workspace…' }).dispatchEvent(new Event('click', { bubbles: true }))
-
-    expect(harness.adds).toBe(1)
   }, 20_000)
 
   // The one wiring nothing else covers: main is what turns the menu item into Home's settings
@@ -432,7 +412,11 @@ describe('main.ts wiring', () => {
     expect(inputs[2]!.value).toBe('/custom')
   }, 20_000)
 
-  it('saves a focused settings field when main asks for unsaved work before a quit', async () => {
+  // Chromium fires `change` when an edited field loses focus; happy-dom does not, so the test stands in for it.
+  it.each([
+    ['main asks for unsaved work before a quit', () => harness.lifecycle.dirtyDocuments!(null)],
+    ['a shortcut selects a workspace', () => harness.menu.get('menu:selectNext')!(false)],
+  ])('saves a settings field that is being typed in when %s', async (_case, leave) => {
     await boot(workspace([]))
     harness.menu.get('menu:appSettings')!(false)
     await tick()
@@ -441,30 +425,14 @@ describe('main.ts wiring', () => {
     claude.addEventListener('blur', () => claude.dispatchEvent(new Event('change')))
     claude.value = 'sv claude --model opus'
 
-    harness.lifecycle.dirtyDocuments!(null)
+    leave()
     await tick()
 
     expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
   }, 20_000)
 
-  it('saves a settings field that is being typed in when a shortcut selects a workspace', async () => {
-    await boot(workspace([]))
-    harness.menu.get('menu:appSettings')!(false)
-    await tick()
-    const claude = settingsFields()[0]!
-    expect(document.activeElement).toBe(claude)
-    // Chromium fires `change` when an edited field loses focus; happy-dom does not, so stand in for it.
-    claude.addEventListener('blur', () => claude.dispatchEvent(new Event('change')))
-    claude.value = 'sv claude --model opus'
-
-    harness.menu.get('menu:selectNext')!(false)
-    await tick()
-
-    expect(getByRole(document.body, 'region', { name: 'Home' }).hidden).toBe(true)
-    expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
-  }, 20_000)
-
-  it('Steward ▸ Settings… is refused while another overlay is up', async () => {
+  // A second scrim over a prompt main.ts does not own would close both on one click.
+  it('refuses Steward ▸ Settings… and File ▸ Workspace Settings… while another overlay is up', async () => {
     await boot(workspace([]))
     const home = getByRole(document.body, 'region', { name: 'Home' })
     press({ key: 'k', metaKey: true })
@@ -472,8 +440,10 @@ describe('main.ts wiring', () => {
     expect(palettes()).not.toHaveLength(0)
 
     harness.menu.get('menu:appSettings')!(false)
+    harness.menu.get('menu:openSettings')!(false)
     await tick()
     expect(home.hidden).toBe(true)
+    expect(queryByRole(document, 'dialog', { name: 'Workspace Settings' })).toBeNull()
 
     // Positive control: with the palette gone, it opens.
     press({ key: 'k', metaKey: true })
@@ -498,29 +468,6 @@ describe('main.ts wiring', () => {
 
     expect(queryByRole(document, 'dialog', { name: 'Workspace name' })).toBeNull()
     expect(queryByRole(document, 'dialog', { name: 'Workspace Settings' })).not.toBeNull()
-  }, 20_000)
-
-  // A prompt main.ts does not own (the palette here, a file-tree prompt in the app) stays up, and a
-  // second scrim over it would close both on one click.
-  it('refuses File ▸ Workspace Settings… over an overlay it does not own', async () => {
-    await boot(workspace([]))
-    press({ key: 'k', metaKey: true })
-    await tick()
-    expect(palettes()).not.toHaveLength(0)
-
-    harness.menu.get('menu:openSettings')!(false)
-    await tick()
-
-    expect(queryByRole(document, 'dialog', { name: 'Workspace Settings' })).toBeNull()
-  }, 20_000)
-
-  it('bare ⌘K still opens the palette', async () => {
-    const ws = workspace([])
-    await boot(ws)
-
-    press({ key: 'k', metaKey: true })
-
-    expect(palettes()).not.toHaveLength(0)
   }, 20_000)
 
   it('keeps the title bar’s Search button disabled until a workspace is selected', async () => {

@@ -18,10 +18,11 @@ function open(
     issueSource: 'github',
     fizzyBoardID: '',
   },
+  browserURL = '',
 ): ReturnType<typeof vi.fn> {
   const onCommit = vi.fn()
   openSettingsPrompt({
-    initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL: '', archiveCommand: '', autoPullOnActivate, commands, pullRequestsFilter: 'mine', ...issues },
+    initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL, archiveCommand: '', autoPullOnActivate, commands, pullRequestsFilter: 'mine', ...issues },
     showRemoteCommand: true,
     claudePlaceholder: 'claude',
     onCommit,
@@ -30,16 +31,7 @@ function open(
 }
 
 describe('settings prompt Default URL', () => {
-  function openWith(browserURL: string): ReturnType<typeof vi.fn> {
-    const onCommit = vi.fn()
-    openSettingsPrompt({
-      initial: { claudeCommand: '', remoteCommand: '', ghCommand: '', browserURL, archiveCommand: '', autoPullOnActivate: true, commands: [], pullRequestsFilter: 'mine', issuesEnabled: true, issueSource: 'github', fizzyBoardID: '' },
-      showRemoteCommand: true,
-      claudePlaceholder: 'claude',
-      onCommit,
-    })
-    return onCommit
-  }
+  const openWith = (browserURL: string): ReturnType<typeof vi.fn> => open([], true, undefined, browserURL)
 
   function warning(): HTMLElement {
     return getByRole(document.body, 'alert')
@@ -49,16 +41,11 @@ describe('settings prompt Default URL', () => {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
   }
 
-  afterEach(() => {
-    document.body.replaceChildren()
-  })
-
   it('labels the field Default URL with an about:blank placeholder, seeded with the stored value', () => {
     openWith(' localhost:3000 ')
     const input = field('Default URL')
     expect(input.value).toBe(' localhost:3000 ')
     expect(input.placeholder).toBe('about:blank')
-    expect(input.getAttribute('aria-label')).toBe('Default URL')
     expect(warning().hidden).toBe(true)
   })
 
@@ -152,51 +139,24 @@ afterEach(() => {
 })
 
 describe('settings prompt auto-pull checkbox', () => {
-  it.each([
-    ['checked when seeded on, for an untouched workspace', true],
-    ['unchecked when seeded off', false],
-  ])('is %s', (_name, seeded) => {
-    open([], seeded)
+  it.each([true, false])('starts as seeded (%s) and commits the live state, not the seed', (seeded) => {
+    const onCommit = open([], seeded)
     expect(autoPullCheckbox().checked).toBe(seeded)
-  })
-
-  // Saving always writes an explicit boolean, whether or not the checkbox was touched.
-  it('commits its seeded value unchanged when left alone', () => {
-    const onCommit = open([], true)
-    commitPrompt()
-    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ autoPullOnActivate: true }))
-  })
-
-  // MUTATION: reading `options.initial.autoPullOnActivate` instead of the live checkbox state at
-  // commit time leaves this red — a toggle before Done would be silently dropped.
-  it('commits the toggled value, not the seeded one', () => {
-    const onCommit = open([], true)
     autoPullCheckbox().click()
     commitPrompt()
-    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ autoPullOnActivate: false }))
+    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ autoPullOnActivate: !seeded }))
   })
 })
 
 describe('settings prompt Commands section', () => {
-  it('lists commands in order, each with edit and delete', () => {
+  // The HTML `title` doubles as the tooltip, so it carries the row's name.
+  it('lists commands in order, each with an Edit and a Delete that name the row', () => {
     open([
       { name: 'build', command: 'make build', shortcut: null },
       { name: 'test', command: 'make test', shortcut: null },
     ])
 
-    const names = queryAllByRole(commandList(), 'listitem').map(nameOf)
-    expect(names).toEqual(['build', 'test'])
-    expect(queryAllByRole(commandList(), 'button', { name: 'Edit' })).toHaveLength(2)
-    expect(queryAllByRole(commandList(), 'button', { name: 'Delete' })).toHaveLength(2)
-  })
-
-  // The HTML `title` doubles as the tooltip and the accessible name, so it carries the row's name.
-  it('names its row in the Edit and Delete titles, not a static label', () => {
-    open([
-      { name: 'build', command: 'make build', shortcut: null },
-      { name: 'test', command: 'make test', shortcut: null },
-    ])
-
+    expect(queryAllByRole(commandList(), 'listitem').map(nameOf)).toEqual(['build', 'test'])
     const editTitles = getAllByRole(commandList(), 'button', { name: 'Edit' }).map((el) => el.getAttribute('title'))
     const deleteTitles = getAllByRole(commandList(), 'button', { name: 'Delete' }).map((el) => el.getAttribute('title'))
     expect(editTitles).toEqual(['Edit build', 'Edit test'])
@@ -219,8 +179,9 @@ describe('settings prompt Commands section', () => {
     ['a malformed shortcut', 'cmd++b', 'Not a valid shortcut. Use ⌘ plus one key, e.g. cmd+shift+b.'],
     ['a shortcut missing ⌘', 'shift+b', 'A shortcut must include ⌘, e.g. cmd+shift+b.'],
     ['a reserved shortcut', 'cmd+s', 'That shortcut is reserved by the system or app. Try another key or modifiers, e.g. cmd+shift+s.'],
+    ['another command\'s shortcut', 'cmd+shift+b', 'That shortcut is already used by another command.'],
   ])('gives %s its own message', (_name, shortcut, message) => {
-    open([])
+    open([{ name: 'other', command: 'make other', shortcut: 'cmd+shift+b' }])
     openAddEditor()
     setValue(field('Name'), 'build')
     setValue(field('Command'), 'make build')
@@ -230,36 +191,31 @@ describe('settings prompt Commands section', () => {
     expect(saveDisabled()).toBe(true)
   })
 
-  it('catches a shortcut that duplicates another command\'s', () => {
-    open([{ name: 'build', command: 'make build', shortcut: 'cmd+shift+b' }])
-    openAddEditor()
-    setValue(field('Name'), 'test')
-    setValue(field('Command'), 'make test')
-    setValue(field('Shortcut'), 'cmd+shift+b')
-
-    expect(errorMessage()).toBe('That shortcut is already used by another command.')
-    expect(saveDisabled()).toBe(true)
-  })
-
   // MUTATION: passing `undefined`/null unconditionally instead of the target index to
   // `shortcutDisplays` (i.e. never excluding) leaves this red — editing "build" would flag its own
   // unchanged shortcut as a duplicate of itself.
-  it('does not flag a command\'s own unchanged shortcut as a duplicate of itself while editing it', () => {
+  it('lets an edit keep the command\'s own name and shortcut', () => {
     open([{ name: 'build', command: 'make build', shortcut: 'cmd+shift+b' }])
     editCommandAt(0)
+    setValue(field('Command'), 'make all')
 
     expect(errorMessage()).toBe('')
     expect(saveDisabled()).toBe(false)
   })
 
-  // MUTATION: committing on Cancel (or not restoring the list view) leaves this red.
-  it('discards an in-progress add when its own Cancel is clicked', () => {
+  // Escape at the document reaches no field's own handler, so only the top-level gate decides it.
+  it.each([
+    ['its Cancel', () => buttonLabelled('Cancel').click()],
+    ['Escape on its own field', () => field('Name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+    ['Escape at the document', () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))],
+  ])('discards an in-progress add on %s, and keeps the prompt open', (_route, discard) => {
     const onCommit = open([])
     openAddEditor()
     setValue(field('Name'), 'build')
     setValue(field('Command'), 'make build')
-    buttonLabelled('Cancel').click()
+    discard()
 
+    expect(dialog()).not.toBeNull()
     getByText(document.body, 'No commands yet.')
     commitPrompt()
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
@@ -290,22 +246,6 @@ describe('settings prompt Commands section', () => {
 
     expect(dialog()).toBeNull()
     expect(onCommit).not.toHaveBeenCalled()
-  })
-
-  // With an edit open, Escape cancels that edit and keeps the prompt. Dispatched at the document,
-  // so no field's own handler is on the event's path: only the top-level gate decides this.
-  it('cancels an open edit on Escape reaching the document directly, without closing the whole prompt', () => {
-    const onCommit = open([])
-    openAddEditor()
-    setValue(field('Name'), 'build')
-    setValue(field('Command'), 'make build')
-
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-
-    expect(dialog()).not.toBeNull()
-    getByText(document.body, 'No commands yet.')
-    commitPrompt()
-    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
   })
 
   // MUTATION: dropping the shortcut (or the name/command trim) from the built command leaves this
@@ -407,31 +347,6 @@ describe('settings prompt Commands section', () => {
     expect(saveDisabled()).toBe(false)
   })
 
-  // MUTATION: building `takenNames` without excluding the edited index leaves this red.
-  it('lets an edit keep the command\'s own name', () => {
-    open([{ name: 'build', command: 'make build', shortcut: null }])
-    editCommandAt(0)
-
-    setValue(field('Command'), 'make all')
-
-    expect(saveDisabled()).toBe(false)
-  })
-
-  // The Escape key, bound to the editor's own fields; the Cancel button has its own test above.
-  // MUTATION: turning the editor's own Escape into `saveEdit()` leaves this red.
-  it('discards an in-progress add on the editor\'s own Escape, without closing the whole prompt', () => {
-    const onCommit = open([])
-    openAddEditor()
-    setValue(field('Name'), 'build')
-    setValue(field('Command'), 'make build')
-    field('Name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-
-    expect(dialog()).not.toBeNull()
-    getByText(document.body, 'No commands yet.')
-    commitPrompt()
-    expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
-  })
-
   // MUTATION: weakening `!el.contains(target)` to `target !== el` leaves this red — the first click
   // into the Name field would close the prompt and discard the edit.
   it('does not treat a click inside the command editor as an outside click', () => {
@@ -480,7 +395,6 @@ describe('the issue settings rows', () => {
     getByRole(document.body, 'heading', { name: 'Issues & Pull Requests' })
     expect(queryAllByRole(getByRole(document.body, 'radiogroup', { name: 'Issues' }), 'radio').map(nameOf)).toEqual(['GitHub', 'Fizzy', 'Off'])
     expect(issues('github').checked).toBe(true)
-    expect(queryByRole(document.body, 'checkbox', { name: 'Issues' })).toBeNull()
   })
 
   it('starts on Off when Issues is disabled, whatever the stored source', () => {
@@ -535,14 +449,9 @@ describe('the pull requests picker', () => {
     }) as HTMLInputElement
   const base = { issuesEnabled: true, issueSource: 'github' as const, fizzyBoardID: '' }
 
-  it('offers All, Mine and Off, in that order', () => {
-    open()
-    const group = getByRole(document.body, 'radiogroup', { name: 'Pull Requests' })
-    expect(queryAllByRole(group, 'radio').map(nameOf)).toEqual(['All', 'Mine', 'Off'])
-  })
-
-  it.each(['all', 'mine', 'noPullRequests'] as const)('starts on the initial filter %s', (filter) => {
+  it.each(['all', 'mine', 'noPullRequests'] as const)('offers All, Mine and Off, and starts on the initial filter %s', (filter) => {
     open([], true, { ...base, pullRequestsFilter: filter })
+    expect(queryAllByRole(getByRole(document.body, 'radiogroup', { name: 'Pull Requests' }), 'radio').map(nameOf)).toEqual(['All', 'Mine', 'Off'])
     expect((['all', 'mine', 'noPullRequests'] as const).filter((candidate) => option(candidate).checked)).toEqual([filter])
   })
 

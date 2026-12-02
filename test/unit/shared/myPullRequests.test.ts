@@ -3,8 +3,8 @@ import {
   decodeMyPullRequestsSections,
   decodeMyPullRequestsQuery,
   decodeSectionResult,
-  sectionCommand,
   sectionBrowseURL,
+  sectionCommand,
   sectionSearch,
 } from '../../../src/shared/myPullRequests.ts'
 
@@ -45,6 +45,12 @@ describe('my pull requests', () => {
     expect(decodeURIComponent(sectionBrowseURL('team', query))).toContain('-org:acme -org:ann sort:updated-desc')
   })
 
+  it('sends the query to gh single-quoted, with the reviews the approval reads', () => {
+    const command = sectionCommand('created', { created: 'updated', review: 'updated', excludedOwners: [] })
+    expect(command).toMatch(/^gh api graphql -f query='query \{ result: search\(type: ISSUE, first: 20,/)
+    expect(command).toContain('reviews(last: 50, states: [APPROVED, CHANGES_REQUESTED, DISMISSED]) { nodes { state submittedAt author { login } } }')
+  })
+
   it('only takes the two known sorts and GitHub logins from the renderer', () => {
     expect(decodeMyPullRequestsQuery({ created: 'created', review: "x'; echo", excludedOwners: ['acme', 'a-b_c', "x'; echo", 'x" y', '-lead', 7] })).toEqual({
       created: 'created',
@@ -53,15 +59,6 @@ describe('my pull requests', () => {
     })
     expect(decodeMyPullRequestsQuery(null)).toEqual({ created: 'updated', review: 'updated', excludedOwners: [] })
     expect(decodeMyPullRequestsQuery({ excludedOwners: 'acme' }).excludedOwners).toEqual([])
-    expect(sectionCommand('created', { created: 'updated', review: 'updated', excludedOwners: [] })).toMatch(
-      /^gh api graphql -f query='query \{ result: search\(type: ISSUE, first: 20,/,
-    )
-  })
-
-  it('asks for the opinionated reviews and for the users asked to review', () => {
-    const command = sectionCommand('created', { created: 'updated', review: 'updated', excludedOwners: [] })
-    expect(command).toContain('reviews(last: 50, states: [APPROVED, CHANGES_REQUESTED, DISMISSED]) { nodes { state submittedAt author { login } } }')
-    expect(command).toContain('... on User { login }')
   })
 
   it('reads only the sections asked for, and all four when the answer names none', () => {

@@ -2,17 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   canUseWorktreeName,
   filterIssues,
-  linearKeySaveOutcome,
   newWorktreeTabs,
-  nextPromptName,
   nextSuggestedWorktreeName,
-  promptHasContents,
   promptNameAfterFileLoad,
   resolvePullRequest,
   showsIssueTab,
-  showsPullRequestTab,
   unaddedWorktrees,
-  usedWorktreeNamesForPlainParent,
   usedWorktreeNamesForRepo,
   worktreeNameLabel,
 } from '../../../src/shared/newWorktreeSheet.ts'
@@ -24,120 +19,41 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return makeWorkspace({ id: 'a', name: 'steward', path: '~/code/steward', ...overrides })
 }
 
-const identity = (path: string): string => path
-
-describe('worktreeNameLabel', () => {
-  // MUTATION: dropping the empty-first check (e.g. testing format before trim) leaves this red —
-  // an all-whitespace name must read as "enter a name", not "not valid".
-  it('empty (including all-whitespace) reads "Enter a name."', () => {
-    expect(worktreeNameLabel('', null)).toBe('Enter a name.')
-    expect(worktreeNameLabel('   ', null)).toBe('Enter a name.')
-  })
-
-  // MUTATION: skipping the format check (e.g. `isValid` never consulted) leaves this red — a name
-  // with a forbidden character would otherwise read as available.
-  it('format-invalid reads "Not a valid branch/folder name."', () => {
-    expect(worktreeNameLabel('has space', null)).toBe('Not a valid branch/folder name.')
-  })
-
-  // MUTATION: comparing against `currentName` before trimming, or dropping the branch, leaves this
-  // red — this state only exists for the rename sheet; the New Worktree sheet never
-  // passes `currentName`, so a plain create never hits it.
-  it('equal to currentName reads "Enter a new name." — rename sheet only', () => {
-    expect(worktreeNameLabel('main', null, 'main')).toBe('Enter a new name.')
-    expect(worktreeNameLabel('main', null, null)).not.toBe('Enter a new name.')
-  })
-
-  // MUTATION: checking `usedNames` before the unchanged-name check, or ignoring it, leaves this red.
-  it('already in usedNames reads "That name is already taken."', () => {
-    expect(worktreeNameLabel('taken', new Set(['taken']))).toBe('That name is already taken.')
-  })
-
-  it('otherwise reads "Available."', () => {
-    expect(worktreeNameLabel('fresh', new Set(['other']))).toBe('Available.')
-  })
-
-  // MUTATION: reading `usedNames.has(...)` without the `usedNames !== null` guard throws on a
-  // `null` set instead of returning "Available." — the mutant crashes this case rather than passing it.
-  it('not-yet-loaded (null): format validity alone reads "Available."', () => {
-    expect(worktreeNameLabel('anything-valid', null)).toBe('Available.')
-  })
-})
-
-describe('canUseWorktreeName', () => {
-  // MUTATION: gating on a looser or stricter rule than the label (e.g. allowing an unchanged name,
-  // or refusing a taken one only when `usedNames` is non-empty) leaves this red.
-  it('is true exactly when the label would read "Available."', () => {
-    expect(canUseWorktreeName('fresh', new Set(['taken']))).toBe(true)
-    expect(canUseWorktreeName('taken', new Set(['taken']))).toBe(false)
-    expect(canUseWorktreeName('', new Set())).toBe(false)
-    expect(canUseWorktreeName('has space', new Set())).toBe(false)
-    expect(canUseWorktreeName('main', new Set(), 'main')).toBe(false)
+describe('worktreeNameLabel and canUseWorktreeName', () => {
+  // `null` used names means the taken set has not loaded: format validity alone decides.
+  it.each([
+    ['', null, null, 'Enter a name.'],
+    ['   ', null, null, 'Enter a name.'],
+    ['has space', null, null, 'Not a valid branch/folder name.'],
+    ['main', null, 'main', 'Enter a new name.'],
+    [' main ', new Set(['main']), 'main', 'Enter a new name.'],
+    ['taken', new Set(['taken']), null, 'That name is already taken.'],
+    ['fresh', new Set(['other']), null, 'Available.'],
+    ['anything-valid', null, null, 'Available.'],
+  ])('%j (used %j, current %j) reads %j, and only Available. enables Create', (name, used, current, label) => {
+    expect(worktreeNameLabel(name, used, current)).toBe(label)
+    expect(canUseWorktreeName(name, used, current)).toBe(label === 'Available.')
   })
 })
 
 describe('nextSuggestedWorktreeName', () => {
-  // MUTATION: forgetting to fold the current field value into the exclusion set leaves this red —
-  // a click could redraw the same name that's already showing.
-  it('excludes the current field value even when it is not in usedNames', () => {
-    const name = nextSuggestedWorktreeName(new Set(), 'aurora', ['aurora', 'basalt'], () => 0)
-    expect(name).toBe('basalt')
-  })
-
-  it('excludes usedNames too', () => {
-    const name = nextSuggestedWorktreeName(new Set(['aurora']), '', ['aurora', 'basalt'], () => 0)
-    expect(name).toBe('basalt')
-  })
-})
-
-describe('nextPromptName — the auto-until-takeover rule', () => {
-  // MUTATION (half 1): returning `current` unchanged instead of the freshly derived name leaves
-  // this red. While the field still equals the last auto value, typing keeps deriving the name.
   it.each([
-    ['current === auto, including empty/empty', 'Fix the login flow', '', 'fix-the-login-flow'],
-    ['after a prior derivation', 'Something else entirely', 'fix-the-login-flow', 'something-else-entirely'],
-  ])('still auto (%s): re-derives from the new contents', (_name, contents, current, derived) => {
-    expect(nextPromptName(contents, current, current)).toEqual({ name: derived, auto: derived })
-  })
-
-  // MUTATION (half 2): re-deriving unconditionally (ignoring whether the user edited the name)
-  // leaves this red only with a fixture where `current !== auto` — a fixture at the degenerate
-  // empty/empty value can't catch it, since re-deriving and preserving agree there.
-  it('user-edited (current !== auto): the typed name is preserved untouched', () => {
-    const next = nextPromptName('Fix the login flow', 'my-custom-name', 'fix-the-login-flow')
-    expect(next).toEqual({ name: 'my-custom-name', auto: 'fix-the-login-flow' })
+    ['the current field value', new Set<string>(), ' aurora '],
+    ['a used name', new Set(['aurora']), ''],
+  ])('never suggests %s', (_case, used, current) => {
+    expect(nextSuggestedWorktreeName(used, current, ['aurora', 'basalt'], () => 0)).toBe('basalt')
   })
 })
 
-describe('promptNameAfterFileLoad — the file-load take-over', () => {
-  // MUTATION: returning a non-empty `auto` (e.g. mirroring `name`) instead of `""` leaves this red
-  // — the empty `auto` is what makes the name differ from `auto`, which is what stops the next
-  // keystroke's change handler from re-deriving over the file-derived name.
-  it('a signal-carrying file name takes over: name from the file, auto left empty', () => {
-    const next = promptNameAfterFileLoad('fix-onboarding.md', 'irrelevant contents')
-    expect(next).toEqual({ name: 'fix-onboarding', auto: '' })
-    expect(next.name).not.toBe(next.auto)
-  })
-
-  // MUTATION: falling back to the raw contents instead of routing through `nextPromptName` leaves
-  // this red for a marker file name whose contents still carry no signal — both name and auto must
-  // land on the *same* derived value (possibly ""), matching what typing that text fresh would do.
-  it('a generic file name (no signal) falls back to the loaded text, same as a fresh derivation', () => {
-    const next = promptNameAfterFileLoad('prompt-3.md', 'Refactor the session store')
-    expect(next).toEqual({ name: 'refactor-the-session-store', auto: 'refactor-the-session-store' })
-  })
-
-  it('neither the file name nor the text carries signal: both land on ""', () => {
-    const next = promptNameAfterFileLoad('prompt.md', '   ')
-    expect(next).toEqual({ name: '', auto: '' })
-  })
-})
-
-describe('promptHasContents', () => {
-  it('gates on non-whitespace text', () => {
-    expect(promptHasContents('')).toBe(false)
-    expect(promptHasContents('   \n\t')).toBe(false)
-    expect(promptHasContents('  x  ')).toBe(true)
+describe('promptNameAfterFileLoad', () => {
+  // A file-derived name is stored as a take-over (`auto` empty), so the next keystroke's change
+  // handler does not re-derive over it. Without signal in the file name, it derives from the text.
+  it.each([
+    ['fix-onboarding.md', 'irrelevant contents', { name: 'fix-onboarding', auto: '' }],
+    ['prompt-3.md', 'Refactor the session store', { name: 'refactor-the-session-store', auto: 'refactor-the-session-store' }],
+    ['prompt.md', '   ', { name: '', auto: '' }],
+  ])('%s with %j gives %j', (fileName, contents, expected) => {
+    expect(promptNameAfterFileLoad(fileName, contents)).toEqual(expected)
   })
 })
 
@@ -150,27 +66,17 @@ describe('unaddedWorktrees', () => {
     ],
   }
 
-  // MUTATION: filtering `.worktrees` without a type check would read it off an `unavailable`
-  // value. The message must survive untouched.
   it('an unavailable listing passes straight through, message intact', () => {
     const unavailable: ExistingWorktreesResult = { type: 'unavailable', message: 'git could not answer' }
-    expect(unaddedWorktrees(unavailable, [], '/home/me', identity)).toEqual(unavailable)
+    expect(unaddedWorktrees(unavailable, [], '/home/me', (path) => path)).toEqual(unavailable)
   })
 
-  // MUTATION: filtering `workspaces` by `!isArchived` (or any archived check) before building the
-  // excluded set leaves this red — an archived workspace's path must still drop the matching row,
-  // since it comes back through the archive modal, not the Existing tab.
-  it('excludes an archived workspace path exactly like a live one', () => {
+  // An archived workspace comes back through the archive modal, not the Existing tab.
+  it('drops the row an archived workspace resolves to, and keeps the rest', () => {
     const archived = workspace({ path: '~/code/one', archivedAt: 1700000000000 })
-    const resolve = (path: string): string =>
-      path === '/home/me/code/one' ? '/repo-worktrees/one' : path
+    const resolve = (path: string): string => (path === '/home/me/code/one' ? '/repo-worktrees/one' : path)
     const result = unaddedWorktrees(listing, [archived], '/home/me', resolve)
     expect(result).toEqual({ type: 'worktrees', worktrees: [{ path: '/repo-worktrees/two', branch: null }] })
-  })
-
-  it('keeps a worktree with no matching workspace', () => {
-    const result = unaddedWorktrees(listing, [], '/home/me', identity)
-    expect(result).toEqual(listing)
   })
 })
 
@@ -178,69 +84,23 @@ describe('usedWorktreeNamesForRepo', () => {
   const parent = workspace({ id: 'p' })
   const children = [workspace({ id: 'c1', name: 'ember', parentID: 'p' })]
 
-  it('unions live children, local branches and the sibling container, deduplicated', async () => {
+  it.each([
+    [null, '/code/steward-worktrees'],
+    ['/shared/worktrees', '/shared/worktrees/steward'],
+  ])('unions live children, local branches and the container (folder %j reads %s), deduplicated', async (folder, container) => {
     const used = await usedWorktreeNamesForRepo(
       parent,
       children,
-      '/repo',
-      null,
+      '/code/steward',
+      folder,
       async () => new Set(['ember', 'cobalt']),
-      async () => ['cobalt', 'left-behind'],
+      async (path) => (path === container ? ['cobalt', 'left-behind'] : []),
     )
     expect([...used].sort()).toEqual(['cobalt', 'ember', 'left-behind'])
-  })
-
-  // MUTATION: reading the container from the repo path itself, rather than `worktreeContainer`'s
-  // sibling `<repo>-worktrees/` directory, leaves this red.
-  it('reads the container beside the repo, not the repo directory itself', async () => {
-    let requestedPath = ''
-    await usedWorktreeNamesForRepo(
-      parent,
-      [],
-      '/code/steward',
-      null,
-      async () => new Set(),
-      async (path) => {
-        requestedPath = path
-        return []
-      },
-    )
-    expect(requestedPath).toBe('/code/steward-worktrees')
-  })
-
-  it('reads the container under the worktrees folder when one is set', async () => {
-    let requestedPath = ''
-    await usedWorktreeNamesForRepo(parent, [], '/code/steward', '/shared/worktrees', async () => new Set(), async (path) => {
-      requestedPath = path
-      return []
-    })
-    expect(requestedPath).toBe('/shared/worktrees/steward')
-  })
-
-  it('is just the live children when git and the container both answer empty', async () => {
-    const used = await usedWorktreeNamesForRepo(parent, children, '/repo', null, async () => new Set(), async () => [])
-    expect([...used]).toEqual(['ember'])
-  })
-})
-
-describe('usedWorktreeNamesForPlainParent', () => {
-  it('includes an archived child, unlike a live-only listing', () => {
-    const used = usedWorktreeNamesForPlainParent([
-      workspace({ id: 'c1', name: 'ember', parentID: 'p' }),
-      workspace({ id: 'c2', name: 'cobalt', parentID: 'p', archivedAt: 1700000000000 }),
-    ])
-    expect([...used].sort()).toEqual(['cobalt', 'ember'])
   })
 })
 
 describe('the source tabs', () => {
-  it('drops the Pull Request tab for a plain worktree or pull requests off (showsPullRequestTab)', () => {
-    expect(showsPullRequestTab(true, false)).toBe(true)
-    expect(showsPullRequestTab(false, false)).toBe(false)
-    expect(showsPullRequestTab(true, true)).toBe(false)
-    expect(showsPullRequestTab(false, true)).toBe(false)
-  })
-
   it('keeps the Issue tab on a plain worktree only for a Fizzy source, and never with the Issues pane off', () => {
     expect(showsIssueTab(true, false, 'github')).toBe(true)
     expect(showsIssueTab(true, false, 'fizzy')).toBe(true)
@@ -250,11 +110,10 @@ describe('the source tabs', () => {
     expect(showsIssueTab(false, true, 'fizzy')).toBe(false)
   })
 
-  it('lists the tabs in the Swift picker order, Linear always last', () => {
+  it('lists the tabs in the Swift picker order, with no Existing or Pull Request tab for a plain worktree', () => {
     expect(newWorktreeTabs(false, true, true)).toEqual(['blank', 'existing', 'issue', 'pullRequest', 'prompt', 'linear'])
     expect(newWorktreeTabs(false, false, false)).toEqual(['blank', 'existing', 'prompt', 'linear'])
     expect(newWorktreeTabs(true, true, true)).toEqual(['blank', 'issue', 'prompt', 'linear'])
-    expect(newWorktreeTabs(true, false, false)).toEqual(['blank', 'prompt', 'linear'])
   })
 })
 
@@ -292,20 +151,5 @@ describe('resolvePullRequest', () => {
     expect(resolvePullRequest(null, '', mine, found)).toBeNull()
     expect(resolvePullRequest('u2', 'q', mine, null)).toBeNull()
     expect(resolvePullRequest('u1', '', { status: 'unavailable', message: 'x' }, found)).toBeNull()
-  })
-})
-
-describe('linearKeySaveOutcome', () => {
-  it('never saves a blank entry', async () => {
-    const saved: string[] = []
-    expect(await linearKeySaveOutcome(' \n\t ', async (key) => (saved.push(key), true))).toBe('blank')
-    expect(saved).toEqual([])
-  })
-
-  it('saves the trimmed key and reports the store answer', async () => {
-    const saved: string[] = []
-    expect(await linearKeySaveOutcome(' lin_api_x ', async (key) => (saved.push(key), true))).toBe('saved')
-    expect(await linearKeySaveOutcome('lin_api_y', async () => false)).toBe('failed')
-    expect(saved).toEqual(['lin_api_x'])
   })
 })

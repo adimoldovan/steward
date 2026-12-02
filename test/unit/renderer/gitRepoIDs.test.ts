@@ -111,16 +111,6 @@ afterEach(() => {
 })
 
 describe('GitRepoIDStore', () => {
-  it('loads the ids once at construction and exposes them via `ids`', async () => {
-    const stubs: Stubs = { callCount: 0, ids: ['a'] }
-    vi.stubGlobal('steward', stubApi(stubs))
-    const store = newStore()
-    await store.ready
-
-    expect([...store.ids]).toEqual(['a'])
-    expect(stubs.callCount).toBe(1)
-  })
-
   it('notifies a subscriber of a later change, not the answer already loaded at subscribe time', async () => {
     const stubs: Stubs = { callCount: 0, ids: ['a'] }
     vi.stubGlobal('steward', stubApi(stubs))
@@ -138,12 +128,13 @@ describe('GitRepoIDStore', () => {
     expect(seen).toEqual([['a', 'b']])
   })
 
-  it('refreshes on config:changed, not just on window focus', async () => {
+  it('loads once at construction, and refreshes on config:changed, not just on window focus', async () => {
     const stubs: Stubs = { callCount: 0, ids: [] }
     vi.stubGlobal('steward', stubApi(stubs))
     const store = newStore()
     await store.ready
     expect(stubs.callCount).toBe(1)
+    expect([...store.ids]).toEqual([])
 
     stubs.ids = ['a']
     for (const listener of [...(stubs.configChanged ?? [])]) listener()
@@ -229,33 +220,7 @@ describe('sharing one store between the sidebar and the changed-files pane', () 
   const listed = { read: () => Promise.resolve({ ok: true as const, workspaces: [workspace({ id: 'a', path: '/a' })] }) }
   const gitBadge = (sidebar: SidebarView): HTMLElement | null => queryByRole(sidebar.el, 'img', { name: 'Git repository' })
 
-  it('reads workspaces:gitRepos exactly once for both consumers, and both agree on the answer', async () => {
-    const stubs: Stubs = { callCount: 0, ids: ['a'] }
-    vi.stubGlobal('steward', stubApi(stubs, listed))
-    const store = newStore()
-
-    const sidebar = new SidebarView(() => {}, store)
-    const columns = new WorkspaceColumnsView({ terminals: fakeTerminals(), viewer: fakeViewer(), gitRepos: store })
-    document.body.append(columns.el)
-
-    await store.ready
-    await sidebar.gitRepoIDsReady
-    await sidebar.ready
-    columns.show(workspace({ id: 'a', path: '/a' }))
-    await tick()
-
-    // One bridge call total — not one each for the sidebar and the pane.
-    expect(stubs.callCount).toBe(1)
-    // Both consumers agree 'a' is a repo: the pane mounted its changes split, and the sidebar row
-    // has its git badge.
-    expect(queryByRole(columns.el, 'region', { name: 'Changed files' })).not.toBeNull()
-    expect(gitBadge(sidebar)).not.toBeNull()
-
-    sidebar.dispose()
-    columns.dispose()
-  })
-
-  it('refreshes both consumers from one read on a window focus event', async () => {
+  it('reads workspaces:gitRepos once for both consumers, and refreshes both from one read on a window focus', async () => {
     const stubs: Stubs = { callCount: 0, ids: [] }
     vi.stubGlobal('steward', stubApi(stubs, listed))
     const store = newStore()
@@ -266,7 +231,7 @@ describe('sharing one store between the sidebar and the changed-files pane', () 
     await sidebar.ready
     columns.show(workspace({ id: 'a', path: '/a' }))
     await tick()
-    // Not a repo yet, per the empty first answer.
+    expect(stubs.callCount).toBe(1)
     expect(queryByRole(columns.el, 'region', { name: 'Changed files' })).toBeNull()
     expect(gitBadge(sidebar)).toBeNull()
 

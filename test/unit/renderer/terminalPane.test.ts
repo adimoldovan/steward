@@ -13,6 +13,36 @@ function flushWrites(pane: TerminalPaneView): Promise<void> {
   return new Promise((resolve) => termOf(pane).write('', resolve))
 }
 
+type Deliver = (key: SessionKey, data: string) => void
+
+/**
+ * Stubs `window.steward.terminals`, and returns the live-output push the pane subscribes with.
+ * `attach` gets the push too, to hold chunks in while its snapshot is in flight.
+ */
+function stubTerminals(terminals: Record<string, unknown> & { attach?: (deliver: Deliver) => Promise<{ buffered: string; alive: boolean }> }): Deliver {
+  const listeners: Deliver[] = []
+  const deliver: Deliver = (key, data) => listeners.forEach((listener) => listener(key, data))
+  const { attach, ...rest } = terminals
+  Object.defineProperty(window, 'steward', {
+    configurable: true,
+    value: {
+      terminals: {
+        detach: vi.fn(),
+        resize: vi.fn(),
+        write: vi.fn(),
+        writeBinary: vi.fn(),
+        onData: (cb: Deliver) => (listeners.push(cb), () => {}),
+        onExit: () => () => {},
+        attach: () => (attach ?? (() => Promise.resolve({ buffered: '', alive: true })))(deliver),
+        ...rest,
+      },
+    },
+  })
+  return deliver
+}
+
+const replaying = (buffered: string, alive = true) => () => Promise.resolve({ buffered, alive })
+
 /**
  * The renderer half of the attach/detach pair: main forwards a key's output only while some view
  * is attached, so a pane that goes away without saying so keeps its workspace's stream flowing.
@@ -26,10 +56,7 @@ describe('TerminalPaneView', () => {
 
   it('detaches its key on dispose', () => {
     const detach = vi.fn()
-    Object.defineProperty(window, 'steward', {
-      configurable: true,
-      value: { terminals: { detach } },
-    })
+    stubTerminals({ detach })
     const key = sessionKey('a', 'claude')
     const pane = new TerminalPaneView(key)
     expect(detach).not.toHaveBeenCalled()
@@ -48,24 +75,10 @@ describe('TerminalPaneView', () => {
     const write = vi
       .spyOn(Terminal.prototype, 'write')
       .mockImplementation((_data: string | Uint8Array, done?: () => void) => done?.())
-    let deliver: ((key: SessionKey, data: string) => void) | null = null
-    const detach = vi.fn()
-    Object.defineProperty(window, 'steward', {
-      configurable: true,
-      value: {
-        terminals: {
-          detach,
-          resize: vi.fn(),
-          onData: (cb: (key: SessionKey, data: string) => void) => {
-            deliver = cb
-            return () => {}
-          },
-          onExit: () => () => {},
-          attach: (): Promise<{ buffered: string; alive: boolean }> => {
-            deliver?.(key, '\r\nline two\r\n')
-            return Promise.resolve({ buffered: 'line one\r\n', alive: true })
-          },
-        },
+    stubTerminals({
+      attach: (deliver) => {
+        deliver(key, '\r\nline two\r\n')
+        return Promise.resolve({ buffered: 'line one\r\n', alive: true })
       },
     })
 
@@ -84,27 +97,13 @@ describe('TerminalPaneView', () => {
   it('swallows the replies xterm makes to replayed device queries', async () => {
     const key = sessionKey('a', 'claude')
     const write = vi.fn()
-    const listeners: Array<(key: SessionKey, data: string) => void> = []
-    Object.defineProperty(window, 'steward', {
-      configurable: true,
-      value: {
-        terminals: {
-          detach: vi.fn(),
-          resize: vi.fn(),
-          write,
-          writeBinary: vi.fn(),
-          onData: (cb: (key: SessionKey, data: string) => void) => {
-            listeners.push(cb)
-            return () => {}
-          },
-          onExit: () => () => {},
-          attach: (): Promise<{ buffered: string; alive: boolean }> => {
-            // Held chunks come from the pty running now, so their queries still get answered.
-            for (const listener of listeners) listener(key, '\u001b[5n')
-            // DA, DSR and cursor position: the three a Claude Code session asks at startup.
-            return Promise.resolve({ buffered: '\u001b[c\u001b[5n\u001b[6n', alive: true })
-          },
-        },
+    const deliver = stubTerminals({
+      write,
+      attach: (held) => {
+        // Held chunks come from the pty running now, so their queries still get answered.
+        held(key, '\u001b[5n')
+        // DA, DSR and cursor position: the three a Claude Code session asks at startup.
+        return Promise.resolve({ buffered: '\u001b[c\u001b[5n\u001b[6n', alive: true })
       },
     })
 
@@ -113,7 +112,7 @@ describe('TerminalPaneView', () => {
     await flushWrites(pane)
     expect(write.mock.calls.map((call) => call[1])).toEqual(['\u001b[0n'])
 
-    for (const listener of listeners) listener(key, '\u001b[c')
+    deliver(key, '\u001b[c')
     await flushWrites(pane)
     expect(write.mock.calls.map((call) => call[1])).toEqual(['\u001b[0n', '\u001b[?1;2c'])
     pane.dispose()
@@ -134,18 +133,7 @@ describe('TerminalPaneView', () => {
       (_data: string | Uint8Array, done?: () => void) => done?.(),
     )
     const resize = vi.fn()
-    Object.defineProperty(window, 'steward', {
-      configurable: true,
-      value: {
-        terminals: {
-          detach: vi.fn(),
-          resize,
-          onData: () => () => {},
-          onExit: () => () => {},
-          attach: () => Promise.resolve({ buffered, alive: true }),
-        },
-      },
-    })
+    stubTerminals({ resize, attach: replaying(buffered) })
     const rowsSent = (): number[] => resize.mock.calls.map((call) => call[2] as number)
     let resized = (): void => {}
     vi.stubGlobal(
@@ -192,21 +180,7 @@ describe('TerminalPaneView', () => {
       })
       .mockImplementation((_data: string | Uint8Array, done?: () => void) => done?.())
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    Object.defineProperty(window, 'steward', {
-      configurable: true,
-      value: {
-        terminals: {
-          detach: vi.fn(),
-          resize: vi.fn(),
-          write,
-          writeBinary: vi.fn(),
-          onData: () => () => {},
-          onExit: () => () => {},
-          attach: (): Promise<{ buffered: string; alive: boolean }> =>
-            Promise.resolve({ buffered: 'line one\r\n', alive: true }),
-        },
-      },
-    })
+    stubTerminals({ write, attach: replaying('line one\r\n') })
 
     const pane = new TerminalPaneView(key)
     await pane.start()
@@ -225,22 +199,7 @@ describe('TerminalPaneView', () => {
   it('still restarts on ⏎ while a replay is parsing', async () => {
     const key = sessionKey('a', 'claude')
     const restart = vi.fn(() => Promise.resolve(true))
-    Object.defineProperty(window, 'steward', {
-      configurable: true,
-      value: {
-        terminals: {
-          detach: vi.fn(),
-          resize: vi.fn(),
-          restart,
-          write: vi.fn(),
-          writeBinary: vi.fn(),
-          onData: () => () => {},
-          onExit: () => () => {},
-          attach: (): Promise<{ buffered: string; alive: boolean }> =>
-            Promise.resolve({ buffered: '\u001b[c', alive: false }),
-        },
-      },
-    })
+    stubTerminals({ restart, attach: replaying('\u001b[c', false) })
 
     const pane = new TerminalPaneView(key)
     await pane.start()
@@ -257,32 +216,14 @@ describe('TerminalPaneView', () => {
   it('reports typing for a key and a paste, not for a query reply or a focus report', async () => {
     const key = sessionKey('a', 'claude')
     const write = vi.fn()
-    let deliver: ((key: SessionKey, data: string) => void) | null = null
-    Object.defineProperty(window, 'steward', {
-      configurable: true,
-      value: {
-        terminals: {
-          domRenderer: true,
-          detach: vi.fn(),
-          resize: vi.fn(),
-          write,
-          writeBinary: vi.fn(),
-          onData: (cb: (key: SessionKey, data: string) => void) => {
-            deliver = cb
-            return () => {}
-          },
-          onExit: () => () => {},
-          attach: (): Promise<{ buffered: string; alive: boolean }> => Promise.resolve({ buffered: '', alive: true }),
-        },
-      },
-    })
+    const deliver = stubTerminals({ domRenderer: true, write })
     const onTyped = vi.fn()
     const pane = new TerminalPaneView(key, undefined, onTyped)
     document.body.append(pane.el)
     pane.mount()
     await pane.start()
 
-    deliver!(key, '\u001b[c\u001b[?1004h')
+    deliver(key, '\u001b[c\u001b[?1004h')
     await flushWrites(pane)
     const textarea = pane.el.querySelector('textarea')!
     textarea.dispatchEvent(new FocusEvent('focus'))
@@ -314,35 +255,17 @@ describe('TerminalPaneView', () => {
   it('copies an OSC 52 write from live output, not from a replay or a read', async () => {
     const key = sessionKey('a', 'claude')
     const write = vi.fn()
-    let deliver: ((key: SessionKey, data: string) => void) | null = null
-    Object.defineProperty(window, 'steward', {
-      configurable: true,
-      value: {
-        terminals: {
-          detach: vi.fn(),
-          resize: vi.fn(),
-          write,
-          writeBinary: vi.fn(),
-          onData: (cb: (key: SessionKey, data: string) => void) => {
-            deliver = cb
-            return () => {}
-          },
-          onExit: () => () => {},
-          attach: (): Promise<{ buffered: string; alive: boolean }> =>
-            Promise.resolve({ buffered: `\u001b]52;c;${btoa('stale')}\u0007`, alive: true }),
-        },
-      },
-    })
+    const deliver = stubTerminals({ write, attach: replaying(`\u001b]52;c;${btoa('stale')}\u0007`) })
     const copy = vi.fn()
     const pane = new TerminalPaneView(key, copy)
     await pane.start()
     await flushWrites(pane)
     expect(copy).not.toHaveBeenCalled()
 
-    deliver!(key, '\u001b]52;c;?\u0007')
-    deliver!(key, '\u001b]52;c;\u0007')
+    deliver(key, '\u001b]52;c;?\u0007')
+    deliver(key, '\u001b]52;c;\u0007')
     // "héllo ✓" as UTF-8, so a decoder that read bytes as Latin-1 would fail.
-    deliver!(key, '\u001b]52;c;aMOpbGxvIOKckw==\u0007')
+    deliver(key, '\u001b]52;c;aMOpbGxvIOKckw==\u0007')
     await flushWrites(pane)
     expect(copy.mock.calls).toEqual([['héllo ✓']])
     expect(write).not.toHaveBeenCalled()
@@ -366,10 +289,7 @@ describe('TerminalPaneView', () => {
       pane: TerminalPaneView
       disposeListener: ReturnType<typeof vi.fn>
     } {
-      Object.defineProperty(window, 'steward', {
-        configurable: true,
-        value: { terminals: { detach: vi.fn() } },
-      })
+      stubTerminals({})
       vi.spyOn(Terminal.prototype, 'getSelection').mockReturnValue(selected)
       let listener: (() => void) | null = null
       const disposeListener = vi.fn()
@@ -390,17 +310,13 @@ describe('TerminalPaneView', () => {
       return { copy, fire: listener, pane, disposeListener }
     }
 
-    it('copies a selection as it is made', () => {
-      const { copy, fire, pane } = paneWithClipboard('selected text')
+    it.each([
+      ['selected text', [['selected text']]],
+      ['', []],
+    ])('copies a selection %j as it is made, and nothing when it is cleared', (selected, copies) => {
+      const { copy, fire, pane } = paneWithClipboard(selected)
       fire()
-      expect(copy).toHaveBeenCalledWith('selected text')
-      pane.dispose()
-    })
-
-    it('leaves the clipboard alone when the selection is cleared', () => {
-      const { copy, fire, pane } = paneWithClipboard('')
-      fire()
-      expect(copy).not.toHaveBeenCalled()
+      expect(copy.mock.calls).toEqual(copies)
       pane.dispose()
     })
 

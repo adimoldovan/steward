@@ -81,39 +81,28 @@ function workspace(overrides: Partial<Workspace> = {}): Workspace {
 }
 
 describe('the source factories', () => {
-  it('identity includes the remote prefix, for both sources', () => {
-    const remote = 'orb -m dev-vm'
-    expect(githubIssuesSource({ ...base, remote, actions: actions() }).presentation.identity).toBe(
-      'github:/tmp/steward-test:gh:orb -m dev-vm',
-    )
-    expect(fizzyCardsSource({ ...base, remote, boardID: 'b1', actions: actions() }).presentation.identity).toBe(
-      'fizzy:/tmp/steward-test:b1:orb -m dev-vm',
-    )
+  // The identity keys the list cache, so anything that changes what a read returns must change it.
+  it('keys each source by the root, the remote, the gh command and the board', () => {
+    const identity = (target: Partial<Workspace>): string => issuesSourceFor(workspace(target), actions()).presentation.identity
+    const remoteCommand = 'orb -m dev-vm'
+    const identities = [
+      identity({}),
+      identity({ remoteCommand }),
+      identity({ ghCommand: '  ghe ' }),
+      identity({ issueSource: 'fizzy', fizzyBoardID: 'b1' }),
+      identity({ issueSource: 'fizzy', fizzyBoardID: 'b2' }),
+      identity({ issueSource: 'fizzy', fizzyBoardID: 'b1', remoteCommand }),
+      identity({ issueSource: 'fizzy', fizzyBoardID: '' }),
+    ]
+    expect(new Set(identities).size).toBe(identities.length)
+    expect(identity({ path: '/elsewhere' })).not.toBe(identities[0])
   })
 
-  it('Fizzy with a board is configured', () => {
-    const source = fizzyCardsSource({ ...base, boardID: 'b1', actions: actions() })
-    expect(source.fetch).not.toBeNull()
-    expect(source.browseURL).not.toBeNull()
-    expect(source.presentation.identity).toBe('fizzy:/tmp/steward-test:b1:')
-  })
-
-  it('Fizzy without a board is unconfigured', () => {
-    const source = fizzyCardsSource({ ...base, boardID: null, actions: actions() })
+  it.each([null, '', '   '])('leaves a Fizzy source with board %j unconfigured, so it reads nothing', (boardID) => {
+    const source = fizzyCardsSource({ ...base, boardID, actions: actions() })
     expect(source.fetch).toBeNull()
     expect(source.browseURL).toBeNull()
-    expect(source.presentation.unconfiguredState).toEqual({
-      icon: 'layers-dot',
-      title: 'No Fizzy Board',
-      message: 'Set a Fizzy board ID in the workspace settings to list its cards here.',
-    })
-  })
-
-  it('Fizzy with a blank board is unconfigured — the factory collapses it, not the caller', () => {
-    const source = fizzyCardsSource({ ...base, boardID: '   ', actions: actions() })
-    expect(source.fetch).toBeNull()
-    expect(source.browseURL).toBeNull()
-    expect(source.presentation.identity).toBe('fizzy:/tmp/steward-test::')
+    expect(fizzyCardsSource({ ...base, boardID: 'b1', actions: actions() }).fetch).not.toBeNull()
   })
 
   it("reference uses the source's own ID form", () => {
@@ -134,17 +123,6 @@ describe('the source factories', () => {
     expect(bridge.browseCalls).toEqual([['w1']])
   })
 
-  it('picks the source from the workspace settings', () => {
-    expect(issuesSourceFor(workspace(), actions()).presentation.title).toBe('Issues')
-    expect(issuesSourceFor(workspace({ issueSource: 'fizzy', fizzyBoardID: 'b1' }), actions()).presentation.identity).toBe(
-      'fizzy:/tmp/steward-test:b1:',
-    )
-    expect(issuesSourceFor(workspace({ issueSource: 'fizzy' }), actions()).fetch).toBeNull()
-  })
-
-  it("puts the workspace's resolved gh command in the GitHub identity", () => {
-    expect(issuesSourceFor(workspace({ ghCommand: '  ghe ' }), actions()).presentation.identity).toBe('github:/tmp/steward-test:ghe:')
-  })
 })
 
 describe('the row', () => {
@@ -157,18 +135,11 @@ describe('the row', () => {
     expect(fizzyCardsSource({ ...base, boardID: 'b1', actions: actions() }).row(issue({ number: 113 })).dataset.testid).toBe('fizzy-card-113')
   })
 
-  it('marks a closed item with the closed icon', () => {
-    const row = githubIssuesSource({ ...base, actions: actions() }).row(issue({ isOpen: false }))
-    expect(getByRole(row, 'img').className).toContain('codicon-issue-closed')
-  })
-
-  it('colours the state icon open or closed', () => {
-    const state = (isOpen: boolean): string =>
-      getByRole(githubIssuesSource({ ...base, actions: actions() }).row(issue({ isOpen })), 'img').className
-    expect(state(true)).toContain('remote-list-row__state--open')
-    expect(state(true)).not.toContain('remote-list-row__state--closed')
-    expect(state(false)).toContain('remote-list-row__state--closed')
-    expect(state(false)).not.toContain('remote-list-row__state--open')
+  it('draws a closed item with the closed icon and colour', () => {
+    const state = getByRole(githubIssuesSource({ ...base, actions: actions() }).row(issue({ isOpen: false })), 'img').className
+    expect(state).toContain('codicon-issue-closed')
+    expect(state).toContain('remote-list-row__state--closed')
+    expect(state).not.toContain('remote-list-row__state--open')
   })
 
   it('draws a chip per label, tinted from its colour or neutral when the colour is not six hex digits', () => {

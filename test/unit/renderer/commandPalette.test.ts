@@ -213,9 +213,11 @@ describe('openCommandPalette', () => {
     expect(field().getAttribute('aria-expanded')).toBe('false')
   })
 
-  it('keeps the empty message out of the listbox, which may hold only options and groups', async () => {
+  it('keeps the empty message out of the listbox, which may hold only options and groups, and does nothing on Enter', async () => {
     vi.stubGlobal('steward', stubApi())
-    openCommandPalette(workspace({ commands: [command('build', 'make build')] }), opts())
+    const onOpenFile = vi.fn()
+    const onClose = vi.fn()
+    openCommandPalette(workspace({ commands: [command('build', 'make build')] }), opts({ onOpenFile, onClose }))
     await tick()
 
     type('nothing matches this')
@@ -224,6 +226,10 @@ describe('openCommandPalette', () => {
     expect(message!.hidden).toBe(false)
     expect(message!.closest('[role="listbox"]')).toBeNull()
     expect(getByRole(document, 'listbox', { name: 'Results' }).hidden).toBe(true)
+    press('Enter')
+    expect(onOpenFile).not.toHaveBeenCalled()
+    expect(harness.runs).toEqual([])
+    expect(onClose).not.toHaveBeenCalled()
 
     type('build')
     expect(rowTitles()).toEqual(['build'])
@@ -262,31 +268,15 @@ describe('openCommandPalette', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it('does nothing on Enter when there are no rows', async () => {
-    vi.stubGlobal('steward', stubApi())
-    const ws = workspace({ commands: [] })
-    const onOpenFile = vi.fn()
-    const onClose = vi.fn()
-
-    openCommandPalette(ws, opts({ onOpenFile, onClose }))
-    await tick()
-    type('nothing matches this')
-    await tick()
-    press('Enter')
-
-    expect(onOpenFile).not.toHaveBeenCalled()
-    expect(harness.runs).toEqual([])
-    expect(onClose).not.toHaveBeenCalled()
-    expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).not.toBeNull()
-  })
-
+  // Escape is bound to the document, so it still closes once focus has left the search field.
   it('closes on Escape and on an outside click, telling its owner each time', async () => {
     vi.stubGlobal('steward', stubApi())
     const onClose = vi.fn()
     openCommandPalette(workspace({ commands: [] }), opts({ onClose }))
     await tick()
 
-    press('Escape')
+    field().blur()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).toBeNull()
 
@@ -294,21 +284,6 @@ describe('openCommandPalette', () => {
     await tick()
     getByRole(document, 'dialog', { name: 'Command Palette' }).dispatchEvent(new Event('mousedown', { bubbles: true }))
     expect(onClose).toHaveBeenCalledTimes(2)
-    expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).toBeNull()
-  })
-
-  // MUTATION: binding Escape to the search field alone (as this used to) instead of the document
-  // leaves this red — once focus leaves the field, Escape must still close the palette.
-  it('closes on Escape even after focus has left the search field', async () => {
-    vi.stubGlobal('steward', stubApi())
-    const onClose = vi.fn()
-    openCommandPalette(workspace({ commands: [] }), opts({ onClose }))
-    await tick()
-    field().blur()
-
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-
-    expect(onClose).toHaveBeenCalledTimes(1)
     expect(queryByRole(document, 'dialog', { name: 'Command Palette' })).toBeNull()
   })
 

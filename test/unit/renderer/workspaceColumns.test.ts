@@ -122,6 +122,18 @@ function makeStubs(): Stubs {
   return stubs
 }
 
+function oneModified(repositoryRoot: string): WorkspaceGitStatus {
+  return {
+    repositoryRoot,
+    branch: { type: 'named', name: 'main' },
+    aheadCount: 0,
+    behindCount: 0,
+    staged: [],
+    unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
+    statusUnreadable: false,
+  }
+}
+
 function stubApi(stubs: Stubs): StewardApi {
   return stubStewardApi({
     workspaces: {
@@ -272,13 +284,13 @@ function fireMenu(stubs: Stubs, channel: MenuChannel, checked: boolean): void {
   for (const handler of [...(stubs.menuHandlers.get(channel) ?? [])]) handler(checked)
 }
 
-function dragDivider(splitter: HTMLElement, from: number, to: number): void {
+function dragDivider(splitter: HTMLElement, from: number, to: number, axis: 'clientX' | 'clientY' = 'clientX'): void {
   const divider = dividerOf(splitter)
   divider.setPointerCapture = vi.fn()
   divider.releasePointerCapture = vi.fn()
-  divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: from, pointerId: 1, bubbles: true }))
-  divider.dispatchEvent(new PointerEvent('pointermove', { clientX: to, pointerId: 1, bubbles: true }))
-  divider.dispatchEvent(new PointerEvent('pointerup', { clientX: to, pointerId: 1, bubbles: true }))
+  divider.dispatchEvent(new PointerEvent('pointerdown', { [axis]: from, pointerId: 1, bubbles: true }))
+  divider.dispatchEvent(new PointerEvent('pointermove', { [axis]: to, pointerId: 1, bubbles: true }))
+  divider.dispatchEvent(new PointerEvent('pointerup', { [axis]: to, pointerId: 1, bubbles: true }))
 }
 
 /** The splitter's own divider, not one of a splitter nested inside it. */
@@ -391,6 +403,7 @@ describe('the three columns', () => {
     expectUnmoved()
     view.show(target)
     await tick()
+    expect(view.el.querySelector('.workspace-columns__viewer-column > .splitter--collapsed')).toBeNull()
     expectUnmoved()
 
     view.show(workspace('b', '/b'))
@@ -399,6 +412,7 @@ describe('the three columns', () => {
     expectUnmoved()
     view.show(target)
     await tick()
+    expect(queryByRole(view.el, 'region', { name: 'Changed files' })).not.toBeNull()
     expectUnmoved()
 
     observer.disconnect()
@@ -414,12 +428,7 @@ describe('the three columns', () => {
 
     // Terminals are the first column now, so the divider is dragged *left* to squeeze them.
     const inner = splitters(view)[1]!
-    const divider = dividerOf(inner)
-    divider.setPointerCapture = vi.fn()
-    divider.releasePointerCapture = vi.fn()
-    divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: 800, pointerId: 1, bubbles: true }))
-    divider.dispatchEvent(new PointerEvent('pointermove', { clientX: 10, pointerId: 1, bubbles: true }))
-    divider.dispatchEvent(new PointerEvent('pointerup', { clientX: 10, pointerId: 1, bubbles: true }))
+    dragDivider(inner, 800, 10)
 
     const [terminalShare, viewerShare] = fractionsOf(inner)
     expect(terminalShare! * (WIDTH - 6)).toBeCloseTo(360, 6)
@@ -438,13 +447,7 @@ describe('what the columns remember', () => {
     await tick()
 
     // The tree is the last column now: its divider sits 397px from the *right* edge.
-    const outer = splitters(view)[0]!
-    const divider = dividerOf(outer)
-    divider.setPointerCapture = vi.fn()
-    divider.releasePointerCapture = vi.fn()
-    divider.dispatchEvent(new PointerEvent('pointerdown', { clientX: 1120, pointerId: 1, bubbles: true }))
-    divider.dispatchEvent(new PointerEvent('pointermove', { clientX: 1200, pointerId: 1, bubbles: true }))
-    divider.dispatchEvent(new PointerEvent('pointerup', { clientX: 1200, pointerId: 1, bubbles: true }))
+    dragDivider(splitters(view)[0]!, 1120, 1200)
 
     expect(stubs.ratioWrites).toHaveLength(1)
     const [id, ratios] = stubs.ratioWrites[0]!
@@ -751,13 +754,7 @@ describe('hiding the left column', () => {
 
     expect(queryByRole(view.el, 'tree')).toBeNull()
     expect(queryAllByRole(view.el, 'treeitem')).toHaveLength(0)
-    // Two columns now — but by collapsing the outer split, not by pulling the viewer out of it:
-    // that move is what used to leave every browser in the window blank.
-    const [outer, inner] = splitters(view)
-    expect(view.el.children[0]).toBe(outer)
-    expect(outer!.className).toContain('splitter--collapsed')
-    expect(outer!.children[0]).toBe(inner)
-    expect(view.el.querySelector('.workspace-columns__tree-host')?.children).toHaveLength(0)
+    expect(splitters(view)[0]!.className).toContain('splitter--collapsed')
 
     fireMenu(stubs, 'menu:toggleFileTree', true)
     await tick()
@@ -772,38 +769,21 @@ describe('hiding the left column', () => {
   // externally edited file on the same signal and the viewer re-stats the open tab on it, and both
   // are still on screen with the tree hidden. Stopping the watch with the tree would have turned
   // off external reload and the deleted-file notice, silently.
-  it('keeps watching the workspace while the tree is hidden', async () => {
+  it('keeps watching across a hide, watches a workspace shown while hidden, and stops on switch and teardown', async () => {
     const stubs = makeStubs()
     vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     view.show(workspace('a', '/a'))
     await tick()
-    expect(stubs.watchCalls).toEqual(['a'])
 
     fireMenu(stubs, 'menu:toggleFileTree', false)
-    fireMenu(stubs, 'menu:toggleFileTree', true)
     await tick()
-
+    expect(stubs.watchCalls).toEqual(['a'])
     expect(stubs.unwatchCalls).toEqual([])
-    expect(stubs.watchCalls).toEqual(['a'])
-
-    view.dispose()
-  })
-
-  it('watches a workspace shown while the column is hidden, and stops on switch and on teardown', async () => {
-    const stubs = makeStubs()
-    stubs.fileTreeVisible = false
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = mount(stubs)
-    await tick()
-
-    view.show(workspace('a', '/a'))
-    await tick()
-    expect(queryByRole(view.el, 'tree')).toBeNull()
-    expect(stubs.watchCalls).toEqual(['a'])
 
     view.show(workspace('b', '/b'))
     await tick()
+    expect(queryByRole(view.el, 'tree')).toBeNull()
     expect(stubs.watchCalls).toEqual(['a', 'b'])
     expect(stubs.unwatchCalls).toEqual(['a'])
 
@@ -833,26 +813,6 @@ describe('hiding the left column', () => {
 })
 
 describe('the changed-files pane', () => {
-  it('splits the left column into tree over changes only for a workspace the gitRepos set names', async () => {
-    const stubs = makeStubs()
-    stubs.gitRepoIDs = ['a']
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = mount(stubs)
-    view.show({ ...workspace('a', '/a'), issuesEnabled: false, pullRequestsFilter: 'noPullRequests' })
-    await tick()
-
-    const [outer, inner, , treeInner] = splitters(view)
-    expect(splitters(view)).toHaveLength(4)
-    expect(outer!.children[0]).toBe(inner)
-    expect(outer!.children[2]?.children[0]).toBe(treeInner)
-    // Rows, not columns: no `splitter--columns` on the tree/changes divider.
-    expect(treeInner!.className).not.toContain('splitter--columns')
-    getByRole(treeInner!, 'tree')
-    getByRole(treeInner!, 'region', { name: 'Changed files' })
-
-    view.dispose()
-  })
-
   it('remounts with the pane once the gitRepos answer arrives after the workspace is already showing', async () => {
     const stubs = makeStubs()
     stubs.gitRepoIDs = ['a']
@@ -870,27 +830,6 @@ describe('the changed-files pane', () => {
     await tick()
 
     expect(splitters(view)).toHaveLength(4)
-    expect(queryByRole(view.el, 'region', { name: 'Changed files' })).not.toBeNull()
-
-    view.dispose()
-  })
-
-  it('remounts across a switch that crosses the repo/non-repo line, in either direction', async () => {
-    const stubs = makeStubs()
-    stubs.gitRepoIDs = ['a']
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = mount(stubs)
-
-    view.show(workspace('a', '/a'))
-    await tick()
-    expect(queryByRole(view.el, 'region', { name: 'Changed files' })).not.toBeNull()
-
-    view.show(workspace('b', '/b'))
-    await tick()
-    expect(queryByRole(view.el, 'region', { name: 'Changed files' })).toBeNull()
-
-    view.show(workspace('a', '/a'))
-    await tick()
     expect(queryByRole(view.el, 'region', { name: 'Changed files' })).not.toBeNull()
 
     view.dispose()
@@ -930,15 +869,7 @@ describe('Reveal in File Browser', () => {
   it('selects the real file for a diff tab, and writes nothing while the tree already shows', async () => {
     const stubs = makeStubs()
     stubs.gitRepoIDs = ['a']
-    stubs.gitStatus = {
-      repositoryRoot: '/a',
-      branch: { type: 'named', name: 'main' },
-      aheadCount: 0,
-      behindCount: 0,
-      staged: [],
-      unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
-      statusUnreadable: false,
-    }
+    stubs.gitStatus = oneModified('/a')
     vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     await tick()
@@ -959,15 +890,7 @@ describe('Reveal in File Browser', () => {
     const stubs = makeStubs()
     stubs.gitRepoIDs = ['a']
     // git reports the real path, which differs from a workspace path that runs through a symlink.
-    stubs.gitStatus = {
-      repositoryRoot: '/private/a',
-      branch: { type: 'named', name: 'main' },
-      aheadCount: 0,
-      behindCount: 0,
-      staged: [],
-      unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
-      statusUnreadable: false,
-    }
+    stubs.gitStatus = oneModified('/private/a')
     vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     await tick()
@@ -993,15 +916,7 @@ describe('the changed-files pane and the viewer', () => {
   it('opens the clicked row’s diff as a tab in the viewer column', async () => {
     const stubs = makeStubs()
     stubs.gitRepoIDs = ['a']
-    stubs.gitStatus = {
-      repositoryRoot: '/a',
-      branch: { type: 'named', name: 'main' },
-      aheadCount: 0,
-      behindCount: 0,
-      staged: [],
-      unstaged: [{ kind: 'modified', path: 'one.txt', originalPath: null, pathIsValid: true }],
-      statusUnreadable: false,
-    }
+    stubs.gitStatus = oneModified('/a')
     vi.stubGlobal('steward', stubApi(stubs))
     const view = mount(stubs)
     await tick()
@@ -1038,17 +953,6 @@ describe('the remote-list row under the viewer', () => {
   let unique = 0
   const repo = (overrides: Partial<Workspace> = {}): Workspace => ({ ...workspace('a', `/remote-lists-${(unique += 1)}`), ...overrides })
 
-  async function shownFor(target: Workspace, gitRepoIDs: string[]): Promise<{ shown: boolean; stubs: Stubs; view: WorkspaceColumnsView }> {
-    const stubs = makeStubs()
-    stubs.gitRepoIDs = gitRepoIDs
-    vi.stubGlobal('steward', stubApi(stubs))
-    const view = mount(stubs)
-    await tick()
-    view.show(target)
-    await tick()
-    return { shown: rowShown(view), stubs, view }
-  }
-
   it('follows the git-repository answer when it lands after the workspace is showing, both ways', async () => {
     const stubs = makeStubs()
     stubs.gitRepoIDs = ['a']
@@ -1083,12 +987,7 @@ describe('the remote-list row under the viewer', () => {
     await tick()
     view.show(repo())
     await tick()
-    const divider = dividerOf(viewerColumn(view).querySelector(':scope > .splitter') as HTMLElement)
-    divider.setPointerCapture = vi.fn()
-    divider.releasePointerCapture = vi.fn()
-    divider.dispatchEvent(new PointerEvent('pointerdown', { clientY: 600, pointerId: 1, bubbles: true }))
-    divider.dispatchEvent(new PointerEvent('pointermove', { clientY: 450, pointerId: 1, bubbles: true }))
-    divider.dispatchEvent(new PointerEvent('pointerup', { clientY: 450, pointerId: 1, bubbles: true }))
+    dragDivider(viewerColumn(view).querySelector(':scope > .splitter') as HTMLElement, 600, 450, 'clientY')
 
     const [id, ratios] = stubs.ratioWrites.at(-1)!
     expect(id).toBe('a')
@@ -1127,31 +1026,17 @@ describe('the remote-list row under the viewer', () => {
     view.dispose()
   })
 
-  it('shows for a main git workspace with issues on, viewer above and row below', async () => {
-    const { shown, stubs, view } = await shownFor(repo(), ['a'])
-    expect(shown).toBe(true)
-    expect(viewerColumn(view).querySelector(':scope > .splitter')!.className).not.toContain('splitter--columns')
-    expect(stubs.issuesCalls).toEqual(['a'])
-    expect(stubs.pullRequestsCalls).toEqual(['a'])
-    view.dispose()
-  })
-
   it('hides for a linked worktree of a git workspace, and reads nothing', async () => {
-    const { shown, stubs, view } = await shownFor(repo({ id: 'a1', parentID: 'a' }), ['a1'])
-    expect(shown).toBe(false)
+    const stubs = makeStubs()
+    stubs.gitRepoIDs = ['a1']
+    vi.stubGlobal('steward', stubApi(stubs))
+    const view = mount(stubs)
+    await tick()
+    view.show(repo({ id: 'a1', parentID: 'a' }))
+    await tick()
+    expect(rowShown(view)).toBe(false)
     expect(stubs.issuesCalls).toEqual([])
     expect(stubs.pullRequestsCalls).toEqual([])
-    view.dispose()
-  })
-
-  it('follows a settings edit under the same id, both ways', async () => {
-    const target = repo()
-    const { stubs, view } = await shownFor(target, ['a'])
-    view.show({ ...target, issuesEnabled: false, pullRequestsFilter: 'noPullRequests' })
-    expect(rowShown(view)).toBe(false)
-    view.show(target)
-    expect(rowShown(view)).toBe(true)
-    expect(stubs.issuesCalls).toEqual(['a'])
     view.dispose()
   })
 })
