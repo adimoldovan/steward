@@ -236,7 +236,7 @@ async function launchOnce(
   } catch (error) {
     // SIGKILL rather than `close()`: a process that never opened a window does not close either,
     // and waiting for it is how a stalled launch became a 90s worker teardown.
-    app.process().kill('SIGKILL')
+    processes.get(app)?.kill('SIGKILL')
     await app.close().catch(() => undefined)
     throw error
   }
