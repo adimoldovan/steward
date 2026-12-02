@@ -1,4 +1,3 @@
-import { EventEmitter } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +5,7 @@ import { freshActivityLog, recordedRuns } from '../helpers/activity.ts'
 import { CLI_TIMEOUT_MS, MAX_CONCURRENT_CLI_RUNS, runCli } from '../../../src/main/cli.ts'
 import { Semaphore } from '../../../src/main/semaphore.ts'
 import type { Spawn } from '../../../src/main/externalApps.ts'
+import { fakeSpawn } from '../helpers/fakeSpawn.ts'
 
 /**
  * The shared `gh`/`fizzy` runner (`cli.ts`, port of `LoginShellCLI.swift`). Every spawn here is a
@@ -16,36 +16,6 @@ import type { Spawn } from '../../../src/main/externalApps.ts'
  * activity-log assertions below depend on that fallback.
  */
 const CWD = realpathSync(tmpdir())
-
-interface FakeChild extends EventEmitter {
-  stdout: EventEmitter
-  stderr: EventEmitter
-  kill: ReturnType<typeof vi.fn>
-}
-
-function fakeChild(): FakeChild {
-  const child = new EventEmitter() as FakeChild
-  Object.assign(child, { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: vi.fn() })
-  return child
-}
-
-interface FakeSpawn {
-  spawn: Spawn
-  children: FakeChild[]
-  calls: Array<{ file: string; args: string[]; options: unknown }>
-}
-
-function fakeSpawn(): FakeSpawn {
-  const children: FakeChild[] = []
-  const calls: Array<{ file: string; args: string[]; options: unknown }> = []
-  const spawn = ((file: string, args: readonly string[], options: unknown) => {
-    calls.push({ file, args: [...args], options })
-    const child = fakeChild()
-    children.push(child)
-    return child as unknown as ReturnType<Spawn>
-  }) as Spawn
-  return { spawn, children, calls }
-}
 
 /** Lets the runner's own microtasks (the limiter's `await`, `activityKey`'s realpath) settle. */
 async function settle(): Promise<void> {

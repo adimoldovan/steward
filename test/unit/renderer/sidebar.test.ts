@@ -17,6 +17,7 @@ import { CONFIG_ERROR_HINT } from '../../../src/shared/configFile.ts'
 import { until } from '../helpers/wait.ts'
 import { NAMES } from '../../../src/shared/worktreeName.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import { ROW_STATES, type RowState } from '../../../src/shared/sidebarItems.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
@@ -138,29 +139,7 @@ function pickMenuItem(label: string): void {
 const FILTER_EMPTY = 'No workspace is in a state the filter shows.'
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'a',
-    name: 'steward',
-    path: '~/code/steward',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'a', name: 'steward', path: '~/code/steward', ...overrides })
 }
 
 function stubApi(overrides: {
@@ -706,7 +685,9 @@ describe('SidebarView', () => {
 
       fireMenu('menu:selectNext')
 
-      expect(scrollSpy).toHaveBeenCalled()
+      const [selected] = selectedRows(sidebar)
+      expect(selected).toBeDefined()
+      expect(scrollSpy.mock.contexts).toContain(selected)
       sidebar.dispose()
       scrollSpy.mockRestore()
     })
@@ -714,6 +695,9 @@ describe('SidebarView', () => {
     it('dispose() unsubscribes from the menu channels', async () => {
       const onSelect = vi.fn()
       const sidebar = await sidebarWithGroup(onSelect)
+      fireMenu('menu:selectNext')
+      expect(onSelect).toHaveBeenCalledOnce()
+      onSelect.mockClear()
       sidebar.dispose()
 
       fireMenu('menu:selectNext')
@@ -818,7 +802,7 @@ describe('SidebarView', () => {
       sidebar.dispose()
     })
 
-    it('recreates only the rows whose state changed', async () => {
+    it('updates only the row whose state changed, and keeps the others', async () => {
       const sidebar = await loaded()
       const before = rowElements(sidebar)
 
@@ -827,7 +811,7 @@ describe('SidebarView', () => {
       const after = rowElements(sidebar)
       expect(after[0]).toBe(before[0])
       expect(after[1]).toBe(before[1])
-      expect(after[2]).not.toBe(before[2])
+      expect(nameState(sidebar, 'fix')).toBe('running')
       expect(after[3]).toBe(before[3])
       sidebar.dispose()
     })
@@ -838,12 +822,6 @@ describe('SidebarView', () => {
       pushState({ running: ['b'], attention: ['a1'], working: [], done: [], messages: {} })
 
       expect(rowLabels(sidebar)).toEqual(['Work (1)', 'alpha', 'fix', 'beta'])
-      expect(rowElements(sidebar).map((row) => row.className)).toEqual([
-        'sidebar-row sidebar-row--group',
-        'sidebar-row sidebar-row--workspace',
-        'sidebar-row sidebar-row--worktree',
-        'sidebar-row sidebar-row--workspace',
-      ])
       sidebar.dispose()
     })
   })

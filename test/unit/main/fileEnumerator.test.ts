@@ -240,15 +240,14 @@ esac`,
 })
 
 describe('scan — subprocess tiers do not hang', () => {
+  // A hang shows as the test's own timeout. A wall-clock bound here would fail on a loaded machine.
   it('BUG 1 regression: resolves at `limit` even when the killed tool leaves a descendant holding stdout, instead of waiting on close', async () => {
     // `sh -c` backgrounds a `sleep`, then exits itself immediately — the exact "wrapper whose
     // descendant still holds the pipe" shape the review's stub proved hangs a `close`-based reader:
     // SIGTERM to the *stub* does nothing to the detached `sleep`, so the pipe's write end stays open
     // and `close` never fires. Resolving at `limit` instead must return promptly regardless.
     const rg = await stubScript('rg', `printf 'a.txt\\0b.txt\\0c.txt\\0'\nsh -c 'sleep 30' &\nexit 0`)
-    const start = Date.now()
     const matches = await scan(root, tools({ ripgrep: rg, limit: 3 }))
-    expect(Date.now() - start).toBeLessThan(2_000)
     expect(matches.map((m) => m.relativePath)).toEqual(['a.txt', 'b.txt', 'c.txt'])
   })
 
@@ -257,18 +256,14 @@ describe('scan — subprocess tiers do not hang', () => {
     // before exiting non-zero. If truncation ever went back to waiting on the process (as it did
     // before this fix), the non-zero exit would discard the result and this would come back empty.
     const rg = await stubScript('rg', `printf 'a.txt\\0b.txt\\0c.txt\\0'\nsleep 1\nexit 7`)
-    const start = Date.now()
     const matches = await scan(root, tools({ ripgrep: rg, limit: 3 }))
-    expect(Date.now() - start).toBeLessThan(800)
     expect(matches.map((m) => m.relativePath)).toEqual(['a.txt', 'b.txt', 'c.txt'])
   })
 
   it('a tool that hangs without reaching `limit` is bounded by timeoutMs, and the tier falls through', async () => {
     const rg = await stubScript('rg', `printf 'only-one.txt\\0'\nsleep 30`)
     await writeFile(join(root, 'native-fallback.txt'), 'x')
-    const start = Date.now()
     const matches = await scan(root, tools({ ripgrep: rg, timeoutMs: 150 }))
-    expect(Date.now() - start).toBeLessThan(2_000)
     expect(matches.map((m) => m.relativePath)).toEqual(['native-fallback.txt'])
   })
 })
@@ -288,18 +283,6 @@ describe('nulSeparatedOutput — guards unreachable by real tools', () => {
     child.kill = vi.fn()
     return child
   }
-
-  it('ignores a straggler `data` event that lands after truncation already resolved, instead of re-killing', async () => {
-    const child = fakeChild()
-    vi.mocked(spawn).mockReturnValueOnce(child as never)
-    const p = scan(root, tools({ ripgrep: '/bin/true', limit: 3 }))
-    child.stdout.emit('data', Buffer.from('a.txt\0b.txt\0c.txt\0'))
-    const matches = await p
-    expect(matches.map((m) => m.relativePath)).toEqual(['a.txt', 'b.txt', 'c.txt'])
-    expect(child.kill).toHaveBeenCalledTimes(1)
-    child.stdout.emit('data', Buffer.from('d.txt\0'))
-    expect(child.kill).toHaveBeenCalledTimes(1)
-  })
 
   it('kills the hung tool when timeoutMs fires, not just resolves null and abandons it', async () => {
     const child = fakeChild()

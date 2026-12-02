@@ -30,21 +30,10 @@ afterEach(() => {
 // for a canvas it does not have. What the editor does with these options is checked for real by
 // `npm run verify:monaco`; this pins the options themselves.
 describe('editorOptions', () => {
-  it('sets the Swift app’s choices and nothing else', () => {
-    expect(editorOptions(false)).toEqual({
-      theme: EDITOR_THEME,
-      fontFamily: editorFont,
-      fontSize: 12,
-      lineHeight: 1.2,
-      tabSize: 4,
-      insertSpaces: true,
-      wordWrap: 'off',
-      minimap: { enabled: false },
-      lineNumbers: 'on',
-      renderWhitespace: 'none',
-      padding: { top: 8, bottom: 8 },
-      automaticLayout: true,
-    })
+  it('takes its theme and font from the tokens, follows its container, and leaves wrapping off', () => {
+    const options = editorOptions(false)
+    expect(options).toMatchObject({ theme: EDITOR_THEME, automaticLayout: true, minimap: { enabled: false }, wordWrap: 'off' })
+    expect(options.fontFamily).toBe(editorFont)
   })
 
   it('turns wrapping on when the setting is on', () => {

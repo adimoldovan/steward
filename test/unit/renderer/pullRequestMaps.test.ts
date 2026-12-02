@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ciPollStore, pullRequestStore, PushedMapStore, viewerLoginStore } from '../../../src/renderer/pullRequestMaps.ts'
+import { branchStore } from '../../../src/renderer/worktreeBranches.ts'
 
 type Snapshot = Readonly<Record<string, string>>
 
@@ -81,11 +82,12 @@ describe('PushedMapStore', () => {
   })
 })
 
-describe('the three map stores', () => {
+describe('the map stores', () => {
   it.each([
     ['pullRequestStore', pullRequestStore, 'pullRequests', 'onPullRequestsChanged'],
     ['ciPollStore', ciPollStore, 'ciPolls', 'onCIPollsChanged'],
     ['viewerLoginStore', viewerLoginStore, 'viewerLogins', 'onViewerLoginsChanged'],
+    ['branchStore', branchStore, 'branches', 'onBranchesChanged'],
   ] as const)('%s reads %s and subscribes to %s', async (_name, create, read, onChanged) => {
     const b = bridge(() => Promise.resolve({ w1: 'from-read' }))
     vi.stubGlobal('steward', { workspaces: { [read]: b.read, [onChanged]: b.onChanged } })

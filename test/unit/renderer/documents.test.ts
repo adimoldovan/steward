@@ -88,6 +88,11 @@ class FakeDisk {
     this.files.set(path, { kind: 'text', text })
   }
 
+  textAt(path: string): string | null {
+    const contents = this.files.get(path)
+    return contents?.kind === 'text' ? contents.text : null
+  }
+
   setContents(path: string, contents: FileContents): void {
     this.files.set(path, contents)
   }
@@ -332,7 +337,7 @@ describe('save', () => {
       expect(await store.save('/root/a.txt')).toEqual({ outcome: 'conflict' })
 
       // Nothing was written, and the buffer keeps the edits so the alert has something to overwrite with.
-      expect(disk.reads).toContain('/root/a.txt')
+      expect(disk.textAt('/root/a.txt')).toBe('someone else wrote this')
       expect(store.isDirty('/root/a.txt')).toBe(true)
       expect(store.get('/root/a.txt')?.baseline).toBe('one\ntwo')
       store.dispose()
@@ -635,11 +640,17 @@ describe('external reload', () => {
 
   it('stops listening once disposed', async () => {
     const store = await loaded()
+    const change = { paths: null, treeChanged: false, statusChanged: true, refsChanged: false }
+    let readsBefore = disk.reads.length
+    store.reconcile(change)
+    await tick()
+    expect(disk.reads.length).toBeGreaterThan(readsBefore)
+
     store.dispose()
     disk.set('/root/a.txt', 'changed')
-    const readsBefore = disk.reads.length
+    readsBefore = disk.reads.length
 
-    store.reconcile({ paths: null, treeChanged: false, statusChanged: true, refsChanged: false })
+    store.reconcile(change)
     await tick()
 
     expect(disk.reads.length).toBe(readsBefore)

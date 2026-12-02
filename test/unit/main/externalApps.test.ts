@@ -1,4 +1,3 @@
-import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   failureMessage,
@@ -8,8 +7,8 @@ import {
   openInVSCode,
   openWebURL,
   vscodeCommand,
-  type Spawn,
 } from '../../../src/main/externalApps.ts'
+import { fakeSpawn } from '../helpers/fakeSpawn.ts'
 
 describe('vscodeCommand', () => {
   it('runs a login interactive shell, single-quoting the path, in the exact -l -i -c order', () => {
@@ -57,31 +56,6 @@ describe('failureMessage', () => {
     expect(failureMessage(action, stderr, code)).toBe(expected)
   })
 })
-
-interface FakeChild extends EventEmitter {
-  readonly stderr: EventEmitter
-  readonly kill: ReturnType<typeof vi.fn>
-}
-
-function fakeChild(): FakeChild {
-  const child = new EventEmitter() as FakeChild
-  Object.assign(child, { stderr: new EventEmitter(), kill: vi.fn() })
-  return child
-}
-
-function fakeSpawn(): {
-  spawn: Spawn
-  child: FakeChild
-  calls: Array<{ file: string; args: string[]; options: unknown }>
-} {
-  const child = fakeChild()
-  const calls: Array<{ file: string; args: string[]; options: unknown }> = []
-  const spawn = ((file: string, args: readonly string[], options: unknown) => {
-    calls.push({ file, args: [...args], options })
-    return child as unknown as ReturnType<Spawn>
-  }) as Spawn
-  return { spawn, child, calls }
-}
 
 describe('openInVSCode / openInITerm', () => {
   afterEach(() => {

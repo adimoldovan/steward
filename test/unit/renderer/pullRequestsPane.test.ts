@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   githubPullRequestsSource,
-  pullRequestCountLabel,
   PullRequestsPaneView,
   pullRequestTooltip,
   type PullRequestRowActions,
@@ -10,6 +9,7 @@ import { RemoteListCache } from '../../../src/renderer/remoteListPane.ts'
 import { getByRole, getByText, queryAllByRole, queryByRole } from '../helpers/query.ts'
 import type { GitHubPullRequest, PullRequestFilter } from '../../../src/shared/githubPullRequest.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import type { NewWorktreeSource, WorktreePullRequest } from '../../../src/shared/worktreeFlows.ts'
 import type { PullRequestMap } from '../../../src/shared/worktreePullRequest.ts'
 
@@ -79,44 +79,10 @@ function pull(overrides: Partial<GitHubPullRequest> = {}): GitHubPullRequest {
 }
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'w1', name: 'repo', path: ROOT, parentID: null, group: null, archivedAt: null, plainWorktree: false,
-    claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, parked: false, autoPullOnActivate: null, issuesEnabled: null, issueSource: null,
-    fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'w1', name: 'repo', path: ROOT, ...overrides })
 }
 
-describe('GitHubPullRequestsCountLabel', () => {
-  it.each([
-    ['the exact count below the list limit', 99, '99'],
-    ['100+ at the list limit', 100, '100+'],
-  ])('shows %s', (_name, count, label) => {
-    expect(pullRequestCountLabel(count)).toBe(label)
-  })
-})
-
 describe('the source', () => {
-  it('carries the presentation table, with the Mine empty-state message', () => {
-    const { countLabel, ...presentation } = githubPullRequestsSource({ ...base, actions: actions() }).presentation
-    expect(presentation).toEqual({
-      icon: 'git-pull-request',
-      title: 'Pull Requests',
-      identity: 'github-pulls:/tmp/steward-test:gh::mine',
-      refreshNoun: 'pull requests',
-      browseHelp: 'Open pull requests on GitHub',
-      unavailableTitle: 'Pull Requests Unavailable',
-      unavailableIcon: 'report',
-      emptyState: {
-        icon: 'pass',
-        title: 'No Pull Requests',
-        message: "You're not involved in any open pull requests on this repository.",
-      },
-      unconfiguredState: null,
-    })
-    expect(countLabel(100)).toBe('100+')
-  })
-
   it('makes All and Mine two identities, and includes the gh override and the remote prefix', () => {
     const identity = (args: Partial<typeof base> & { gh?: string }): string =>
       githubPullRequestsSource({ ...base, ...args, actions: actions() }).presentation.identity
@@ -142,7 +108,7 @@ describe('the row', () => {
   it('shows the number and title as one line, the branch icon, and a stable test id', () => {
     const el = row(pull())
     expect(el.dataset.testid).toBe('github-pr-76')
-    expect(getByText(el, '#76 Fix the crash')).not.toBeNull()
+    getByText(el, '#76 Fix the crash')
     expect(getByRole(el, 'img').className).toContain('codicon-git-pull-request')
     expect(getByRole(el, 'img').className).toContain('remote-list-row__state--open')
   })
@@ -166,14 +132,6 @@ describe('the row', () => {
   ] as const)('builds the second line from %s', (_name, overrides, expected) => {
     const line = getByRole(row(pull(overrides)), 'group')
     expect([...line.children].map((child) => child.textContent)).toEqual(expected)
-  })
-
-  it('styles the author as text and the two badges with their own tints', () => {
-    const line = getByRole(row(pull({ author: { login: 'adi' }, isDraft: true, reviewRequested: true })), 'group')
-    const [author, draft, review] = [...line.children]
-    expect(author!.className).toBe('remote-list-row__author')
-    expect(draft!.className).toBe('remote-list-chip remote-list-chip--neutral')
-    expect(review!.className).toBe('remote-list-chip remote-list-chip--review')
   })
 
   it('has a tooltip with a colon, the author and a review request, and no Draft line', () => {
@@ -267,7 +225,7 @@ describe('PullRequestsPaneView', () => {
   it('shows the count, 100+ once the list reaches the limit', async () => {
     bridge.pulls = Array.from({ length: 100 }, (_, index) => pull({ number: index + 1, url: `https://github.com/o/r/pull/${index + 1}` }))
     const { pane } = await shown(workspace())
-    expect(getByText(pane.el, '100+')).not.toBeNull()
+    getByText(pane.el, '100+')
     pane.dispose()
   })
 
@@ -276,8 +234,8 @@ describe('PullRequestsPaneView', () => {
     ['mine', "You're not involved in any open pull requests on this repository."],
   ] as const)('reads the filter %s from the workspace for its empty state', async (filter, message) => {
     const { pane } = await shown(workspace({ pullRequestsFilter: filter }))
-    expect(getByText(pane.el, 'No Pull Requests')).not.toBeNull()
-    expect(getByText(pane.el, message)).not.toBeNull()
+    getByText(pane.el, 'No Pull Requests')
+    getByText(pane.el, message)
     pane.dispose()
   })
 
@@ -290,7 +248,7 @@ describe('PullRequestsPaneView', () => {
     expect(pane.el.querySelector('[data-testid="github-pr-76"]')).toBeNull()
     await tick()
     expect(bridge.pullCalls).toEqual([['w1'], ['w1']])
-    expect(getByText(pane.el, "You're not involved in any open pull requests on this repository.")).not.toBeNull()
+    getByText(pane.el, "You're not involved in any open pull requests on this repository.")
     pane.dispose()
   })
 

@@ -35,13 +35,14 @@ async function waitForChild(
   parentID: string,
   knownIDs: ReadonlySet<string>,
 ): Promise<WorkspaceRecord> {
-  const deadline = Date.now() + 20_000
-  for (;;) {
-    const found = readWorkspaces(configDir).find((record) => record.parentID === parentID && !knownIDs.has(record.id))
-    if (found !== undefined) return found
-    if (Date.now() > deadline) throw new Error(`No new child of ${parentID} appeared in workspaces.json`)
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
+  let found: WorkspaceRecord | undefined
+  await expect
+    .poll(() => (found = readWorkspaces(configDir).find((record) => record.parentID === parentID && !knownIDs.has(record.id))), {
+      timeout: 20_000,
+      message: `No new child of ${parentID} appeared in workspaces.json`,
+    })
+    .toBeDefined()
+  return found!
 }
 
 function sidecarDir(configDir: string, workspaceID: string): string {
@@ -84,15 +85,17 @@ function extractSessionID(paneText: string): string | null {
  * that happens to read the claude pane afterwards.
  */
 async function waitForPaneReady(window: Page, needle: string, requireSessionID: boolean): Promise<string> {
-  const deadline = Date.now() + 20_000
-  for (;;) {
-    const text = await unwrappedPaneText(window, 'claude')
-    if (text.includes(needle) && (!requireSessionID || extractSessionID(text) !== null)) return text
-    if (Date.now() > deadline) {
-      throw new Error(`claude pane never showed ${needle}${requireSessionID ? ' with a --resume/--session-id flag' : ''}`)
-    }
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
+  let text = ''
+  await expect
+    .poll(
+      async () => {
+        text = await unwrappedPaneText(window, 'claude')
+        return text.includes(needle) && (!requireSessionID || extractSessionID(text) !== null)
+      },
+      { timeout: 20_000, message: `claude pane never showed ${needle}${requireSessionID ? ' with a --resume/--session-id flag' : ''}` },
+    )
+    .toBe(true)
+  return text
 }
 
 test('creating a plain worktree launches its Claude pane with a session id different from its parent’s', async () => {
@@ -105,7 +108,9 @@ test('creating a plain worktree launches its Claude pane with a session id diffe
     await workspaceRow(window, 'scratch').getByRole('button', { name: 'Add worktree' }).click()
     const sheet = window.getByRole('dialog', { name: 'New Worktree' })
     await expect(sheet).toBeVisible()
-    // Only the selected tab's pane shows: an author `display` rule must not beat the `hidden` attribute.
+
+    // Only the selected tab's pane shows: an author `display` rule must not beat the `hidden` attribute,
+    // and only a laid-out window applies the stylesheet.
     const panes = sheet.getByRole('tabpanel', { includeHidden: true })
     const promptPane = sheet.getByRole('tabpanel', { name: 'Prompt', exact: true, includeHidden: true })
     await expect(promptPane).toBeVisible()
@@ -115,6 +120,7 @@ test('creating a plain worktree launches its Claude pane with a session id diffe
     await expect(panes.filter({ visible: true })).toHaveCount(1)
     await sheet.getByRole('tab', { name: 'Blank' }).click()
     await expect(panes.filter({ visible: true })).toHaveCount(1)
+
     await sheet.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(sheet).toBeHidden()
 

@@ -6,6 +6,7 @@ import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { descriptionOf, getAllByRole, getByRole, getByText, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import type { WorktreeFlowsState } from '../../../src/shared/worktreeFlows.ts'
 import { toReferenceDate } from '../../../src/shared/configFile.ts'
 
@@ -14,29 +15,7 @@ function tick(): Promise<void> {
 }
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'a',
-    name: 'steward',
-    path: '~/code/steward',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'a', name: 'steward', path: '~/code/steward', ...overrides })
 }
 
 interface Harness {

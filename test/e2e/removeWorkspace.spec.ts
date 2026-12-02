@@ -1,10 +1,10 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import type { TerminalState } from '../../src/shared/session.ts'
 import {
   answeredMessageBoxes,
   answerMessageBoxes,
+  editFile,
   expectCleanExit,
   launchApp,
   paneText,
@@ -92,25 +92,17 @@ test('removing a workspace with an edited buffer asks to save: Cancel keeps it, 
   const launched = await launchApp()
   const { app, window } = launched
   try {
-    const found = launched.workspaces.find((workspace) => workspace.id === 'alpha1')
-    if (found === undefined) throw new Error('The fixture no longer has a workspace alpha1')
-    const path = join(found.path, 'edit.txt')
-    writeFileSync(path, 'original', 'utf8')
-    await workspaceRow(window, 'frontend').click()
-    await window.getByRole('tree').locator(`[data-path="${path}"]`).getByText('edit.txt', { exact: true }).click()
-    await expect(window.locator('.editor-pane .monaco-editor')).toBeVisible()
-    await expect.poll(() => window.locator('.editor-pane .view-line').first().textContent()).toContain('original')
-    await window.locator('.editor-pane .view-line').first().click()
-    await window.keyboard.press('End')
-    await window.keyboard.type('-EDITED')
-    await expect(window.getByRole('tab').getByRole('img', { name: 'Unsaved changes' })).toHaveCount(1)
+    const path = await editFile(launched, { id: 'alpha1', name: 'frontend' })
     await expectRunning(window, ['alpha1'])
 
     const prompt = 'Do you want to save the changes you made to edit.txt?'
     await answerMessageBoxes(app, ['Cancel'])
     await removeFromMenu(window, 'frontend')
     await expect.poll(() => answeredMessageBoxes(app), { timeout: 20_000 }).toEqual([prompt])
-    await window.waitForTimeout(1_000)
+    // A second prompt means the first removal let go without removing.
+    await answerMessageBoxes(app, ['Cancel'])
+    await removeFromMenu(window, 'frontend')
+    await expect.poll(() => answeredMessageBoxes(app), { timeout: 20_000 }).toEqual([prompt])
     await expect(workspaceRow(window, 'frontend')).toHaveCount(1)
     expect((await terminalState(window)).running).toEqual(['alpha1'])
     expect(readFileSync(path, 'utf8')).toBe('original')
@@ -131,18 +123,7 @@ test('Don’t Save drops the removed workspace’s buffer, and the quit that fol
   const launched = await launchApp()
   const { app, window } = launched
   try {
-    const found = launched.workspaces.find((workspace) => workspace.id === 'alpha1')
-    if (found === undefined) throw new Error('The fixture no longer has a workspace alpha1')
-    const path = join(found.path, 'edit.txt')
-    writeFileSync(path, 'original', 'utf8')
-    await workspaceRow(window, 'frontend').click()
-    await window.getByRole('tree').locator(`[data-path="${path}"]`).getByText('edit.txt', { exact: true }).click()
-    await expect(window.locator('.editor-pane .monaco-editor')).toBeVisible()
-    await expect.poll(() => window.locator('.editor-pane .view-line').first().textContent()).toContain('original')
-    await window.locator('.editor-pane .view-line').first().click()
-    await window.keyboard.press('End')
-    await window.keyboard.type('-EDITED')
-    await expect(window.getByRole('tab').getByRole('img', { name: 'Unsaved changes' })).toHaveCount(1)
+    const path = await editFile(launched, { id: 'alpha1', name: 'frontend' })
 
     await answerMessageBoxes(app, ['Don’t Save'])
     await removeFromMenu(window, 'frontend')

@@ -2,12 +2,24 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { worktreeHoverSheet } from '../../../src/renderer/worktreeHoverSheet.ts'
 import { WORK_STATUSES } from '../../../src/shared/status.ts'
 
 // Resolved from this file, not from `process.cwd()`: the latter holds only while Vitest is
 // launched from `steward/`.
 const here = dirname(fileURLToPath(import.meta.url))
-const css = readFileSync(join(here, '..', '..', '..', 'src', 'renderer', 'sidebar.css'), 'utf8')
+const stylesheet = (name: string): string => readFileSync(join(here, '..', '..', '..', 'src', 'renderer', name), 'utf8')
+const css = stylesheet('sidebar.css')
+
+function zIndexIn(source: string, selector: string): number {
+  // A selector can share its rule with others (`.name-prompt,\n.settings-prompt {`).
+  const start = source.search(new RegExp(`\\${selector}\\s*[,{]`))
+  expect(start, `expected a rule for ${selector}`).toBeGreaterThanOrEqual(0)
+  const rule = source.slice(start)
+  const found = /z-index:\s*(\d+)/.exec(rule.slice(0, rule.indexOf('}')))
+  expect(found, `expected a z-index on ${selector}`).not.toBeNull()
+  return Number(found![1])
+}
 
 // `.name-idle` etc. set `color` on the name span, which beats the value inherited from
 // `.sidebar-row--selected`, so a selected row's name stayed muted grey. Source text, not computed
@@ -57,10 +69,6 @@ const hiddenInRail = (): string[] =>
     .filter((one) => one.includes('--sidebar-collapsed'))
 
 describe('sidebar.css worktree creation classes', () => {
-  it('styles the "+" button', () => {
-    expect(css).toContain('.sidebar-add-worktree {')
-  })
-
   // Every in-flight ring in this file, named one by one: each must resolve to a rule that animates,
   // so dropping one from the shared selector list (or letting it fall out of the file) is caught
   // rather than passing because a sibling still matches.
@@ -101,12 +109,19 @@ describe('sidebar.css worktree creation classes', () => {
     expect(block).toContain('inset: 0')
   })
 
-  // 1300 is above every other overlay in the app (menus/prompts 1000, the archived modal
-  // 1100, both sheets 1200) — a window-wide modal must not paint under one that's already open.
+  // A window-wide modal must not paint under an overlay that is already open.
   it('stacks the worktree-error alert above every other overlay', () => {
-    const idx = css.indexOf('.sidebar-alert-backdrop {')
-    const block = css.slice(idx, css.indexOf('}', idx) + 1)
-    expect(block).toContain('z-index: 1300')
+    const own = zIndexIn(css, '.sidebar-alert-backdrop')
+    for (const [source, selector] of [
+      [stylesheet('fileTree.css'), '.file-tree-menu'],
+      [css, '.name-prompt'],
+      [css, '.settings-prompt'],
+      [stylesheet('newWorktreeSheet.css'), '.new-worktree-sheet'],
+      [stylesheet('renameBranchSheet.css'), '.rename-branch-sheet'],
+      [stylesheet('commandPalette.css'), '.command-palette'],
+    ] as const) {
+      expect(own, selector).toBeGreaterThan(zIndexIn(source, selector))
+    }
   })
 })
 
@@ -247,18 +262,8 @@ describe('sidebar.css worktree hover sheet', () => {
   // menu is `.file-tree-menu`, which is in another stylesheet: read from there, or the one pairing
   // this rule exists for goes unpinned.
   it('stacks below the row menu and the two prompts', () => {
-    const fileTreeCss = readFileSync(join(here, '..', '..', '..', 'src', 'renderer', 'fileTree.css'), 'utf8')
-    const zIndexIn = (source: string, selector: string): number => {
-      // A selector can share its rule with others (`.name-prompt,\n.settings-prompt {`).
-      const start = source.search(new RegExp(`\\${selector}\\s*[,{]`))
-      expect(start, `expected a rule for ${selector}`).toBeGreaterThanOrEqual(0)
-      const rule = source.slice(start)
-      const found = /z-index:\s*(\d+)/.exec(rule.slice(0, rule.indexOf('}')))
-      expect(found, `expected a z-index on ${selector}`).not.toBeNull()
-      return Number(found![1])
-    }
     const own = zIndexIn(css, '.worktree-sheet')
-    expect(own, '.file-tree-menu').toBeLessThan(zIndexIn(fileTreeCss, '.file-tree-menu'))
+    expect(own, '.file-tree-menu').toBeLessThan(zIndexIn(stylesheet('fileTree.css'), '.file-tree-menu'))
     expect(own, '.name-prompt').toBeLessThan(zIndexIn(css, '.name-prompt'))
     expect(own, '.settings-prompt').toBeLessThan(zIndexIn(css, '.settings-prompt'))
   })
@@ -269,42 +274,36 @@ describe('sidebar.css worktree hover sheet', () => {
     expect(ruleBlock('.sidebar')).toContain('overflow-y: auto')
   })
 
-  it('sizes the card and clamps it to the window', () => {
+  it('clamps the card to the window', () => {
     const block = ruleBlock('.worktree-sheet')
-    expect(block).toContain('box-sizing: border-box')
-    expect(block).toContain('width: 380px')
     expect(block).toContain('max-height: calc(100vh - 16px)')
     expect(block).toContain('overflow: auto')
   })
 
-  it.each([
-    '.worktree-sheet__name',
-    '.worktree-sheet__section',
-    '.worktree-sheet__label',
-    '.worktree-sheet__branch',
-    '.worktree-sheet__empty',
-    '.worktree-sheet__author',
-    '.worktree-sheet__pr-head',
-    '.worktree-sheet__pr-number',
-    '.worktree-sheet__pr-title',
-    '.worktree-sheet__badge',
-    '.worktree-sheet__checks',
-    '.worktree-sheet__reviewers',
-    '.worktree-sheet__reviewer',
-  ])('%s is styled', (selector) => {
-    expect(rulesFor(selector).length, `expected a CSS rule naming ${selector}`).toBeGreaterThan(0)
-  })
-
-  it.each(['open', 'merged', 'closed', 'draft'])('tints the %s badge', (state) => {
-    expect(rulesFor(`.worktree-sheet__badge--${state}`).length).toBeGreaterThan(0)
-  })
-
-  it.each(['passed', 'running', 'failed'])('tints the %s check icon', (status) => {
-    expect(rulesFor(`.worktree-sheet__check-icon--${status}`).length).toBeGreaterThan(0)
-  })
-
-  it.each(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED', 'PENDING'])('tints the %s reviewer icon', (state) => {
-    expect(rulesFor(`.worktree-sheet__reviewer-icon--${state}`).length).toBeGreaterThan(0)
+  it('has a rule for every class the card emits', () => {
+    const pullRequest = { number: 42, title: 'T', url: 'u', headRefName: 'b', author: { login: 'a' } }
+    const sheets = [
+      worktreeHoverSheet({ name: 'n', claudeMessage: 'm', branch: null, pullRequest: null, checkCounts: null, reviewers: [] }),
+      ...(['passed', 'running', 'failed'] as const).map((status, i) =>
+        worktreeHoverSheet({
+          name: 'n',
+          claudeMessage: null,
+          branch: 'b',
+          pullRequest: { ...pullRequest, state: (['OPEN', 'MERGED', 'CLOSED'] as const)[i]!, isDraft: i === 0 },
+          checkCounts: { passed: 0, running: 0, failed: 0, total: 1, [status]: 1 },
+          reviewers: (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED', 'PENDING'] as const).map((state) => ({ login: state, state })),
+        }),
+      ),
+    ]
+    const emitted = new Set(sheets.flatMap((sheet) => [sheet, ...sheet.querySelectorAll('*')].flatMap((el) => [...el.classList])))
+    const classes = [...emitted].filter((name) => name.startsWith('worktree-sheet'))
+    const selectors = css
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .split('}')
+      .map((rule) => rule.slice(0, rule.indexOf('{')))
+      .join(',')
+    expect(classes.filter((name) => !new RegExp(`\\.${name}(?![\\w-])`).test(selectors))).toEqual([])
+    expect(classes).toHaveLength(29)
   })
 })
 

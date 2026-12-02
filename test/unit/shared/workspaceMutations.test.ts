@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { displayOrder } from '../../../src/shared/grouping.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace } from '../helpers/workspace.ts'
 import {
   add,
   addWorktree,
@@ -16,31 +17,6 @@ import {
   setWorkStatus,
   unarchive,
 } from '../../../src/shared/workspaceMutations.ts'
-
-function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    id: overrides.id,
-    name: overrides.name ?? overrides.id,
-    path: overrides.path ?? `~/${overrides.id}`,
-    parentID: overrides.parentID ?? null,
-    group: overrides.group ?? null,
-    archivedAt: overrides.archivedAt ?? null,
-    plainWorktree: overrides.plainWorktree ?? false,
-    claudeCommand: overrides.claudeCommand ?? null,
-    remoteCommand: overrides.remoteCommand ?? null,
-    ghCommand: overrides.ghCommand ?? null,
-    browserURL: overrides.browserURL ?? null,
-    workStatus: overrides.workStatus ?? null,
-    parked: overrides.parked ?? false,
-    autoPullOnActivate: overrides.autoPullOnActivate ?? null,
-    issuesEnabled: overrides.issuesEnabled ?? null,
-    issueSource: overrides.issueSource ?? null,
-    fizzyBoardID: overrides.fizzyBoardID ?? null,
-    pullRequestsEnabled: overrides.pullRequestsEnabled ?? null,
-    pullRequestsFilter: overrides.pullRequestsFilter ?? null,
-    commands: overrides.commands ?? null,
-  }
-}
 
 function ids(list: readonly Workspace[] | null): string[] | null {
   return list === null ? null : list.map((w) => w.id)

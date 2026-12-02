@@ -7,6 +7,7 @@ import { countChecks, type CIPollMap, type ViewerLoginMap } from '../../../src/s
 import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
 import type { Mutation, MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { descriptionOf, getByLabel, getByRole, getByText, queryAllByRole, queryByLabel, queryByRole } from '../helpers/query.ts'
 
@@ -21,29 +22,7 @@ function tick(): Promise<void> {
 }
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'a',
-    name: 'steward',
-    path: '~/code/steward',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'a', name: 'steward', path: '~/code/steward', ...overrides })
 }
 
 interface Spies {
@@ -557,20 +536,21 @@ describe('worktree row Rename…', () => {
 // disabled. The rows the previous good read left
 // behind stay on screen, so both menus are still reachable.
 describe('a failed read', () => {
-  async function failNextRead(sidebar: SidebarView): Promise<void> {
-    vi.stubGlobal('steward', {
-      ...window.steward,
-      workspaces: {
-        ...window.steward.workspaces,
-        read: () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' }),
-      },
-    })
+  async function failNextRead(
+    sidebar: SidebarView,
+    read: () => Promise<unknown> = () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' }),
+  ): Promise<void> {
+    vi.stubGlobal('steward', { ...window.steward, workspaces: { ...window.steward.workspaces, read } })
     await sidebar.load()
   }
 
-  it('leaves the workspace menu with the read-only items alone', async () => {
+  // A rejected IPC call is the other half of the same field, which `load()`'s catch branch handles.
+  it.each([
+    ['an { ok: false } answer', () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' })],
+    ['a rejected call', () => Promise.reject(new Error('workspaces:read is not registered'))],
+  ])('leaves the workspace menu with the read-only items alone after %s', async (_name, read) => {
     const sidebar = await sidebarFor([workspace()])
-    await failNextRead(sidebar)
+    await failNextRead(sidebar, read)
     expect(banner(sidebar)).not.toBeNull()
 
     rightClick(rowOf(sidebar, 'workspace'))
@@ -1309,27 +1289,6 @@ describe('a failed write', () => {
     expect(banner(sidebar)?.textContent).toContain(
       'Could not write workspaces.json: boom',
     )
-    sidebar.dispose()
-  })
-})
-
-// The `{ ok: false }` path is covered above; this is the other half of the same field — the IPC
-// call itself rejecting, which `load()`'s catch branch handles.
-describe('a rejected read', () => {
-  it('leaves the row menu with the read-only items alone', async () => {
-    const sidebar = await sidebarFor([workspace()])
-    vi.stubGlobal('steward', {
-      ...window.steward,
-      workspaces: {
-        ...window.steward.workspaces,
-        read: () => Promise.reject(new Error('workspaces:read is not registered')),
-      },
-    })
-    await sidebar.load()
-
-    rightClick(rowOf(sidebar, 'workspace'))
-
-    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', 'Reveal in Finder', 'Copy Path', '—', 'Set to Idle'])
     sidebar.dispose()
   })
 })

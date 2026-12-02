@@ -12,6 +12,7 @@ import {
   type QuitGuardDeps,
 } from '../../../src/main/quitGuard.ts'
 import type { DirtyDocument } from '../../../src/shared/unsavedChanges.ts'
+import { CLOSE_CONSEQUENCE } from '../../../src/main/unsavedPrompt.ts'
 
 function event() {
   return { prevented: 0, preventDefault() { this.prevented += 1 } }
@@ -173,6 +174,7 @@ describe('QuitGuard, restart', () => {
     g.guard.onBeforeQuit(event())
     await flush()
     expect(g.log).not.toContain('relaunch')
+    expect(g.log.at(-1)).toBe('quit')
   })
 
   it('forgets a restart whose own quit the gate swallowed', async () => {
@@ -191,6 +193,7 @@ describe('QuitGuard, restart', () => {
     g.guard.onBeforeQuit(event())
     await flush()
     expect(g.log).not.toContain('relaunch')
+    expect(g.log).toEqual(['quit', 'confirm:quit', 'drain', 'quit'])
   })
 
   it('forgets a cancelled restart, so a later plain quit does not relaunch', async () => {
@@ -201,6 +204,7 @@ describe('QuitGuard, restart', () => {
     g.guard.onBeforeQuit(event())
     await flush()
     expect(g.log).not.toContain('relaunch')
+    expect(g.log.at(-1)).toBe('quit')
   })
 })
 
@@ -282,14 +286,13 @@ describe('confirmUnsaved', () => {
     })
   })
 
-  it('saves through the renderer on Save, and reports a failure with the consequence for the purpose', async () => {
+  it('saves through the renderer on Save, and reports a failure', async () => {
     const a = asking([0, 0])
     const saveDocuments = vi.fn(async () => ({ cancelled: false, failed: [{ name: 'a.md', reason: 'EACCES: permission denied' }] }))
     expect(await confirmUnsaved({ dirtyDocuments: async () => [doc], saveDocuments, ask: a.ask }, 'close')).toBe(false)
     expect(saveDocuments).toHaveBeenCalledWith([doc])
-    expect(a.asked[1]?.detail).toBe(
-      'EACCES: permission denied. Closing the window was cancelled so your changes aren’t lost. a.md still has unsaved edits.',
-    )
+    expect(a.asked).toHaveLength(2)
+    expect(a.asked[1]?.detail).toBe(`EACCES: permission denied. ${CLOSE_CONSEQUENCE} a.md still has unsaved edits.`)
   })
 
   it('does not proceed when the save gets no answer', async () => {

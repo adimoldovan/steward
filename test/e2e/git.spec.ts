@@ -23,28 +23,6 @@ function repoPath(workspaces: readonly FixtureWorkspace[], name: string): string
   return join(found.path, name)
 }
 
-/**
- * The changed-files pane, read as text: a section header per section and an indented
- * `<badge> <name>` per row, in the order they are drawn. Read as one structure rather than as
- * separate per-row locators so a row in the wrong section, in the wrong order, or missing
- * altogether fails just as loudly as a wrong badge letter.
- */
-async function paneRows(window: Page): Promise<readonly string[]> {
-  return await window.evaluate(() => {
-    const lines: string[] = []
-    for (const section of document.querySelectorAll('.changed-files-section')) {
-      lines.push(section.querySelector('[role="button"][aria-expanded]')?.textContent ?? '')
-      for (const row of section.querySelectorAll('[role="listitem"]')) {
-        const badge = row.querySelector('[role="img"]')?.textContent ?? ''
-        const nameID = row.getAttribute('aria-labelledby')?.split(' ').at(-1) ?? ''
-        const name = document.getElementById(nameID)?.textContent ?? ''
-        lines.push(`  ${badge} ${name}`)
-      }
-    }
-    return lines
-  })
-}
-
 function changedFiles(window: Page): Locator {
   return window.getByRole('region', { name: 'Changed files' })
 }
@@ -85,35 +63,11 @@ async function openRepo(app: LaunchedApp): Promise<void> {
 }
 
 /**
- * Two texts, not a patch — the thing that makes folding possible at all. Each side
- * carries markers the other has not got, so a diff drawn from one text twice cannot pass.
- */
-test('the diff editor shows the committed text on the left and the working tree on the right', async () => {
-  const app = await launchApp()
-  const { window } = app
-  try {
-    await openRepo(app)
-    await changedFileRow(window, 'fold.js', false).click()
-    await expect(window.locator('.diff-editor-pane .monaco-diff-editor')).toBeVisible()
-
-    await expect
-      .poll(() => sideText(window, 'original'), { message: 'the original side never drew the committed text' })
-      .toBe(FOLD_HEAD_TEXT)
-    expect(await sideText(window, 'modified')).toBe(FOLD_WORKTREE_TEXT)
-
-    // Both sides are drawn, and neither is showing the other's text.
-    expect(await sideText(window, 'original')).not.toContain('WORKTREE-GAMMA')
-    expect(await sideText(window, 'modified')).not.toContain('HEAD-ALPHA')
-  } finally {
-    await app.close()
-  }
-})
-
-/**
  * The fold control in the gutter of a real window — the only place folding in the diff pane can
- * actually be settled.
+ * actually be settled. The diff is two texts, not a patch, which is what makes folding possible at
+ * all; each side carries markers the other has not got, so a diff drawn from one text twice cannot pass.
  */
-test('the fold control appears in the diff gutter and collapses the function body', async () => {
+test('the diff shows the committed text on the left, and its fold control collapses the function body on the right', async () => {
   const app = await launchApp()
   const { window } = app
   try {
@@ -121,6 +75,9 @@ test('the fold control appears in the diff gutter and collapses the function bod
     await changedFileRow(window, 'fold.js', false).click()
     await expect(window.locator('.diff-editor-pane .monaco-diff-editor')).toBeVisible()
     await expect.poll(() => sideText(window, 'modified')).toBe(FOLD_WORKTREE_TEXT)
+    await expect
+      .poll(() => sideText(window, 'original'), { message: 'the original side never drew the committed text' })
+      .toBe(FOLD_HEAD_TEXT)
 
     // Exactly one foldable line on this side: the function header. A control drawn on the body
     // lines too would mean the count, not the gutter, is what the click below found.
@@ -190,14 +147,18 @@ test('Stage on a row’s context menu moves it from Unstaged to Staged', async (
     await expect(changedFileRow(window, 'fresh.txt', true), 'the row never arrived in Staged').toHaveCount(1)
     await expect(changedFileRow(window, 'fresh.txt', false), 'the row is in both sections').toHaveCount(0)
     // Untracked before, added after: staging is what turns `?` into `A`.
-    expect(await paneRows(window)).toEqual([
+    const files = changedFiles(window)
+    await expect(files.getByRole('button', { name: /(Staged|Unstaged|Commit history) \(/ })).toHaveText([
       'Staged (2)',
-      '  A fresh.txt',
-      '  M staged.txt',
       'Unstaged (1)',
-      '  M fold.js',
       'Commit history (1)',
     ])
+    const rows = (list: string): Locator => files.getByRole('list', { name: list, exact: true }).getByRole('listitem')
+    await expect(rows('Staged')).toHaveCount(2)
+    await expect(rows('Staged').nth(0)).toHaveAccessibleName('Added fresh.txt')
+    await expect(rows('Staged').nth(1)).toHaveAccessibleName('Modified staged.txt')
+    await expect(rows('Unstaged')).toHaveCount(1)
+    await expect(rows('Unstaged').nth(0)).toHaveAccessibleName('Modified fold.js')
   } finally {
     await app.close()
   }

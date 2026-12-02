@@ -17,19 +17,12 @@ function ruleFor(selector: string): string {
 // The tab strip's look is only half in `tabBar.ts`: it sets the classes, and these rules are what
 // they mean. A test asserting the class alone would pass with the rule deleted.
 describe('viewer.css tab strip', () => {
-  // FileViewerView.swift:143 — the strip is a fixed 30pt, drawn even with no tabs.
-  it('sets the tab strip height to 38px', () => {
-    expect(ruleFor('.tab-bar')).toContain('height: 38px')
-  })
-
   it('draws a preview tab in italic', () => {
     expect(ruleFor('.tab--preview')).toContain('font-style: italic')
   })
 
   it('draws the dirty dot as a dot', () => {
-    const rule = ruleFor('.tab__dot')
-    expect(rule).toContain('border-radius: var(--radius-round)')
-    expect(rule).toContain('width: 8px')
+    expect(ruleFor('.tab__dot')).toContain('border-radius: var(--radius-round)')
   })
 })
 

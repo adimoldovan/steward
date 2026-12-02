@@ -104,4 +104,25 @@ describe('openContextMenu', () => {
 
     expect(run.mock.calls[0]?.[0]).toMatchObject({ clientX: 42, clientY: 7 })
   })
+
+  it('clamps a menu opened near the edge so it stays inside the viewport', () => {
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { value: 300, configurable: true })
+    Object.defineProperty(window, 'innerHeight', { value: 200, configurable: true })
+    try {
+      openContextMenu(new MouseEvent('contextmenu', { clientX: 295, clientY: 195, cancelable: true }), [{ label: 'X', run: () => {} }])
+
+      const menuEl = getByRole(document.body, 'menu')
+      const left = Number.parseFloat(menuEl.style.left)
+      const top = Number.parseFloat(menuEl.style.top)
+      expect(left).toBeLessThanOrEqual(300 - 180)
+      expect(top).toBeLessThanOrEqual(200 - 24 - 8)
+      expect(left).toBeGreaterThanOrEqual(0)
+      expect(top).toBeGreaterThanOrEqual(0)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true })
+      Object.defineProperty(window, 'innerHeight', { value: originalHeight, configurable: true })
+    }
+  })
 })

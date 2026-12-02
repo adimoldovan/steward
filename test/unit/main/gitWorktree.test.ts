@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Spawn } from '../../../src/main/externalApps.ts'
+import { runGit } from '../../../src/main/git.ts'
 import {
   addPullRequestWorktree,
   addWorktree,
@@ -246,7 +247,7 @@ describe(
       const outcome = await removeWorktree(path, repo, false)
 
       expect(outcome.ok).toBe(false)
-      if (!outcome.ok) expect(outcome.message.length).toBeGreaterThan('Could not remove worktree:\n'.length)
+      if (!outcome.ok) expect(outcome.message).toContain('--force')
       expect((await stat(path)).isDirectory()).toBe(true)
     })
 
@@ -363,6 +364,35 @@ describe(
       expect(await hasUncommittedChanges(path)).toBe(true)
     })
 
+    /** A worktree whose tracked file has a stale stat cache, and the path of its index. */
+    async function worktreeWithStaleIndex(): Promise<{ path: string; index: string }> {
+      makeRepoWithCommit(repo)
+      const path = worktreePath('feature-a')
+      cleanupDirs.push(dirname(path))
+      await addWorktree('feature-a', path, repo)
+      const past = new Date(Date.now() - 60_000)
+      await utimes(join(path, 'tracked.txt'), past, past)
+      return { path, index: git(['rev-parse', '--path-format=absolute', '--git-path', 'index'], path).trim() }
+    }
+
+    it('hasUncommittedChanges does not rewrite the worktree index (--no-optional-locks)', async () => {
+      const { path, index } = await worktreeWithStaleIndex()
+      const before = (await stat(index)).mtimeMs
+
+      await hasUncommittedChanges(path)
+
+      expect((await stat(index)).mtimeMs).toBe(before)
+    })
+
+    it('control: a plain status in the same setup rewrites the worktree index', async () => {
+      const { path, index } = await worktreeWithStaleIndex()
+      const before = (await stat(index)).mtimeMs
+
+      await runGit(['status', '--porcelain'], path)
+
+      expect((await stat(index)).mtimeMs).not.toBe(before)
+    })
+
     it('renameBranch renames the ref, and the worktree that had it checked out follows', async () => {
       makeRepoWithCommit(repo)
       const path = worktreePath('old-name')
@@ -456,7 +486,7 @@ describe(
       const result = await existingWorktrees(notARepo)
 
       expect(result.type).toBe('unavailable')
-      if (result.type === 'unavailable') expect(result.message.length).toBeGreaterThan(0)
+      if (result.type === 'unavailable') expect(result.message).toContain('not a git repository')
     })
 
     // Rule 4, exercised end to end: running the listing *inside* a linked worktree still has git put

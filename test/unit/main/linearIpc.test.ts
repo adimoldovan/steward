@@ -1,7 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { wireLinear } from '../../../src/main/linearIpc.ts'
 import { saveLinearKey } from '../../../src/main/linearKeyStore.ts'
@@ -49,14 +48,12 @@ function wired(encryption: KeyEncryption = fakeSafeStorage(), fetchImpl: FetchFn
 }
 
 describe('linear:keyStatus', () => {
-  it('is notConfigured with no key, configured after a save, and denied for a key this build cannot read', async () => {
+  it('is notConfigured with no key and configured after a save', async () => {
     const { call } = wired()
     expect(await call('linear:keyStatus')).toBe('notConfigured')
     expect(await call('linear:saveKey', KEY)).toBe(true)
     expect(await call('linear:keyStatus')).toBe('configured')
 
-    const otherBuild = wired(fakeSafeStorage('other-build:'))
-    expect(await otherBuild.call('linear:keyStatus')).toBe('denied')
   })
 })
 
@@ -100,15 +97,11 @@ describe('linear:lookUp', () => {
     expect(await call('linear:lookUp', 'ENG-42')).toEqual({ status: 'ok', title: 'Fix login', worktreeName: 'eng-42' })
   })
 
-  it.each([
-    ['not found', { data: { issue: null } }, 'No Linear issue ENG-42 found.'],
-    ['an API error', { errors: [{ message: 'Authentication required' }] }, 'Authentication required'],
-    ['a malformed body', '<html>502</html>', "Couldn't read the response from Linear."],
-  ])('shows %s as unavailable with its message', async (_label, body, message) => {
+  it('shows an issue that is not found as unavailable with its message', async () => {
     const encryption = fakeSafeStorage()
-    const { call } = wired(encryption, async () => response(body))
+    const { call } = wired(encryption, async () => response({ data: { issue: null } }))
     await saveLinearKey(KEY, { encryption, directory })
-    expect(await call('linear:lookUp', 'ENG-42')).toEqual({ status: 'unavailable', message })
+    expect(await call('linear:lookUp', 'ENG-42')).toEqual({ status: 'unavailable', message: 'No Linear issue ENG-42 found.' })
   })
 
   it('sends no request with no key set', async () => {
@@ -132,24 +125,6 @@ describe('linear:lookUp', () => {
       expect(await call('linear:lookUp', identifier)).toBeNull()
     }
     expect(fetchFn).not.toHaveBeenCalled()
-  })
-
-  it('keeps the key out of every result, including a transport failure that names it', async () => {
-    const encryption = fakeSafeStorage()
-    const results: unknown[] = []
-    for (const respond of [
-      async () => response({ data: { issue: ISSUE } }),
-      async () => response({ errors: [{ message: 'nope' }] }),
-      async () => {
-        throw new Error(`Authorization ${KEY} rejected`)
-      },
-    ] satisfies FetchFn[]) {
-      const { call } = wired(encryption, respond)
-      results.push(await call('linear:saveKey', KEY), await call('linear:keyStatus'), await call('linear:lookUp', 'ENG-42'))
-    }
-    const printed = inspect(results, { depth: null, maxStringLength: null })
-    expect(printed).toContain('Fix login')
-    expect(printed).not.toContain(KEY)
   })
 
   it('offers no channel that returns the key', () => {

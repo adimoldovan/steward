@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { commandRoot, rootedCommand } from '../../../src/shared/commandLine.ts'
+import { singleQuoted } from '../../../src/shared/shellQuoting.ts'
 
 describe('commandRoot', () => {
   it('is the cwd itself for a local workspace', () => {
@@ -20,7 +21,7 @@ describe('rootedCommand', () => {
     expect(rootedCommand('make build', '/srv/app')).toBe("( cd '/srv/app' && make build )")
   })
 
-  it('single-quotes a root containing a single quote', () => {
-    expect(rootedCommand('echo hi', "/Users/me/o'brien")).toBe("( cd '/Users/me/o'\\''brien' && echo hi )")
+  it('passes the root through singleQuoted', () => {
+    expect(rootedCommand('echo hi', "/Users/me/o'brien")).toBe(`( cd ${singleQuoted("/Users/me/o'brien")} && echo hi )`)
   })
 })

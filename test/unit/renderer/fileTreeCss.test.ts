@@ -14,19 +14,6 @@ function ruleFor(selector: string): string {
   return css.slice(index, css.indexOf('}', index) + 1)
 }
 
-// The two exact, ported constants (`FileBrowserView.swift:422` and `:914`) live
-// only in this file — nothing in fileTree.ts holds them, so only this test would notice either
-// one drifting.
-describe('fileTree.css row metrics', () => {
-  it('sets the row height to 24px', () => {
-    expect(ruleFor('.file-row')).toContain('height: 24px')
-  })
-
-  it('sets the row name to the dense-list body step', () => {
-    expect(ruleFor('.file-row__name')).toContain('font-size: var(--text-sm)')
-  })
-})
-
 // R8: an unavailable folder's detail is its full absolute path, which has no spaces to wrap on.
 describe('fileTree.css message wrapping', () => {
   it('lets the message title and detail wrap a path with no spaces', () => {

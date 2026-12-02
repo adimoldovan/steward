@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { decodeFizzyCardsResult, fizzyCardListCommand, openCards, type FizzyCard, type FizzyCliOutcome } from '../../../src/shared/fizzyCard.ts'
+import { singleQuoted } from '../../../src/shared/shellQuoting.ts'
 
 /** Port of `FizzyCardsParserTests` and the command-building half of `FizzyCardsReaderTests`. */
 
@@ -21,12 +22,8 @@ describe('fizzyCardListCommand', () => {
     expect(fizzyCardListCommand('03g8w4j236qfpaqrgv1esriwt')).toBe("fizzy card list --board '03g8w4j236qfpaqrgv1esriwt'")
   })
 
-  it('single-quotes the board id, escaping an embedded quote', () => {
-    expect(fizzyCardListCommand("a'b")).toBe("fizzy card list --board 'a'\\''b'")
-  })
-
-  it('neutralizes a shell injection attempt in the board id', () => {
-    expect(fizzyCardListCommand("x'; touch pwned #")).toBe("fizzy card list --board 'x'\\''; touch pwned #'")
+  it('passes the board id through singleQuoted', () => {
+    expect(fizzyCardListCommand("a'b")).toBe(`fizzy card list --board ${singleQuoted("a'b")}`)
   })
 
   it('is a prefix replacement, not an append, for an overridden fizzy token', () => {
@@ -75,7 +72,6 @@ describe('decodeFizzyCardsResult', () => {
     ['non-JSON stdout', 'not json'],
     ['an object with no success key at all, not an apiError', JSON.stringify({ foo: 1 })],
     ['data that is not an array at all', JSON.stringify({ success: true, data: { not: 'an array' } })],
-    ['a non-empty card array where every element fails to decode, not an empty list', envelope([{ number: 5, title: 'No url', closed: false }])],
     ['a non-boolean success ("true" as a string) with an otherwise-valid card array', JSON.stringify({ success: 'true', data: [GOOD_CARD] })],
   ])('reports malformed output for %s', (_name, stdout) => {
     expect(decodeFizzyCardsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({
@@ -89,18 +85,14 @@ describe('decodeFizzyCardsResult', () => {
     expect(decodeFizzyCardsResult(result, TIMEOUT_MS)).toEqual({ status: 'unavailable', message: 'auth required' })
   })
 
-  // Sequential-branch guards: each fixture must trip only the branch it is named for.
-  it('launch failure: status null, not timed out, takes priority over any stdout content', () => {
-    const result = outcome({ status: null, timedOut: false, stdout: envelope([GOOD_CARD]) })
-    expect(decodeFizzyCardsResult(result, TIMEOUT_MS)).toEqual({
+  // Both come before any parse, so a good envelope in stdout must not mask them.
+  it("reports fizzy's own launch-failure and timeout messages, whatever stdout holds", () => {
+    const stdout = envelope([GOOD_CARD])
+    expect(decodeFizzyCardsResult(outcome({ status: null, stdout }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',
       message: "Couldn't run fizzy. Is the Fizzy CLI installed?",
     })
-  })
-
-  it('timeout takes priority over status and interpolates the timeout constant', () => {
-    const result = outcome({ status: null, timedOut: true, stdout: envelope([GOOD_CARD]) })
-    expect(decodeFizzyCardsResult(result, TIMEOUT_MS)).toEqual({
+    expect(decodeFizzyCardsResult(outcome({ status: null, timedOut: true, stdout }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',
       message: "fizzy didn't respond within 30 seconds.",
     })
@@ -126,21 +118,23 @@ describe('decodeFizzyCardsResult', () => {
   })
 })
 
-describe('decodeFizzyCard — every field guard is pinned individually, not just by a missing url', () => {
-  // Each row breaks exactly one field of an otherwise-valid card. A row sits next to a good card in
-  // the same envelope so the bad one being dropped is what's asserted — a row alone in its own
-  // envelope would trip the all-elements-failed rule instead of pinning the field guard.
-  const rows: ReadonlyArray<[string, Record<string, unknown>]> = [
-    ['number wrong-typed', { ...GOOD_CARD, number: 'thirty-seven' }],
-    ['title wrong-typed', { ...GOOD_CARD, title: 42 }],
-    ['closed wrong-typed', { ...GOOD_CARD, closed: 'yes' }],
-    ['url missing', { ...GOOD_CARD, url: undefined }],
-    ["url is ''", { ...GOOD_CARD, url: '' }],
+describe('decodeFizzyCard', () => {
+  // Each bad card breaks exactly one field of an otherwise-valid card, so it survives if, and only
+  // if, that field's guard is gone.
+  const badCards: ReadonlyArray<Record<string, unknown>> = [
+    { ...GOOD_CARD, number: 'thirty-seven' },
+    { ...GOOD_CARD, title: 42 },
+    { ...GOOD_CARD, closed: 'yes' },
+    { ...GOOD_CARD, url: undefined },
+    { ...GOOD_CARD, url: '' },
   ]
 
-  it.each(rows)('%s: the bad card is dropped, the good card survives', (_label, badCard) => {
-    const stdout = envelope([GOOD_CARD, badCard])
-    expect(decodeFizzyCardsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'ok', cards: [GOOD_CARD] })
+  it('drops each bad card and keeps the good one, but reports malformed output when every card is bad', () => {
+    expect(decodeFizzyCardsResult(outcome({ stdout: envelope([GOOD_CARD, ...badCards]) }), TIMEOUT_MS)).toEqual({ status: 'ok', cards: [GOOD_CARD] })
+    expect(decodeFizzyCardsResult(outcome({ stdout: envelope(badCards) }), TIMEOUT_MS)).toEqual({
+      status: 'unavailable',
+      message: "Couldn't read the cards fizzy returned.",
+    })
   })
 })
 

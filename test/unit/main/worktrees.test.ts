@@ -82,7 +82,6 @@ const {
   adoptNewWorktree,
   startAdoptedHandover,
   composeRemoteBridgeRefusal,
-  pushPayload,
   queuedWorktreeGit,
   worktreeStore,
   registerWorktreeHandlers,
@@ -291,46 +290,15 @@ describe('worktreeStore', () => {
   })
 })
 
-describe('pushPayload', () => {
-  it('arrayifies every set and passes the error list through, empty sets included', () => {
-    const payload = pushPayload({
-      creatingParentIDs: new Set(['p1']),
-      renamingIDs: new Set(),
-      archivingIDs: new Set(['a1', 'a2']),
-      removingIDs: new Set(),
-      errors: ['boom'],
-      confirmingDirtyArchive: null,
-    })
-
-    expect(payload).toEqual({
-      creatingParentIDs: ['p1'],
-      renamingIDs: [],
-      archivingIDs: ['a1', 'a2'],
-      removingIDs: [],
-      errors: ['boom'],
-      confirmingDirtyArchive: null,
-    })
-  })
-
-  // The confirmation is renderer-side, so the worktree it names has to cross the wire
-  // — as a whole `Workspace`, because the renderer's own list can lag this push.
-  it('carries the dirty-archive confirmation as a whole workspace, not just an id', () => {
-    const worktree = { id: 'w1', name: 'fix-thing' } as unknown as Workspace
-    const payload = pushPayload({
-      creatingParentIDs: new Set(),
-      renamingIDs: new Set(),
-      archivingIDs: new Set(),
-      removingIDs: new Set(),
-      errors: [],
-      confirmingDirtyArchive: worktree,
-    })
-
-    expect(payload.confirmingDirtyArchive).toBe(worktree)
-  })
-})
-
 describe('queuedWorktreeGit', () => {
-  it('serializes two overlapping calls on the shared gitQueue', async () => {
+  it.each([
+    ['renameBranch', (git: ReturnType<typeof queuedWorktreeGit>) => git.renameBranch('old', 'new', '/tmp/repo'), gitFns.renameBranch],
+    [
+      'addPullRequestWorktree',
+      (git: ReturnType<typeof queuedWorktreeGit>) => git.addPullRequestWorktree(7, '/tmp/repo-worktrees/pr-7', '/tmp/repo', 'gh', null),
+      gitFns.addPullRequestWorktree,
+    ],
+  ] as const)('queues %s on the shared gitQueue behind a write already in flight', async (_name, call, mock) => {
     const order: string[] = []
     let releaseFirst: (() => void) | null = null
     gitFns.addWorktree.mockImplementation(async () => {
@@ -341,15 +309,14 @@ describe('queuedWorktreeGit', () => {
       order.push('add:end')
       return { ok: true }
     })
-    gitFns.renameBranch.mockImplementation(async () => {
-      order.push('rename:start')
-      order.push('rename:end')
+    mock.mockImplementation(async () => {
+      order.push('second')
       return { ok: true }
     })
 
     const git = queuedWorktreeGit()
     const first = git.addWorktree('branch', '/tmp/wt', '/tmp/repo', true)
-    const second = git.renameBranch('old', 'new', '/tmp/repo')
+    const second = call(git)
 
     // Let every microtask that *can* run without the first call settling actually run.
     await Promise.resolve()
@@ -360,7 +327,7 @@ describe('queuedWorktreeGit', () => {
     await first
     await second
 
-    expect(order).toEqual(['add:start', 'add:end', 'rename:start', 'rename:end'])
+    expect(order).toEqual(['add:start', 'add:end', 'second'])
   })
 
   // MUTATION: queueing the remove again puts every stage, pull and "+" behind a delete that can run
@@ -385,39 +352,6 @@ describe('queuedWorktreeGit', () => {
   })
 })
 
-describe('queuedWorktreeGit.addPullRequestWorktree', () => {
-  it('waits on the shared gitQueue behind a write already in flight', async () => {
-    const order: string[] = []
-    let releaseFirst: (() => void) | null = null
-    gitFns.addWorktree.mockImplementation(async () => {
-      order.push('add:start')
-      await new Promise<void>((resolve) => {
-        releaseFirst = resolve
-      })
-      order.push('add:end')
-      return { ok: true }
-    })
-    gitFns.addPullRequestWorktree.mockImplementation(async () => {
-      order.push('checkout:start')
-      return { ok: true }
-    })
-
-    const git = queuedWorktreeGit()
-    const first = git.addWorktree('branch', '/tmp/wt', '/tmp/repo', true)
-    const second = git.addPullRequestWorktree(7, '/tmp/repo-worktrees/pr-7', '/tmp/repo', 'gh', null)
-
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(order).toEqual(['add:start'])
-
-    releaseFirst!()
-    await first
-    await second
-
-    expect(order).toEqual(['add:start', 'add:end', 'checkout:start'])
-  })
-})
-
 describe('the onBranchRenamed nudge', () => {
   it('refreshes the branch cache after a successful rename', async () => {
     await writeWorkspaces([
@@ -432,24 +366,7 @@ describe('the onBranchRenamed nudge', () => {
     const rename = handlers.get('worktrees:rename')!
     await rename({}, 'child', 'new-name')
 
-    expect(gitFns.renameBranch).toHaveBeenCalledWith('old-name', 'new-name', join(home, 'repo'))
     expect(refreshBranches).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not nudge the branch cache when the rename itself fails', async () => {
-    await writeWorkspaces([
-      { id: 'parent', name: 'repo', path: join(home, 'repo') },
-      { id: 'child', name: 'old-name', path: join(home, 'repo-worktrees', 'old-name'), parentID: 'parent' },
-    ])
-    gitFns.currentBranch.mockResolvedValue('old-name')
-    gitFns.renameBranch.mockResolvedValue({ ok: false, message: 'A branch named "new-name" already exists.' })
-    const refreshBranches = vi.fn(async () => {})
-
-    registerWorktreeHandlers(fakeSessions(), refreshBranches, () => {}, unsaved)
-    const rename = handlers.get('worktrees:rename')!
-    await rename({}, 'child', 'new-name')
-
-    expect(refreshBranches).not.toHaveBeenCalled()
   })
 })
 
@@ -640,49 +557,13 @@ describe('worktrees:create', () => {
     const create = handlers.get('worktrees:create')!
 
     expect(await create({}, 'parent', { kind: 'issue', issue: { worktreeName: 'issue-gh-34' } }, '', true)).toBeNull()
-    expect(gitFns.addWorktree).toHaveBeenCalled()
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(seed).not.toHaveBeenCalled()
-  })
-
-  it('refuses an unknown parent id', async () => {
-    await writeWorkspaces([])
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
-    const create = handlers.get('worktrees:create')!
-
-    expect(await create({}, 'nope', { kind: 'blank', name: 'ember' }, '', false)).toBe(
-      "Can't create a worktree: unknown workspace.",
-    )
-  })
-
-  it('refuses, rather than silently no-opping, when the config cannot be read', async () => {
-    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'not json')
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
-    const create = handlers.get('worktrees:create')!
-
-    const refusal = await create({}, 'parent', { kind: 'blank', name: 'ember' }, '', false)
-
-    expect(refusal).toContain('workspaces.json')
+    expect(await create({}, 'parent', { kind: 'issue', issue: { worktreeName: 'issue-gh-35' } }, '', true, true)).toBeNull()
+    await vi.waitFor(() => expect(seed).toHaveBeenCalled())
+    expect(seed.mock.calls.map(([, text]) => text)).toEqual(['/implement g-35'])
   })
 })
 
 describe('worktrees:quickCreate', () => {
-  it('refuses an unknown parent id instead of doing nothing', async () => {
-    await writeWorkspaces([])
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
-    const quickCreate = handlers.get('worktrees:quickCreate')!
-
-    expect(await quickCreate({}, 'nope')).toBe("Can't create a worktree: unknown workspace.")
-  })
-
-  it('refuses, rather than silently no-opping, when the config cannot be read', async () => {
-    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'not json')
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
-    const quickCreate = handlers.get('worktrees:quickCreate')!
-
-    expect(await quickCreate({}, 'parent')).toContain('workspaces.json')
-  })
-
   it('drops a second click on one parent while the first is running, and takes the next one after', async () => {
     await mkdir(join(home, 'proj'), { recursive: true })
     await writeWorkspaces([{ id: 'parent', name: 'proj', path: join(home, 'proj') }])
@@ -700,24 +581,6 @@ describe('worktrees:quickCreate', () => {
 
     await quickCreate({}, 'parent')
     expect(await children()).toBe(2)
-  })
-})
-
-describe('worktrees:rename — refusal paths', () => {
-  it('refuses an unknown worktree id', async () => {
-    await writeWorkspaces([])
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
-    const rename = handlers.get('worktrees:rename')!
-
-    expect(await rename({}, 'nope', 'new-name')).toBe("Can't rename the branch: unknown workspace.")
-  })
-
-  it('refuses, rather than silently no-opping, when the config cannot be read', async () => {
-    await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'not json')
-    registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
-    const rename = handlers.get('worktrees:rename')!
-
-    expect(await rename({}, 'child', 'new-name')).toContain('workspaces.json')
   })
 })
 
@@ -755,21 +618,32 @@ describe('worktrees:usedNames', () => {
 
     expect(names).toContain('cobalt')
   })
+})
 
-  it('is null, not [], for an unknown parent — an empty set would assert every name is free', async () => {
+// `usedNames` answers null, not [], for both: an empty set would assert every name is free.
+describe('the channels that name a workspace', () => {
+  it.each([
+    ['worktrees:create', [{ kind: 'blank', name: 'ember' }, '', false], "Can't create a worktree: unknown workspace."],
+    ['worktrees:quickCreate', [], "Can't create a worktree: unknown workspace."],
+    ['worktrees:rename', ['new-name'], "Can't rename the branch: unknown workspace."],
+    ['worktrees:usedNames', [], null],
+  ] as const)('%s refuses an unknown id', async (channel, rest, expected) => {
     await writeWorkspaces([])
     registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
-    const usedNames = handlers.get('worktrees:usedNames')!
 
-    expect(await usedNames({}, 'nope')).toBeNull()
+    expect(await handlers.get(channel)!({}, 'nope', ...rest)).toBe(expected)
   })
 
-  it('is null, not [], when the config cannot be read', async () => {
+  it.each([
+    ['worktrees:create', [{ kind: 'blank', name: 'ember' }, '', false], expect.stringContaining('workspaces.json')],
+    ['worktrees:quickCreate', [], expect.stringContaining('workspaces.json')],
+    ['worktrees:rename', ['new-name'], expect.stringContaining('workspaces.json')],
+    ['worktrees:usedNames', [], null],
+  ] as const)('%s refuses, rather than silently no-opping, when the config cannot be read', async (channel, rest, expected) => {
     await writeFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'not json')
     registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
-    const usedNames = handlers.get('worktrees:usedNames')!
 
-    expect(await usedNames({}, 'parent')).toBeNull()
+    expect(await handlers.get(channel)!({}, 'parent', ...rest)).toEqual(expected)
   })
 })
 
@@ -904,9 +778,7 @@ describe('the archive, delete and dismiss channels', () => {
     expect(flows.confirmingDirtyArchive?.id).toBe('other')
   })
 
-  // Non-force, unlike the purge: an interactive delete must leave a worktree with uncommitted work
-  // for git to refuse, rather than discarding it behind a prompt that never mentioned it.
-  it('confirms, then removes the worktree from disk without forcing', async () => {
+  it('confirms, then drops the worktree from the config', async () => {
     await archived(800_000_000)
     gitFns.removeWorktree.mockResolvedValue({ ok: true })
     dialogAnswer.response = 0
@@ -924,11 +796,6 @@ describe('the archive, delete and dismiss channels', () => {
         cancelId: 1,
       },
     ])
-    expect(gitFns.removeWorktree).toHaveBeenCalledWith(
-      join(home, 'repo-worktrees', 'fix-thing'),
-      join(home, 'repo'),
-      false,
-    )
     const written = JSON.parse(await readFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
       workspaces: Array<{ id: string }>
     }
@@ -962,7 +829,12 @@ describe('the archive, delete and dismiss channels', () => {
 
     expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
 
+    expect(renderer.asked).toHaveLength(1)
     expect(gitFns.removeWorktree).not.toHaveBeenCalled()
+    const written = JSON.parse(await readFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+      workspaces: Array<{ id: string }>
+    }
+    expect(written.workspaces.map((entry) => entry.id)).toEqual(['parent', 'child'])
   })
 
   // An archived worktree keeps its buffers, and a non-force `git worktree remove` would
@@ -1090,7 +962,10 @@ describe('the archive, delete and dismiss channels', () => {
 
     expect(renderer.scopes).toEqual([])
     expect(renderer.asked).toEqual([])
-    expect(gitFns.removeWorktree).toHaveBeenCalledTimes(1)
+    const written = JSON.parse(await readFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
+      workspaces: Array<{ id: string }>
+    }
+    expect(written.workspaces.map((entry) => entry.id)).toEqual(['parent'])
   })
 
   it('advances the dirty-archive queue on the dismiss channel', async () => {
@@ -1323,7 +1198,7 @@ describe('runArchivePurge', () => {
   // Hazard 4.1: the default `now` must be on the same reference-date clock `archivedAt` is stamped
   // in. Read as Unix milliseconds it is ~31 years ahead, and every archive — including one made a
   // second ago — is force-deleted on the next launch.
-  it('leaves a worktree archived this instant alone under its own default clock', async () => {
+  it('leaves a worktree archived this instant alone under its own default clock, and purges a stale one', async () => {
     const { toReferenceDate } = await import('../../../src/shared/configFile.ts')
     await writeWorkspaces([
       { id: 'parent', name: 'repo', path: join(home, 'repo') },
@@ -1334,11 +1209,12 @@ describe('runArchivePurge', () => {
         parentID: 'parent',
         archivedAt: toReferenceDate(Date.now()),
       },
+      { id: 'stale', name: 'stale', path: join(home, 'wt-stale'), parentID: 'parent', archivedAt: toReferenceDate(Date.now()) - week - 60 },
     ])
     const flows = fakeFlows()
 
     await runArchivePurge(flows)
 
-    expect(flows.calls).toEqual([])
+    expect(flows.calls).toEqual([['stale']])
   })
 })

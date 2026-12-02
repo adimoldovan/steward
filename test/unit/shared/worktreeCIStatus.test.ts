@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import type { PullRequestMap, WorktreePullRequest, WorktreePullRequestState } from '../../../src/shared/worktreePullRequest.ts'
 import {
   applyPoll,
@@ -567,10 +568,7 @@ describe('ciViewCommand', () => {
 })
 
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    name: overrides.id, path: `~/${overrides.id}`, parentID: 'repo', group: null, archivedAt: null, plainWorktree: false,
-    claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, parked: false, autoPullOnActivate: null, issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null, ...overrides,
-  }
+  return makeWorkspace({ parentID: 'repo', ...overrides })
 }
 
 function pr(number: number, state: WorktreePullRequestState = 'OPEN'): WorktreePullRequest {

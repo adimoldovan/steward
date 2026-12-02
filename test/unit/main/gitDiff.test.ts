@@ -23,8 +23,8 @@ vi.mock('../../../src/main/git.ts', async (importOriginal) => {
 
 /**
  * Real-temp-repository outcome tests, one per diff case, plus binary/identical/
- * too-large/dash-path. `gitDiffArgv.test.ts` is the layer that pins the exact argv; this layer proves
- * the argv actually reads the right bytes.
+ * too-large/dash-path. This layer proves the argv reads the right bytes. `gitDiffArgv.test.ts` pins
+ * the exact argv only for a staged rename, a binary numstat, git failures and the size limits.
  */
 
 let repo: string
@@ -104,8 +104,12 @@ describe('buildDiff — table rows', () => {
   it('staged, added: empty vs index', async () => {
     await write('new.txt', 'brand new\n')
     git(['add', 'new.txt'])
+    runs.length = 0
 
     const result = await buildDiff(fileStatus({ kind: 'added', path: 'new.txt' }), 'staged', repo)
+
+    expect(runs.length).toBeGreaterThan(0)
+    expect(runs.filter((r) => r.status !== 0)).toEqual([])
 
     expect(result).toEqual({
       kind: 'diff',
@@ -116,8 +120,12 @@ describe('buildDiff — table rows', () => {
 
   it('staged, deleted: HEAD vs empty', async () => {
     git(['rm', '-q', '--cached', 'tracked.txt'])
+    runs.length = 0
 
     const result = await buildDiff(fileStatus({ kind: 'deleted' }), 'staged', repo)
+
+    expect(runs.length).toBeGreaterThan(0)
+    expect(runs.filter((r) => r.status !== 0)).toEqual([])
 
     expect(result).toEqual({
       kind: 'diff',
@@ -210,7 +218,7 @@ describe('buildDiff — copied', () => {
 })
 
 describe('buildDiff — cross-cutting cases', () => {
-  it('binary content on either side reports kind "binary" without reading either side', async () => {
+  it('binary content on either side reports kind "binary"', async () => {
     await write('tracked.txt', Buffer.from([0x00, 0x01, 0x02, 0x42]))
 
     const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', repo)

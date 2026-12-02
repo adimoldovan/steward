@@ -768,3 +768,19 @@ export async function stubOpenExternal(app: ElectronApplication): Promise<void> 
 export async function openedExternally(app: ElectronApplication): Promise<string[]> {
   return await app.evaluate(() => (globalThis as { __stewardOpened?: string[] }).__stewardOpened ?? [])
 }
+
+/** Writes `edit.txt` in a fixture workspace, opens it, types into it, and waits for the dirty dot. Returns its path. */
+export async function editFile(launched: LaunchedApp, workspace: { id: string; name: string }): Promise<string> {
+  const { window } = launched
+  const path = join(workspacePath(launched.workspaces, workspace.id), 'edit.txt')
+  writeFileSync(path, 'original', 'utf8')
+  await workspaceRow(window, workspace.name).click()
+  await window.getByRole('tree').locator(`[data-path="${path}"]`).getByText('edit.txt', { exact: true }).click()
+  await expect(window.locator('.editor-pane .monaco-editor')).toBeVisible()
+  await expect.poll(() => window.locator('.editor-pane .view-line').first().textContent()).toContain('original')
+  await window.locator('.editor-pane .view-line').first().click()
+  await window.keyboard.press('End')
+  await window.keyboard.type('-EDITED')
+  await expect(window.getByRole('tab').getByRole('img', { name: 'Unsaved changes' })).toHaveCount(1)
+  return path
+}

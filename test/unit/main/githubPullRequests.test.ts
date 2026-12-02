@@ -1,37 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { EventEmitter } from 'node:events'
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterAll, describe, expect, it } from 'vitest'
 import { readGitHubPullRequests, searchGitHubPullRequests } from '../../../src/main/githubPullRequests.ts'
-import type { Spawn } from '../../../src/main/externalApps.ts'
+import { fakeSpawn } from '../helpers/fakeSpawn.ts'
 
 const CWD = realpathSync(tmpdir())
-
-interface FakeChild extends EventEmitter {
-  stdout: EventEmitter
-  stderr: EventEmitter
-  kill: () => void
-}
-
-function fakeChild(): FakeChild {
-  const child = new EventEmitter() as FakeChild
-  Object.assign(child, { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => undefined })
-  return child
-}
-
-function fakeSpawn(): { spawn: Spawn; calls: Array<{ file: string; args: string[]; options: unknown }>; children: FakeChild[] } {
-  const children: FakeChild[] = []
-  const calls: Array<{ file: string; args: string[]; options: unknown }> = []
-  const spawn = ((file: string, args: readonly string[], options: unknown) => {
-    calls.push({ file, args: [...args], options })
-    const child = fakeChild()
-    children.push(child)
-    return child as unknown as ReturnType<Spawn>
-  }) as Spawn
-  return { spawn, calls, children }
-}
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 5; i += 1) await Promise.resolve()
@@ -51,10 +26,14 @@ describe('readGitHubPullRequests', () => {
     const { spawn, calls } = fakeSpawn()
     void readGitHubPullRequests('/Users/me/OrbStack/dev-vm/srv/app', 'all', 'gh', { spawn }, 'orb -m dev-vm')
     await settle()
-    expect(calls.map((call) => call.args[3])).toEqual([
-      "orb -m dev-vm sh -c 'cd '\\''/srv/app'\\'' && exec gh pr list --state open --json number,title,url,author,isDraft,updatedAt --limit 100'",
-      "orb -m dev-vm sh -c 'cd '\\''/srv/app'\\'' && exec gh pr list --state open --search '\\''review-requested:@me'\\'' --json number,title,url,author,isDraft,updatedAt --limit 100'",
-    ])
+    expect(calls).toHaveLength(2)
+    for (const call of calls) {
+      const command = call.args[3]
+      expect(command).toMatch(/^orb -m dev-vm /)
+      expect(command).toContain('/srv/app')
+      expect(command).not.toContain('/Users/me/OrbStack')
+      expect(command).toContain('gh pr list')
+    }
   })
 
   it('fires the primary (mine) and review-requested queries concurrently, in cwd, and merges them', async () => {

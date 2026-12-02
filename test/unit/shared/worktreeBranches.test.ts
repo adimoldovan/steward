@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace } from '../helpers/workspace.ts'
 import {
   branchMapsEqual,
   isBranchRelevantGitPath,
@@ -9,31 +9,6 @@ import {
   unionScopes,
   type BranchRead,
 } from '../../../src/shared/worktreeBranches.ts'
-
-function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    id: overrides.id,
-    name: overrides.name ?? overrides.id,
-    path: overrides.path ?? `~/${overrides.id}`,
-    parentID: overrides.parentID ?? null,
-    group: overrides.group ?? null,
-    archivedAt: overrides.archivedAt ?? null,
-    plainWorktree: overrides.plainWorktree ?? false,
-    claudeCommand: overrides.claudeCommand ?? null,
-    remoteCommand: overrides.remoteCommand ?? null,
-    ghCommand: overrides.ghCommand ?? null,
-    browserURL: overrides.browserURL ?? null,
-    workStatus: overrides.workStatus ?? null,
-    parked: false,
-    autoPullOnActivate: overrides.autoPullOnActivate ?? null,
-    issuesEnabled: overrides.issuesEnabled ?? null,
-    issueSource: overrides.issueSource ?? null,
-    fizzyBoardID: overrides.fizzyBoardID ?? null,
-    pullRequestsEnabled: overrides.pullRequestsEnabled ?? null,
-    pullRequestsFilter: overrides.pullRequestsFilter ?? null,
-    commands: overrides.commands ?? null,
-  }
-}
 
 describe('scanTargets', () => {
   it.each([

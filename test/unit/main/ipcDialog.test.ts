@@ -108,9 +108,9 @@ describe('dialog:chooseTextFile', () => {
     expect((result as { contents: string }).contents.length).toBe(MAX_CHOSEN_TEXT_FILE_BYTES)
   })
 
-  // MUTATION: reading the file before checking its size (or omitting the check) would still
-  // resolve this to the file's contents instead of 'unreadable'.
-  it("returns 'unreadable' one byte over the cap, without reading it into memory first", async () => {
+  // MUTATION: omitting the size check would resolve this to the file's contents instead of
+  // 'unreadable'.
+  it("returns 'unreadable' one byte over the cap", async () => {
     const path = join(home, 'over-cap.md')
     await writeFile(path, 'a'.repeat(MAX_CHOSEN_TEXT_FILE_BYTES + 1), 'utf8')
     openDialog.filePaths = [path]

@@ -59,7 +59,6 @@ describe('settings prompt Default URL', () => {
     expect(input.value).toBe(' localhost:3000 ')
     expect(input.placeholder).toBe('about:blank')
     expect(input.getAttribute('aria-label')).toBe('Default URL')
-    expect(getByText(document.body, 'Default URL').tagName).toBe('LABEL')
     expect(warning().hidden).toBe(true)
   })
 
@@ -79,7 +78,7 @@ describe('settings prompt Default URL', () => {
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ browserURL: 'localhost:3000' }))
   })
 
-  it('saves a blank field, which means about:blank', () => {
+  it('passes a blank field through', () => {
     const onCommit = openWith('http://localhost:3000')
     const input = field('Default URL')
     setValue(input, '   ')
@@ -261,7 +260,7 @@ describe('settings prompt Commands section', () => {
     setValue(field('Command'), 'make build')
     buttonLabelled('Cancel').click()
 
-    expect(getByText(document.body, 'No commands yet.')).not.toBeNull()
+    getByText(document.body, 'No commands yet.')
     commitPrompt()
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
   })
@@ -304,7 +303,7 @@ describe('settings prompt Commands section', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
     expect(dialog()).not.toBeNull()
-    expect(getByText(document.body, 'No commands yet.')).not.toBeNull()
+    getByText(document.body, 'No commands yet.')
     commitPrompt()
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
   })
@@ -428,7 +427,7 @@ describe('settings prompt Commands section', () => {
     field('Name').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
 
     expect(dialog()).not.toBeNull()
-    expect(getByText(document.body, 'No commands yet.')).not.toBeNull()
+    getByText(document.body, 'No commands yet.')
     commitPrompt()
     expect(onCommit).toHaveBeenCalledWith(expect.objectContaining({ commands: [] }))
   })
@@ -478,7 +477,7 @@ describe('the issue settings rows', () => {
 
   it('offers GitHub, Fizzy and Off under the Issues & Pull Requests section', () => {
     open()
-    expect(getByRole(document.body, 'heading', { name: 'Issues & Pull Requests' })).not.toBeNull()
+    getByRole(document.body, 'heading', { name: 'Issues & Pull Requests' })
     expect(queryAllByRole(getByRole(document.body, 'radiogroup', { name: 'Issues' }), 'radio').map(nameOf)).toEqual(['GitHub', 'Fizzy', 'Off'])
     expect(issues('github').checked).toBe(true)
     expect(queryByRole(document.body, 'checkbox', { name: 'Issues' })).toBeNull()

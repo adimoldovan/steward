@@ -7,30 +7,10 @@ import {
   togglingCollapse,
 } from '../../../src/shared/grouping.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace } from '../helpers/workspace.ts'
 
 function root(id: string, group: string | null = null): Workspace {
-  return {
-    id,
-    name: id,
-    path: `~/${id}`,
-    parentID: null,
-    group,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-  }
+  return workspace({ id, group })
 }
 
 describe('sections', () => {

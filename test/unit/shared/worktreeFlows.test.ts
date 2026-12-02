@@ -3,6 +3,7 @@ import { until } from '../helpers/wait.ts'
 import type { GitWriteOutcome } from '../../../src/shared/gitNetwork.ts'
 import { relativeTo, standardize } from '../../../src/shared/filePath.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import {
   noRepositoryMessage,
   subpath,
@@ -17,29 +18,7 @@ import {
 const HOME = '/Users/me'
 
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    id: overrides.id,
-    name: overrides.name ?? overrides.id,
-    path: overrides.path ?? `~/${overrides.id}`,
-    parentID: overrides.parentID ?? null,
-    group: overrides.group ?? null,
-    archivedAt: overrides.archivedAt ?? null,
-    plainWorktree: overrides.plainWorktree ?? false,
-    claudeCommand: overrides.claudeCommand ?? null,
-    remoteCommand: overrides.remoteCommand ?? null,
-    ghCommand: overrides.ghCommand ?? null,
-    browserURL: overrides.browserURL ?? null,
-    archiveCommand: overrides.archiveCommand ?? null,
-    workStatus: overrides.workStatus ?? null,
-    parked: false,
-    autoPullOnActivate: overrides.autoPullOnActivate ?? null,
-    issuesEnabled: overrides.issuesEnabled ?? null,
-    issueSource: overrides.issueSource ?? null,
-    fizzyBoardID: overrides.fizzyBoardID ?? null,
-    pullRequestsEnabled: overrides.pullRequestsEnabled ?? null,
-    pullRequestsFilter: overrides.pullRequestsFilter ?? null,
-    commands: overrides.commands ?? null,
-  }
+  return makeWorkspace({ archiveCommand: null, ...overrides })
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {

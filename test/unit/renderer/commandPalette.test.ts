@@ -5,35 +5,14 @@ import type { StewardApi } from '../../../src/preload/preload.ts'
 import { getByRole, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'ws-1',
-    name: 'steward',
-    path: '/Users/me/code/steward',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'ws-1', name: 'steward', path: '/Users/me/code/steward', ...overrides })
 }
 
 function command(name: string, body: string, shortcut: string | null = null): WorkspaceCommand {

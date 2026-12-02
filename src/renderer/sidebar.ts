@@ -20,7 +20,7 @@ import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
 import { WorktreeHoverSheets, type WorktreeHoverRead } from './worktreeHoverSheet.ts'
 import { alertElement, type AlertSpec } from './viewerAlerts.ts'
 import { disposeRows, reconcileRows, type RowEntry } from './rowReconcile.ts'
-import { BranchStore } from './worktreeBranches.ts'
+import { branchStore } from './worktreeBranches.ts'
 import { ciPollStore, pullRequestStore, viewerLoginStore } from './pullRequestMaps.ts'
 import { DEFAULT_CLAUDE_COMMAND } from '../shared/claudeCommand.ts'
 import { insertionIndex, resolveDrop } from '../shared/sidebarDrop.ts'
@@ -102,7 +102,7 @@ export class SidebarView implements View {
   /** `id -> avatar URL` for the row logos. A workspace missing here shows its initial instead. */
   private logos: Record<string, string> = {}
   /** Owned outright, unlike `gitRepoIDs`: nothing else in the renderer reads a worktree's branch yet. */
-  private readonly branchStore = new BranchStore()
+  private readonly branchStore = branchStore()
   private branches: BranchMap = EMPTY_BRANCH_MAP
   private readonly pullRequests = pullRequestStore()
   private readonly ciPolls = ciPollStore()
@@ -260,11 +260,6 @@ export class SidebarView implements View {
       this.gitRepoIDs = gitRepos.ids
       this.rebuild()
     })
-    void this.branchStore.ready.then(() => {
-      if (this.disposed) return
-      this.branches = this.branchStore.branches
-      this.rebuild()
-    })
   }
 
   private step(direction: Direction): void {
@@ -324,7 +319,7 @@ export class SidebarView implements View {
 
   /**
    * Never awaited, and deliberately after `rebuild()` — the rule every other per-workspace git read
-   * in this view already follows (`GitRepoIDStore`, `BranchStore`, the PR and CI stores all render
+   * in this view already follows (`GitRepoIDStore`, the branch, PR and CI stores all render
    * first and push later). `readWorkspaceLogos` stats and runs `git` per workspace, and an untimed
    * `stat` on a dead mount or a VM that isn't up never settles: awaited in `load()`, it left the
    * sidebar with no rows at all and no rejection for the `catch` to see. That is the hang

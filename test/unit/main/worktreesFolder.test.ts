@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -51,7 +51,7 @@ describe('chooseWorktreesFolder', () => {
     await writeWorktreesFolder('/Users/Shared/wt')
     const dialog = fakePicker(1, { canceled: false, filePaths: ['/elsewhere'] })
     await chooseWorktreesFolder(dialog, undefined)
-    expect(JSON.parse(await readFile(join(root, 'worktrees-folder.json'), 'utf8'))).toBeNull()
+    expect(await readWorktreesFolder()).toBeNull()
     expect(dialog.showOpenDialog).not.toHaveBeenCalled()
   })
 

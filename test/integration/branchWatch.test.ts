@@ -48,10 +48,11 @@ describe('WorktreeBranchWatcher over a live fs.watch', { timeout: 15000 }, () =>
 
     try {
       await watcher.refresh()
-      calls = 0
       // The first batch after a recursive watch starts can report the ancestor chain and the root
-      // itself, so let it settle before writing the file this test actually cares about.
+      // itself, so let it settle, and forget what it caused, before writing the files this test
+      // actually cares about.
       await sleep(400)
+      calls = 0
 
       await writeFile(join(root, '.git', 'objects', 'churn'), 'x')
       await sleep(700)
@@ -59,8 +60,6 @@ describe('WorktreeBranchWatcher over a live fs.watch', { timeout: 15000 }, () =>
 
       await writeFile(join(root, '.git', 'refs', 'heads', 'main'), 'abcabc\n')
       await until(() => calls > 0)
-
-      expect(calls).toBeGreaterThan(0)
     } finally {
       watcher.dispose()
     }

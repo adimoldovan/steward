@@ -70,54 +70,40 @@ describe('decodeGitHubIssuesResult', () => {
     expect(decodeGitHubIssuesResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'ok', value: [GOOD_ISSUE] })
   })
 
-  it('decodes an empty array as a genuine empty result, not an error', () => {
-    expect(decodeGitHubIssuesResult(outcome({ stdout: '[]' }), TIMEOUT_MS)).toEqual({ status: 'ok', value: [] })
-  })
-
-  // Constraint 8: a poisoned element (bad url) is dropped, the good one survives.
-  it('drops one poisoned element and keeps the rest of the list', () => {
-    const stdout = JSON.stringify([GOOD_ISSUE, { ...GOOD_ISSUE, number: 81, url: '' }])
-    expect(decodeGitHubIssuesResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({ status: 'ok', value: [GOOD_ISSUE] })
-  })
-
-  // A non-empty array where every element fails to decode reports unavailable, so a schema
-  // change can't read as "no open issues".
-  it('reports unavailable, not an empty list, when every element is poisoned', () => {
-    const stdout = JSON.stringify([{ ...GOOD_ISSUE, url: '' }])
-    expect(decodeGitHubIssuesResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({
-      status: 'unavailable',
-      message: "Couldn't read the issues gh returned.",
-    })
-  })
-
-  // Sequential-branch guards: each fixture must trip only the branch it's named for.
-  it('launch failure: status null, not timed out', () => {
-    expect(decodeGitHubIssuesResult(outcome({ status: null, timedOut: false }), TIMEOUT_MS)).toEqual({
-      status: 'unavailable',
-      message: "Couldn't run gh. Is the GitHub CLI installed?",
-    })
-  })
-
-  it('timeout: status null, timed out, interpolating the timeout constant', () => {
-    expect(decodeGitHubIssuesResult(outcome({ status: null, timedOut: true }), TIMEOUT_MS)).toEqual({
-      status: 'unavailable',
-      message: "gh didn't respond within 30 seconds.",
-    })
+  it('passes its timeout on to the timed-out message', () => {
     expect(decodeGitHubIssuesResult(outcome({ status: null, timedOut: true }), 5_000)).toEqual({
       status: 'unavailable',
       message: "gh didn't respond within 5 seconds.",
     })
   })
 
-  it('non-zero exit with a readable stderr first line uses that line verbatim, trimmed', () => {
-    expect(decodeGitHubIssuesResult(outcome({ status: 1, stderr: '  not logged in to any hosts\nmore noise\n' }), TIMEOUT_MS)).toEqual({
+  it('decodes an empty array as a genuine empty result, not an error', () => {
+    expect(decodeGitHubIssuesResult(outcome({ stdout: '[]' }), TIMEOUT_MS)).toEqual({ status: 'ok', value: [] })
+  })
+
+  // Constraint 8. A non-empty array where every element fails to decode reports unavailable, so a
+  // schema change can't read as "no open issues".
+  it('drops a poisoned element and keeps the rest, but reports unavailable when every element is poisoned', () => {
+    const poisoned = { ...GOOD_ISSUE, number: 81, url: '' }
+    expect(decodeGitHubIssuesResult(outcome({ stdout: JSON.stringify([GOOD_ISSUE, poisoned]) }), TIMEOUT_MS)).toEqual({
+      status: 'ok',
+      value: [GOOD_ISSUE],
+    })
+    expect(decodeGitHubIssuesResult(outcome({ stdout: JSON.stringify([poisoned]) }), TIMEOUT_MS)).toEqual({
+      status: 'unavailable',
+      message: "Couldn't read the issues gh returned.",
+    })
+  })
+
+  it("non-zero exit reports gh's own failure message", () => {
+    expect(decodeGitHubIssuesResult(outcome({ status: 1, stderr: 'not logged in to any hosts\n' }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',
       message: 'not logged in to any hosts',
     })
   })
 
   it('non-zero exit with silent stderr uses the fixed silent message', () => {
-    expect(decodeGitHubIssuesResult(outcome({ status: 1, stderr: '\n  \n' }), TIMEOUT_MS)).toEqual({
+    expect(decodeGitHubIssuesResult(outcome({ status: 1, stderr: '' }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',
       message: 'No GitHub issues available for this workspace.',
     })

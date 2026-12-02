@@ -52,12 +52,12 @@ describe('control characters', () => {
     expect(offenders).toEqual([])
   })
 
-  // The check above cannot detect its own degradation: narrowing the byte range or dropping a scan
-  // directory ships green. Both sides of the table are asserted because 0x09/0x0d are never hit by
+  // The check above cannot detect its own degradation: narrowing the byte range or walking an empty
+  // tree ships green. Both sides of the table are asserted because 0x09/0x0d are never hit by
   // the real tree, so a degenerate table would ship green too.
-  it('scans src/ and test/, and reaches real files in each', () => {
-    for (const dir of ['src', 'test']) {
-      expect(SCAN_DIRS).toContain(dir)
+  it('reaches real files in each scanned directory', () => {
+    expect(SCAN_DIRS).toEqual(['src', 'test'])
+    for (const dir of SCAN_DIRS) {
       expect(listFiles(join(repoRoot, dir)).length).toBeGreaterThan(0)
     }
     // The e2e specs are covered by `test/` now that they live under it. Named so that moving them

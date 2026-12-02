@@ -1,55 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { visible } from '../../../src/shared/activeFilter.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace } from '../helpers/workspace.ts'
 
 function root(id: string): Workspace {
-  return {
-    id,
-    name: id,
-    path: `~/${id}`,
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-  }
+  return workspace({ id })
 }
 
 function worktree(id: string, parentID: string): Workspace {
-  return {
-    id,
-    name: id,
-    path: `~/${parentID}-worktrees/${id}`,
-    parentID,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-  }
+  return workspace({ id, parentID, path: `~/${parentID}-worktrees/${id}` })
 }
 
 function run(

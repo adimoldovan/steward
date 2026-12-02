@@ -16,7 +16,7 @@ async function expectOptions(switcher: Locator, names: readonly string[]): Promi
   for (const [index, name] of names.entries()) await expect(options.nth(index)).toHaveAccessibleName(name)
 }
 
-test('Cmd+O opens a parked workspace the filter hides, from Home, and leaves it parked', async () => {
+test('the switcher opens parked workspaces and worktrees the filter hides, by Cmd+O or the title-bar button', async () => {
   const { window, configDir, close } = await launchApp()
   try {
     await workspaceRow(window, 'frontend').click({ button: 'right' })
@@ -25,6 +25,9 @@ test('Cmd+O opens a parked workspace the filter hides, from Home, and leaves it 
     // Positive control: the list rendered, so the missing row is the filter.
     await expect(workspaceRow(window, 'docs-site')).toHaveCount(1)
     await expect(workspaceRow(window, 'frontend')).toHaveCount(0)
+    await workspaceRow(window, 'docs-site').click({ button: 'right' })
+    await window.getByRole('menuitem', { name: 'Park', exact: true }).click()
+    await expect.poll(() => isParked(configDir, 'alpha2')).toBe(true)
     await window.getByRole('button', { name: 'Home', exact: true }).click()
 
     await window.keyboard.press('Meta+O')
@@ -49,21 +52,8 @@ test('Cmd+O opens a parked workspace the filter hides, from Home, and leaves it 
     await expect(switcher).toBeVisible()
     await window.keyboard.press('Meta+O')
     await expect(switcher).toBeHidden()
-  } finally {
-    await close()
-  }
-})
-
-test('the title-bar button opens the switcher: worktrees match on their parent, arrows move, a click opens', async () => {
-  const { window, configDir, close } = await launchApp()
-  try {
-    await workspaceRow(window, 'docs-site').click({ button: 'right' })
-    await window.getByRole('menuitem', { name: 'Park', exact: true }).click()
-    await expect.poll(() => isParked(configDir, 'alpha2')).toBe(true)
 
     await window.getByRole('button', { name: 'Open Workspace' }).click()
-    const switcher = window.getByRole('dialog', { name: 'Open Workspace' })
-    const field = switcher.getByRole('combobox', { name: 'Open workspace' })
     await expect(field).toBeFocused()
     await field.fill('docs-site')
     // The name match first, then its worktrees through their parent's name. The archived one is absent.

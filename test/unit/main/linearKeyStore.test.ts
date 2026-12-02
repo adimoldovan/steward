@@ -94,12 +94,7 @@ describe('linearKeyStore', () => {
     expect(await readdir(directory)).toEqual([LINEAR_KEY_FILE])
   })
 
-  it('reads denied, not not configured, when encryption is not available for a stored key', async () => {
-    await saveLinearKey('lin_api_stored', { encryption: fakeSafeStorage(), directory })
-    expect(await readLinearKey({ encryption: fakeSafeStorage('fake-enc:', false), directory })).toEqual({ kind: 'denied' })
-  })
-
-  it('does not decrypt a stored key while encryption reports unavailable', async () => {
+  it('reads denied, not not configured, and does not decrypt, when encryption is not available for a stored key', async () => {
     const encryption = fakeSafeStorage()
     await saveLinearKey('lin_api_stored', { encryption, directory })
     const decryptString = vi.fn(encryption.decryptString)

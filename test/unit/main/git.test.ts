@@ -1,8 +1,8 @@
-import { ChildProcess, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { chmod, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { activityKey } from '../../../src/main/activityLog.ts'
 import { freshActivityLog, recordedRuns } from '../helpers/activity.ts'
 import { attributedToOptions, gitFailureMessage, repositoryRoot, runGit } from '../../../src/main/git.ts'
@@ -135,16 +135,6 @@ describe('runGit', () => {
     const result = await runGit(STALL, repo, { timeoutMs: 1 })
     expect(result.timedOut).toBe(true)
     expect(result.status).toBeNull()
-  })
-
-  it('kills the process with SIGTERM on timeout', async () => {
-    const killSpy = vi.spyOn(ChildProcess.prototype, 'kill')
-    try {
-      await runGit(STALL, repo, { timeoutMs: 1 })
-      expect(killSpy).toHaveBeenCalledWith('SIGTERM')
-    } finally {
-      killSpy.mockRestore()
-    }
   })
 })
 

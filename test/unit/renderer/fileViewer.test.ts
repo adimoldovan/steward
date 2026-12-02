@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   DIFF_RELOAD_DEBOUNCE_MS,
   FileViewerView,
@@ -16,37 +16,17 @@ import type { FileContents, PathKind, WatchSignal, WriteResult } from '../../../
 import type { MenuChannel } from '../../../src/shared/menu.ts'
 import type { TabsSnapshot } from '../../../src/shared/fileTabs.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import type { PullRequestMap } from '../../../src/shared/worktreePullRequest.ts'
 import { fakeGuests } from '../helpers/fakeGuest.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { getAllByRole, getByRole, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
-import { sleep, until } from '../helpers/wait.ts'
+import { until } from '../helpers/wait.ts'
 import { markdownResourceURL } from '../../../src/shared/markdownResourceURL.ts'
 import { MarkdownPreviewView } from '../../../src/renderer/markdownPreview.ts'
 
 function workspace(id = 'w1'): Workspace {
-  return {
-    id,
-    name: 'project',
-    path: '/root',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-  }
+  return makeWorkspace({ id, name: 'project', path: '/root' })
 }
 
 /** The paths whose buffer has been disposed — in production, a Monaco model actually let go of. */
@@ -301,11 +281,6 @@ function open(options: Options = {}): Harness {
 /** Drains every pending microtask, including chained ones, before the next assertion. */
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
-}
-
-/** Real time past a `files:changed`-triggered diff reload's trailing debounce. */
-function tickPastDiffDebounce(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, DIFF_RELOAD_DEBOUNCE_MS + 50))
 }
 
 function tablist(view: FileViewerView): HTMLElement {
@@ -673,6 +648,10 @@ describe('FileViewerView live stat', () => {
     h.fireChanged('other', { paths: ['/root/a.ts'], treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
     expect(queryByRole(h.view.el, 'heading')).toBeNull()
+
+    h.fireChanged('w1', { paths: ['/root/a.ts'], treeChanged: true, statusChanged: true, refsChanged: false })
+    await tick()
+    expect(messageTitle(h.view)).toBe('No File Selected')
   })
 
   it('does not carry one tab’s stat over to the next', async () => {
@@ -771,6 +750,10 @@ describe('FileViewerView tab strip', () => {
     await tick()
 
     expect(titles(h.view)).toEqual([])
+
+    h.view.restore('w2', { openFiles: [{ url: '/root/a.ts', isPreview: false }], activeURL: '/root/a.ts' })
+    await tick()
+    expect(titles(h.view)).toEqual(['a.ts'])
   })
 
   it('drops the previous workspace’s tabs on a switch', async () => {
@@ -1283,13 +1266,21 @@ describe('FileViewerView diff tabs', () => {
   it('does not re-read a commit diff on a change batch', async () => {
     vi.useFakeTimers()
     const hash = 'a'.repeat(40)
-    const h = open({})
+    const batch: WatchSignal = { paths: ['/root/other.ts'], treeChanged: false, statusChanged: true, refsChanged: false }
+    const h = open({ status: oneUnstaged, diff: () => Promise.resolve(loadedDiff) })
     h.view.show(workspace())
+    h.view.openDiff('src/a.ts', 'unstaged')
+    await vi.advanceTimersByTimeAsync(0)
+    h.fireChanged('w1', batch)
+    await vi.advanceTimersByTimeAsync(2000)
+    // The same batch does re-read a working-tree diff.
+    expect(h.statusCalls).toEqual(['w1', 'w1'])
+
     h.view.openCommitDiff(hash, 'a.ts')
     await vi.advanceTimersByTimeAsync(0)
     expect(h.commitDiffCalls).toHaveLength(1)
 
-    h.fireChanged('w1', { paths: ['/root/other.ts'], treeChanged: false, statusChanged: true, refsChanged: false })
+    h.fireChanged('w1', batch)
     await vi.advanceTimersByTimeAsync(2000)
     expect(h.commitDiffCalls).toHaveLength(1)
   })
@@ -1367,14 +1358,15 @@ describe('FileViewerView diff tabs', () => {
     h.view.show(workspace())
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
+    vi.useFakeTimers()
 
     h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true, refsChanged: false })
-    await tickPastDiffDebounce()
+    await vi.advanceTimersByTimeAsync(DIFF_RELOAD_DEBOUNCE_MS)
     expect(queryByRole(h.view.el, 'status')).toBeNull()
     expect(h.diffEditors[0]?.shown?.original.text).toBe('old')
 
     second.resolve({ ...loadedDiff, original: { title: 'HEAD', text: 'older' } })
-    await tick()
+    await vi.advanceTimersByTimeAsync(0)
     expect(h.diffEditors[0]?.shown?.original.text).toBe('older')
   })
 
@@ -1386,11 +1378,12 @@ describe('FileViewerView diff tabs', () => {
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
     expect(h.statusCalls).toEqual(['w1'])
+    vi.useFakeTimers()
 
     h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true, refsChanged: false })
     h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true, refsChanged: false })
     h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true, refsChanged: false })
-    await tickPastDiffDebounce()
+    await vi.advanceTimersByTimeAsync(DIFF_RELOAD_DEBOUNCE_MS)
 
     expect(h.statusCalls).toEqual(['w1', 'w1'])
   })
@@ -1401,12 +1394,17 @@ describe('FileViewerView diff tabs', () => {
     h.view.openDiff('src/a.ts', 'unstaged')
     await tick()
     expect(h.statusCalls).toEqual(['w1'])
+    vi.useFakeTimers()
+
+    h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true, refsChanged: false })
+    await vi.advanceTimersByTimeAsync(DIFF_RELOAD_DEBOUNCE_MS)
+    expect(h.statusCalls).toEqual(['w1', 'w1'])
 
     h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true, refsChanged: false })
     h.view.dispose()
-    await tickPastDiffDebounce()
+    await vi.advanceTimersByTimeAsync(DIFF_RELOAD_DEBOUNCE_MS)
 
-    expect(h.statusCalls).toEqual(['w1'])
+    expect(h.statusCalls).toEqual(['w1', 'w1'])
   })
 
   /** The other half of the same rule: a different source is a different diff, so it starts empty. */
@@ -1466,8 +1464,9 @@ describe('FileViewerView diff tabs', () => {
     expect(h.diffCalls).toEqual([{ status: entry(), side: 'unstaged' }])
 
     renamed = true
+    vi.useFakeTimers()
     h.fireChanged('w1', { paths: null, treeChanged: false, statusChanged: true, refsChanged: false })
-    await tickPastDiffDebounce()
+    await vi.advanceTimersByTimeAsync(DIFF_RELOAD_DEBOUNCE_MS)
     expect(h.statusCalls).toEqual(['w1', 'w1'])
     expect(h.diffCalls[1]?.status).toEqual(entry({ kind: 'renamed', originalPath: 'src/was.ts' }))
   })
@@ -1872,10 +1871,7 @@ describe('FileViewerView Browser and Pull Request views', () => {
     const { h } = withBrowser({ pullRequests: feed })
     h.view.show(workspace())
     expect(chip(h.view, 'pullRequest')).not.toBeNull()
-    expect(queryAllByRole(h.view.el, 'tab').map((el) => el.getAttribute('data-special'))).toEqual([
-      'pullRequest',
-      'browser',
-    ])
+    expect(queryAllByRole(h.view.el, 'tab').map((el) => nameOf(el))).toEqual(['Pull Request', 'Browser'])
     chip(h.view, 'browser')!.click()
     expect(h.view.specialTab).toBe('browser')
     chip(h.view, 'pullRequest')!.click()
@@ -2209,9 +2205,6 @@ describe('FileViewerView markdown preview', () => {
     const chip = toggle(h.view)!
     expect(chip.getAttribute('aria-pressed')).toBe('false')
     expect(chip.title).toBe('Show the rendered markdown preview')
-    expect(chip.getAttribute('aria-label')).toBe('Preview Markdown')
-    // Before the Browser chip.
-    expect(chip.nextElementSibling?.getAttribute('data-special')).toBe('browser')
 
     h.view.openPinned(CODE)
     await tick()
@@ -2260,17 +2253,16 @@ describe('FileViewerView markdown preview', () => {
     const chip = toggle(h.view)!
     expect(chip.getAttribute('aria-pressed')).toBe('true')
     expect(chip.title).toBe('Hide the rendered markdown preview')
-    const split = h.view.el.querySelector('.viewer-body > .splitter--columns')!
-    expect(split.firstElementChild).toBe(editor.el)
-    expect(split.lastElementChild?.querySelector('iframe[title="Markdown preview"]')).toBe(frame(h.view))
+    expect(frame(h.view)!.isConnected).toBe(true)
     expect(frame(h.view)!.getAttribute('sandbox')).toBe('allow-same-origin')
+    expect(editor.el.isConnected).toBe(true)
+    expect(editor.disposeCount).toBe(0)
     expect(editor.shown?.path).toBe(README)
 
     toggle(h.view)!.click()
     await tick()
     expect(frame(h.view)).toBeNull()
-    expect(h.view.el.querySelector('.splitter')).toBeNull()
-    expect(editor.el.parentElement?.classList.contains('viewer-body')).toBe(true)
+    expect(editor.el.isConnected).toBe(true)
     expect(h.editors).toHaveLength(1)
     expect(editor.disposeCount).toBe(0)
     expect(editor.shown?.path).toBe(README)
@@ -2313,20 +2305,20 @@ describe('FileViewerView markdown preview', () => {
     edit(h, 'unsaved first')
     await tick()
     const update = vi.spyOn(MarkdownPreviewView.prototype, 'update')
+    onTestFinished(() => update.mockRestore())
     toggle(h.view)!.click()
     expect(update.mock.calls).toEqual([['unsaved first']])
     await until(() => frameText(h.view).includes('unsaved first'))
-    expect(frameText(h.view)).toContain('unsaved first')
 
+    vi.useFakeTimers()
     edit(h, 'second')
     edit(h, 'third')
-    await sleep(MARKDOWN_PREVIEW_DEBOUNCE_MS / 2)
+    await vi.advanceTimersByTimeAsync(MARKDOWN_PREVIEW_DEBOUNCE_MS - 1)
     expect(update.mock.calls).toEqual([['unsaved first']])
-    expect(frameText(h.view)).toContain('unsaved first')
-    await until(() => frameText(h.view).includes('third'))
-    expect(frameText(h.view)).toContain('third')
+    await vi.advanceTimersByTimeAsync(1)
     expect(update.mock.calls).toEqual([['unsaved first'], ['third']])
-    update.mockRestore()
+    vi.useRealTimers()
+    await until(() => frameText(h.view).includes('third'))
   })
 
   it('places the document by its tab: images and links resolve against the tab path in the tab workspace', async () => {
@@ -2355,21 +2347,21 @@ describe('FileViewerView markdown preview', () => {
       await tick()
       await turnOn(h)
       const split = (): HTMLElement => h.view.el.querySelector('.splitter--columns')!
-      expect(split().style.gridTemplateColumns).toBe('0.5fr 6px 0.5fr')
+      const even = split().style.gridTemplateColumns
 
       release(0.3)
       await tick()
       expect(split().style.gridTemplateColumns).toBe('0.3fr 6px 0.7fr')
 
       split().querySelector('.splitter__divider')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
-      expect(split().style.gridTemplateColumns).toBe('0.5fr 6px 0.5fr')
+      expect(split().style.gridTemplateColumns).toBe(even)
       expect(h.previewRatioWrites).toEqual([0.5])
 
       // Another previewed file takes the ratio of the moment, not the one read at launch.
       h.view.openPinned(NOTES)
       await tick()
       await turnOn(h)
-      expect(split().style.gridTemplateColumns).toBe('0.5fr 6px 0.5fr')
+      expect(split().style.gridTemplateColumns).toBe(even)
     } finally {
       rect.mockRestore()
     }

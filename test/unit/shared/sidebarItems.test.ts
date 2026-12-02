@@ -1,55 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { buildSidebarItems, ROW_STATES, selectableRowIDs, type RowState } from '../../../src/shared/sidebarItems.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace } from '../helpers/workspace.ts'
 
 function root(id: string, group: string | null = null): Workspace {
-  return {
-    id,
-    name: id,
-    path: `~/${id}`,
-    parentID: null,
-    group,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-  }
+  return workspace({ id, group })
 }
 
 function worktree(id: string, parentID: string, archivedAt: number | null = null): Workspace {
-  return {
-    id,
-    name: id,
-    path: `~/${parentID}/${id}`,
-    parentID,
-    group: null,
-    archivedAt,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-  }
+  return workspace({ id, parentID, archivedAt, path: `~/${parentID}/${id}` })
 }
 
 function build(overrides: {

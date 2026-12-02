@@ -1,6 +1,6 @@
 import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
-import { RemoteListPaneView, remoteListRow, type RemoteListCache, type RemoteListSource } from './remoteListPane.ts'
+import { RemoteListPaneView, cappedCountLabel, remoteListRow, type RemoteListCache, type RemoteListSource } from './remoteListPane.ts'
 import { ISSUE_LIST_LIMIT, type IssueLabel } from '../shared/githubIssue.ts'
 import type { RemoteIssue } from '../shared/remoteList.ts'
 import { resolvedGhCommand, resolvedIssueSource, type Workspace } from '../shared/workspace.ts'
@@ -32,11 +32,6 @@ interface SourceArgs {
   readonly actions: IssueRowActions
 }
 
-/** The badge says `100+` once the list holds the fetch limit, so a truncated list is never shown as complete. */
-export function issueCountLabel(count: number): string {
-  return count >= ISSUE_LIST_LIMIT ? `${ISSUE_LIST_LIMIT}+` : String(count)
-}
-
 const CHECKMARK_EMPTY = 'pass'
 const UNAVAILABLE_ICON = 'report'
 
@@ -58,7 +53,7 @@ export function githubIssuesSource(args: SourceArgs & { readonly gh?: string }):
       unavailableIcon: UNAVAILABLE_ICON,
       emptyState: { icon: CHECKMARK_EMPTY, title: 'No Open Issues', message: 'This repository has no open issues.' },
       unconfiguredState: null,
-      countLabel: issueCountLabel,
+      countLabel: cappedCountLabel(ISSUE_LIST_LIMIT),
     },
     fetch: () => api.issues(args.workspaceID),
     browseURL: () => api.issuesBrowseURL(args.workspaceID),

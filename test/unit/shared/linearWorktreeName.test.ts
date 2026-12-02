@@ -12,25 +12,12 @@ describe('deriveLinearWorktreeName', () => {
     [null, 'ENG-123', 'eng-123'],
     ['', 'ENG-123', 'eng-123'],
     ['user/with space', 'ENG-9', 'eng-9'],
-  ])('branchName=%s identifier=%s -> %s', (branchName, identifier, expected) => {
+  ])('branchName=%s identifier=%s -> %s, a valid worktree name', (branchName, identifier, expected) => {
     expect(deriveLinearWorktreeName(branchName, identifier)).toBe(expected)
+    expect(isValidWorktreeName(expected)).toBe(true)
   })
 
   it('drops empty segments from a doubled or trailing slash before taking the last one', () => {
     expect(deriveLinearWorktreeName('a//eng-7-thing/', 'ENG-7')).toBe('eng-7-thing')
-  })
-
-  it('every derived name is a valid worktree name', () => {
-    const cases: Array<[string | null, string]> = [
-      ['adi/eng-123-fix-login-bug', 'ENG-123'],
-      ['eng-123-fix', 'ENG-123'],
-      ['a/b/eng-5-thing', 'ENG-5'],
-      [null, 'ENG-123'],
-      ['', 'ENG-123'],
-      ['user/with space', 'ENG-9'],
-    ]
-    for (const [branchName, identifier] of cases) {
-      expect(isValidWorktreeName(deriveLinearWorktreeName(branchName, identifier))).toBe(true)
-    }
   })
 })

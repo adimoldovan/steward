@@ -1,7 +1,5 @@
-import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { script } from '../../../src/shared/remoteShell.ts'
-import type { Spawn } from '../../../src/main/externalApps.ts'
 import {
   bridgeMissingMessage,
   bridgeProbeCommand,
@@ -11,6 +9,7 @@ import {
   remoteBridgeProbe,
   type BridgeProbeRun,
 } from '../../../src/main/gitWorktree.ts'
+import { fakeSpawn } from '../helpers/fakeSpawn.ts'
 
 /**
  * The remote bridge probe (f-244), ported from `GitWorktreeService.swift:76-152` and
@@ -128,28 +127,6 @@ describe('the three refusal messages', () => {
     )
   })
 })
-
-interface FakeChild extends EventEmitter {
-  readonly stdout: EventEmitter
-  readonly stderr: EventEmitter
-  readonly kill: ReturnType<typeof vi.fn>
-}
-
-function fakeChild(): FakeChild {
-  const child = new EventEmitter() as FakeChild
-  Object.assign(child, { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: vi.fn() })
-  return child
-}
-
-function fakeSpawn(): { spawn: Spawn; child: FakeChild; calls: Array<{ file: string; args: string[]; options: unknown }> } {
-  const child = fakeChild()
-  const calls: Array<{ file: string; args: string[]; options: unknown }> = []
-  const spawn = ((file: string, args: readonly string[], options: unknown) => {
-    calls.push({ file, args: [...args], options })
-    return child as unknown as ReturnType<Spawn>
-  }) as Spawn
-  return { spawn, child, calls }
-}
 
 describe('remoteBridgeProbe', () => {
   afterEach(() => {

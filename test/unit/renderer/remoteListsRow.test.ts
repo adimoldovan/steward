@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RemoteListsRowView } from '../../../src/renderer/remoteListsRow.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import { getByRole, queryAllByRole, queryByRole } from '../helpers/query.ts'
 
 class FakeResizeObserver {
@@ -46,12 +47,7 @@ afterEach(() => {
 // The list cache is the app's one: a path no other test uses keeps each read here a real one.
 let unique = 0
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'w1', name: 'repo', path: `/remote-lists-row-${(unique += 1)}`, parentID: null, group: null, archivedAt: null,
-    plainWorktree: false, claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, parked: false, autoPullOnActivate: null,
-    issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'w1', name: 'repo', path: `/remote-lists-row-${(unique += 1)}`, ...overrides })
 }
 
 function titles(row: RemoteListsRowView): string[] {

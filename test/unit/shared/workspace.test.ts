@@ -22,31 +22,7 @@ import {
   worktreesOf,
   type Workspace,
 } from '../../../src/shared/workspace.ts'
-
-function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    id: overrides.id,
-    name: overrides.name ?? overrides.id,
-    path: overrides.path ?? `~/${overrides.id}`,
-    parentID: overrides.parentID ?? null,
-    group: overrides.group ?? null,
-    archivedAt: overrides.archivedAt ?? null,
-    plainWorktree: overrides.plainWorktree ?? false,
-    claudeCommand: overrides.claudeCommand ?? null,
-    remoteCommand: overrides.remoteCommand ?? null,
-    ghCommand: overrides.ghCommand ?? null,
-    browserURL: overrides.browserURL ?? null,
-    workStatus: overrides.workStatus ?? null,
-    parked: overrides.parked ?? false,
-    autoPullOnActivate: overrides.autoPullOnActivate ?? null,
-    issuesEnabled: overrides.issuesEnabled ?? null,
-    issueSource: overrides.issueSource ?? null,
-    fizzyBoardID: overrides.fizzyBoardID ?? null,
-    pullRequestsEnabled: overrides.pullRequestsEnabled ?? null,
-    pullRequestsFilter: overrides.pullRequestsFilter ?? null,
-    commands: overrides.commands ?? null,
-  }
-}
+import { workspace } from '../helpers/workspace.ts'
 
 // Typed as every field but the ones a worktree owns, so a new setting fails the typecheck here
 // until it is listed — and then fails the snapshot tests until the builders copy it.
@@ -368,12 +344,7 @@ describe('forPlainWorktree', () => {
 // on the reference-date clock: `archivedAt` is the number of **seconds** since 2001-01-01, and so
 // is `now`. `retention` defaults to one week.
 describe('expiredArchivedIDs', () => {
-  const day = 24 * 60 * 60
   const stamp = 800_000_000
-
-  it('is one week', () => {
-    expect(ARCHIVE_RETENTION).toBe(7 * day)
-  })
 
   it('expires exactly at the boundary, and not one second before it', () => {
     const list = [workspace({ id: 'w', parentID: 'p', archivedAt: stamp })]

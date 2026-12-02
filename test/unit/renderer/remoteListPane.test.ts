@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   BROWSE_URL_FRESHNESS_MS,
+  cappedCountLabel,
   REMOTE_LIST_FRESHNESS_MS,
   RemoteListCache,
   RemoteListPaneView,
@@ -135,8 +136,8 @@ describe('content states, in branch order', () => {
         presentation: { unconfiguredState: { icon: 'layers-dot', title: 'No Board', message: 'Set one.' } },
       }),
     )
-    expect(getByText(view.el, 'No Board')).not.toBeNull()
-    expect(getByText(view.el, 'Set one.')).not.toBeNull()
+    getByText(view.el, 'No Board')
+    getByText(view.el, 'Set one.')
     expect(q(view, '.codicon-layers-dot')).not.toBeNull()
     expect(fetches).toHaveLength(0)
     expect(queryByRole(view.el, 'progressbar', { name: 'Loading' })).toBeNull()
@@ -156,7 +157,7 @@ describe('content states, in branch order', () => {
     view.show(source())
     fetches[0]!.resolve({ status: 'ok', items: [] })
     await tick()
-    expect(getByText(view.el, 'No Things')).not.toBeNull()
+    getByText(view.el, 'No Things')
     expect(queryByText(view.el, /^n=/)).toBeNull()
     expect(queryByRole(view.el, 'progressbar', { name: 'Loading' })).toBeNull()
   })
@@ -176,8 +177,8 @@ describe('content states, in branch order', () => {
     view.show(source())
     fetches[0]!.resolve({ status: 'unavailable', message: "Couldn't run gh. Is the GitHub CLI installed?" })
     await tick()
-    expect(getByText(view.el, 'Things Unavailable')).not.toBeNull()
-    expect(getByText(view.el, "Couldn't run gh. Is the GitHub CLI installed?")).not.toBeNull()
+    getByText(view.el, 'Things Unavailable')
+    getByText(view.el, "Couldn't run gh. Is the GitHub CLI installed?")
     expect(q(view, '.codicon-report')).not.toBeNull()
   })
 })
@@ -211,8 +212,8 @@ describe('a rejected fetch', () => {
     await tick()
     expect(queryByRole(view.el, 'progressbar', { name: 'Loading' })).toBeNull()
     expect(refreshButton(view)!.disabled).toBe(false)
-    expect(getByText(view.el, 'Things Unavailable')).not.toBeNull()
-    expect(getByText(view.el, 'bridge gone')).not.toBeNull()
+    getByText(view.el, 'Things Unavailable')
+    getByText(view.el, 'bridge gone')
   })
 })
 
@@ -397,5 +398,12 @@ describe('an identity change', () => {
     expect(refreshHandlers.size).toBe(1)
     view.dispose()
     expect(refreshHandlers.size).toBe(0)
+  })
+})
+
+describe('cappedCountLabel', () => {
+  it('is exact below the limit and limit+ at or above it', () => {
+    const label = cappedCountLabel(100)
+    expect([99, 100, 137].map(label)).toEqual(['99', '100+', '100+'])
   })
 })

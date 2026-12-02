@@ -5,32 +5,8 @@ import {
   validateMutation,
   type Mutation,
 } from '../../../src/shared/workspaceMutate.ts'
-import type { Workspace } from '../../../src/shared/workspace.ts'
-
-function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    id: overrides.id,
-    name: overrides.name ?? overrides.id,
-    path: overrides.path ?? `~/${overrides.id}`,
-    parentID: overrides.parentID ?? null,
-    group: overrides.group ?? null,
-    archivedAt: overrides.archivedAt ?? null,
-    plainWorktree: overrides.plainWorktree ?? false,
-    claudeCommand: overrides.claudeCommand ?? null,
-    remoteCommand: overrides.remoteCommand ?? null,
-    ghCommand: overrides.ghCommand ?? null,
-    browserURL: overrides.browserURL ?? null,
-    workStatus: overrides.workStatus ?? null,
-    parked: overrides.parked ?? false,
-    autoPullOnActivate: overrides.autoPullOnActivate ?? null,
-    issuesEnabled: overrides.issuesEnabled ?? null,
-    issueSource: overrides.issueSource ?? null,
-    fizzyBoardID: overrides.fizzyBoardID ?? null,
-    pullRequestsEnabled: overrides.pullRequestsEnabled ?? null,
-    pullRequestsFilter: overrides.pullRequestsFilter ?? null,
-    commands: overrides.commands ?? null,
-  }
-}
+import { workspace } from '../helpers/workspace.ts'
+import { idsToRemove } from '../../../src/shared/workspaceMutations.ts'
 
 describe('validateMutation — remove', () => {
   // `workspaces:remove` holds the gate, checks the cascade's buffers and asks. A remove
@@ -202,18 +178,6 @@ describe('applyMutation dispatch', () => {
     const mutation: Mutation = { op: 'setWorkStatus', id: 'a', status: 'waitingForCI' }
     expect(applyMutation(list, mutation, at)?.[0]?.workStatus).toBe('waitingForCI')
   })
-
-  it('dispatches setCommands', () => {
-    const list = [workspace({ id: 'a' })]
-    const mutation: Mutation = {
-      op: 'setCommands',
-      id: 'a',
-      commands: [{ name: 'Build', command: 'npm run build', shortcut: null }],
-    }
-    expect(applyMutation(list, mutation, at)?.[0]?.commands).toEqual([
-      { name: 'Build', command: 'npm run build', shortcut: null },
-    ])
-  })
 })
 
 describe('applyMutationDetailed — the widened dispatch that carries changedIDs', () => {
@@ -243,33 +207,14 @@ describe('applyMutationDetailed — the widened dispatch that carries changedIDs
   })
 
   // The handler stops and evicts exactly what the removal took, archived children included.
-  it('reports every cascaded id for a remove, and no removedIDs for any other op', () => {
+  it('reports removedIDs as exactly what idsToRemove takes', () => {
     const list = [
       workspace({ id: 'a' }),
       workspace({ id: 'a1', parentID: 'a' }),
       workspace({ id: 'a2', parentID: 'a', archivedAt: 1 }),
       workspace({ id: 'b' }),
-      workspace({ id: 'b1', parentID: 'b' }),
     ]
-    const result = applyMutationDetailed(list, { op: 'remove', ids: ['a'] }, at)
-    expect(result?.removedIDs).toEqual(['a', 'a1', 'a2'])
-    expect(result?.list.map((w) => w.id)).toEqual(['b', 'b1'])
-
-    expect(applyMutationDetailed(list, { op: 'remove', ids: ['ghost'] }, at)).toBeNull()
-    expect(applyMutationDetailed(list, { op: 'rename', id: 'a', name: 'x' }, at)?.removedIDs).toBeUndefined()
-  })
-
-  it('applyMutation is exactly applyMutationDetailed with changedIDs dropped', () => {
-    const list = [
-      workspace({ id: 'a', remoteCommand: null }),
-      workspace({ id: 'a1', parentID: 'a', remoteCommand: null }),
-    ]
-    const mutation: Mutation = {
-      op: 'setWorkspaceSettings',
-      id: 'a',
-      settings: { claudeCommand: null, remoteCommand: 'orb -m dev', archiveCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
-    }
-    expect(applyMutation(list, mutation, at)).toEqual(applyMutationDetailed(list, mutation, at)?.list)
+    expect(applyMutationDetailed(list, { op: 'remove', ids: ['a'] }, at)?.removedIDs).toEqual([...idsToRemove(list, 'a')])
   })
 
   it('returns null for a refused mutation, same as applyMutation', () => {

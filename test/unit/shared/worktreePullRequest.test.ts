@@ -15,7 +15,7 @@ import {
   type WorktreePullRequest,
   type WorktreePullRequestState,
 } from '../../../src/shared/worktreePullRequest.ts'
-import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace } from '../helpers/workspace.ts'
 
 function pr(number: number, state: WorktreePullRequestState = 'OPEN'): WorktreePullRequest {
   return { number, title: `PR ${number}`, url: `https://github.com/o/r/pull/${number}`, headRefName: 'feature', state, isDraft: false, author: { login: 'me' } }
@@ -145,12 +145,9 @@ describe('classifyWorktreePullRequests', () => {
     expect(classifyWorktreePullRequests(ok(JSON.stringify([raw(9), raw(10, 'CLOSED')])))).toEqual({ type: 'found', pullRequest: pr(9) })
   })
 
-  it('reads a non-empty array whose every element fails to decode as failed, not absent', () => {
-    expect(classifyWorktreePullRequests(ok(JSON.stringify([raw(1, 'DRAFTED'), { nope: true }])))).toEqual({ type: 'failed' })
-  })
-
-  it('still finds the good element when only some fail to decode', () => {
+  it('finds the good element when some fail to decode, but reads an array whose every element fails as failed, not absent', () => {
     expect(classifyWorktreePullRequests(ok(JSON.stringify([raw(1, 'DRAFTED'), raw(2)])))).toEqual({ type: 'found', pullRequest: pr(2) })
+    expect(classifyWorktreePullRequests(ok(JSON.stringify([raw(1, 'DRAFTED'), { nope: true }])))).toEqual({ type: 'failed' })
   })
 })
 
@@ -189,13 +186,6 @@ describe('mergePullRequestReads', () => {
 })
 
 describe('liveWorktreeIDs', () => {
-  function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-    return {
-      name: overrides.id, path: `~/${overrides.id}`, parentID: null, group: null, archivedAt: null, plainWorktree: false,
-      claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, parked: false, autoPullOnActivate: null, issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null, ...overrides,
-    }
-  }
-
   it('covers every git-backed worktree and excludes the repo, plain and archived worktrees', () => {
     const ids = liveWorktreeIDs([
       workspace({ id: 'repo' }),

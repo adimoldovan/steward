@@ -1,16 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { wirePullRequestActions } from '../../../src/main/worktreePullRequestActions.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import { countChecks, loginHostKey, type CIPollMap, type PullRequestReview, type ViewerLoginMap, type WorktreeCIPoll } from '../../../src/shared/worktreeCIStatus.ts'
 import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
 
 const NO_CHECKS = countChecks([])
 
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    name: overrides.id, path: `~/${overrides.id}`, parentID: 'repo', group: null, archivedAt: null, plainWorktree: false,
-    claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, parked: false, autoPullOnActivate: null, issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null, ...overrides,
-  }
+  return makeWorkspace({ parentID: 'repo', ...overrides })
 }
 
 function pr(number: number, overrides: Partial<WorktreePullRequest> = {}): WorktreePullRequest {
@@ -201,6 +199,11 @@ describe('the approval auto-clear', () => {
     t.publishLogins(LOGINS)
     await flush()
     expect(t.cleared).toEqual([])
+
+    t.state.list = [workspace({ id: 'w1', workStatus: 'waitingForAuthorReply' })]
+    t.publishPolls({ w1: poll(pr(1), approvedByMe) })
+    await flush()
+    expect(t.cleared).toEqual(['w1'])
   })
 
   it('clears nothing once I am asked to review again after approving', async () => {
@@ -208,6 +211,10 @@ describe('the approval auto-clear', () => {
     t.publishPolls({ w1: { ...poll(pr(1), approvedByMe), reviewRequests: [{ name: 'me', team: false }] } })
     await flush()
     expect(t.cleared).toEqual([])
+
+    t.publishPolls({ w1: poll(pr(1), approvedByMe) })
+    await flush()
+    expect(t.cleared).toEqual(['w1'])
   })
 
   it('clears nothing for an approval of my own pull request', async () => {
@@ -216,6 +223,10 @@ describe('the approval auto-clear', () => {
     t.publishPolls({ w1: poll(pr(1, { author: { login: 'me' } }), reviews) })
     await flush()
     expect(t.cleared).toEqual([])
+
+    t.publishPolls({ w1: poll(pr(1), approvedByMe) })
+    await flush()
+    expect(t.cleared).toEqual(['w1'])
   })
 
   it("uses the login of the worktree's own host", async () => {
@@ -226,5 +237,9 @@ describe('the approval auto-clear', () => {
     t.publishPolls({ w1: poll(pr(1), approvedByMe) })
     await flush()
     expect(t.cleared).toEqual([])
+
+    t.publishLogins({ ...LOGINS, [loginHostKey('gh', 'orb -m dev-vm')]: 'me' })
+    await flush()
+    expect(t.cleared).toEqual(['w1'])
   })
 })

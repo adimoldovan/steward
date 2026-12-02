@@ -603,7 +603,7 @@ describe('the search field', () => {
     // What is left on GitHub does not change with what the search hides.
     expect(moreButton(view, 'review')!.textContent).toBe('28 more on GitHub')
     search(view, 'gamma')
-    expect(getByText(sectionOf(view, 'review'), 'No pull request matches the search.')).not.toBeNull()
+    getByText(sectionOf(view, 'review'), 'No pull request matches the search.')
     expect(reads).toHaveLength(1)
   })
 })

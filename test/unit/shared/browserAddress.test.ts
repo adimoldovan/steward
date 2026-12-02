@@ -56,6 +56,7 @@ describe('isLoadableURL', () => {
     }
   })
 
+  // Renaming the partition drops every cookie and login the browser views have stored.
   it('names the one browser partition', () => {
     expect(BROWSER_PARTITION).toBe('persist:steward-browser')
   })

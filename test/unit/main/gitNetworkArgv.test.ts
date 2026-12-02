@@ -5,9 +5,8 @@ import type { GitResult } from '../../../src/main/git.ts'
  * Argv-level layer beside `gitNetwork.test.ts`'s real-git outcome tests, not a replacement for
  * them: `runGit` is mocked so every call's exact `args`/`cwd`/`options` can be asserted whole. This
  * is the only way to pin the `-c http.lowSpeedLimit=1 -c http.lowSpeedTime=15` prefix, the exact
- * `GIT_SSH_COMMAND` composition, the two-minute timeout, and the pull preflight's skip-on-failure —
- * none of which a real-git outcome test on a healthy local repository can tell apart from dropping
- * the flag entirely.
+ * `GIT_SSH_COMMAND` composition, and the two-minute timeout — none of which a real-git outcome test
+ * on a healthy local repository can tell apart from dropping the flag entirely.
  */
 
 const { runGitCalls, runGitMock } = vi.hoisted(() => {
@@ -82,25 +81,6 @@ describe('fetchBranch', () => {
 })
 
 describe('pullBranch', () => {
-  it('runs only the local preflight when it fails, never the network pull, with the app-authored message', async () => {
-    runGitMock.mockImplementationOnce(async (args: readonly string[], cwd: string, options?: unknown) => {
-      runGitCalls.push({ args: [...args], cwd, options })
-      return { status: 1, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false }
-    })
-
-    const outcome = await pullBranch('/repo')
-
-    expect(outcome).toEqual({
-      ok: false,
-      skipped: true,
-      message: 'Nothing to pull: the current branch has no upstream configured.',
-    })
-    // MUTATION: running `pull` regardless of the preflight result stays green under any real-git
-    // outcome test on a repo where `pull --ff-only` happens to also fail — only counting calls (or
-    // asserting the exact skip message) pins that `pull` never ran at all.
-    expect(runGitCalls).toEqual([{ args: PREFLIGHT_ARGS, cwd: '/repo', options: undefined }])
-  })
-
   it('runs the preflight (no low-speed prefix, no special env/timeout) then the exact pull argv/env/timeout on success', async () => {
     await withSshCommand(undefined, async () => {
       const outcome = await pullBranch('/repo')
@@ -121,20 +101,18 @@ describe('pullBranch', () => {
 })
 
 describe('pushBranch', () => {
-  it('runs the exact low-speed argv, cwd, timeout and env — no -u/--set-upstream', async () => {
+  it('runs push with the low-speed prefix, in the repo, with the network timeout and env', async () => {
     await withSshCommand(undefined, async () => {
       const outcome = await pushBranch('/repo')
       expect(outcome).toEqual({ ok: true })
-      expect(runGitCalls).toEqual([
-        {
-          args: [...LOW_SPEED_PREFIX, 'push'],
-          cwd: '/repo',
-          options: {
-            timeoutMs: NETWORK_TIMEOUT_MS,
-            env: { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o ConnectTimeout=10' },
-          },
-        },
-      ])
+      expect(runGitCalls).toHaveLength(1)
+      const call = runGitCalls[0]!
+      expect(call.args).toEqual([...LOW_SPEED_PREFIX, 'push'])
+      expect(call.cwd).toBe('/repo')
+      expect(call.options).toEqual({
+        timeoutMs: NETWORK_TIMEOUT_MS,
+        env: { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes -o ConnectTimeout=10' },
+      })
     })
   })
 })

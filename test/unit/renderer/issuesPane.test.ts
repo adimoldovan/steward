@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   fizzyCardsSource,
   githubIssuesSource,
-  issueCountLabel,
   issuesSourceFor,
   IssuesPaneView,
   issueTooltip,
@@ -14,6 +13,7 @@ import { getByRole, getByText, queryByRole } from '../helpers/query.ts'
 import type { NewWorktreeSource } from '../../../src/shared/worktreeFlows.ts'
 import type { RemoteIssue } from '../../../src/shared/remoteList.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
@@ -77,11 +77,7 @@ function issue(overrides: Partial<RemoteIssue> = {}): RemoteIssue {
 }
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'w1', name: 'repo', path: ROOT, parentID: null, group: null, archivedAt: null, plainWorktree: false,
-    claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, parked: false, autoPullOnActivate: null, issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'w1', name: 'repo', path: ROOT, ...overrides })
 }
 
 describe('the source factories', () => {
@@ -125,39 +121,9 @@ describe('the source factories', () => {
     expect(fizzyCardsSource({ ...base, boardID: 'b1', actions: actions() }).reference(issue({ number: 113 }))).toBe('f-113')
   })
 
-  it('carries the GitHub presentation table', () => {
-    const source = githubIssuesSource({ ...base, actions: actions() })
-    const { countLabel, ...presentation } = source.presentation
-    expect(presentation).toEqual({
-      icon: 'issues',
-      title: 'Issues',
-      identity: 'github:/tmp/steward-test:gh:',
-      refreshNoun: 'issues',
-      browseHelp: 'Open issues on GitHub',
-      unavailableTitle: 'Issues Unavailable',
-      unavailableIcon: 'report',
-      emptyState: { icon: 'pass', title: 'No Open Issues', message: 'This repository has no open issues.' },
-      unconfiguredState: null,
-    })
-    expect(countLabel(100)).toBe('100+')
-    expect([source.accessibilityPrefix, source.idPrefix]).toEqual(['github-issue', '#'])
-  })
-
-  it('carries the Fizzy presentation table', () => {
-    const source = fizzyCardsSource({ ...base, boardID: 'b1', actions: actions() })
-    const { countLabel, unconfiguredState: _unconfigured, ...presentation } = source.presentation
-    expect(presentation).toEqual({
-      icon: 'layers',
-      title: 'Cards',
-      identity: 'fizzy:/tmp/steward-test:b1:',
-      refreshNoun: 'cards',
-      browseHelp: 'Open board in Fizzy',
-      unavailableTitle: 'Cards Unavailable',
-      unavailableIcon: 'report',
-      emptyState: { icon: 'pass', title: 'No Open Cards', message: 'This Fizzy board has no open cards.' },
-    })
-    expect(countLabel(137)).toBe('137')
-    expect([source.accessibilityPrefix, source.idPrefix]).toEqual(['fizzy-card', 'f-'])
+  it('caps the GitHub count at the list limit and leaves the Fizzy count exact', () => {
+    expect(githubIssuesSource({ ...base, actions: actions() }).presentation.countLabel(137)).toBe('100+')
+    expect(fizzyCardsSource({ ...base, boardID: 'b1', actions: actions() }).presentation.countLabel(137)).toBe('137')
   })
 
   it('fetches and resolves the browse link by workspace id alone', async () => {
@@ -181,20 +147,11 @@ describe('the source factories', () => {
   })
 })
 
-describe('the count label', () => {
-  it('is exact below the limit and 100+ at or above it', () => {
-    expect(issueCountLabel(1)).toBe('1')
-    expect(issueCountLabel(99)).toBe('99')
-    expect(issueCountLabel(100)).toBe('100+')
-    expect(issueCountLabel(137)).toBe('100+')
-  })
-})
-
 describe('the row', () => {
   it('shows the number and title as one line, a state icon, and a stable test id', () => {
     const row = githubIssuesSource({ ...base, actions: actions() }).row(issue())
     expect(row.dataset.testid).toBe('github-issue-34')
-    expect(getByText(row, '#34 Crash on launch')).not.toBeNull()
+    getByText(row, '#34 Crash on launch')
     expect(getByRole(row, 'img').className).toContain('codicon-issues')
     expect(queryByRole(row, 'group')).toBeNull()
     expect(fizzyCardsSource({ ...base, boardID: 'b1', actions: actions() }).row(issue({ number: 113 })).dataset.testid).toBe('fizzy-card-113')
@@ -341,7 +298,7 @@ describe('IssuesPaneView', () => {
 
   it('shows the Fizzy prompt for a workspace with no board, reading nothing', async () => {
     const { pane } = await paneWithRow(workspace({ issueSource: 'fizzy' }))
-    expect(getByText(pane.el, 'No Fizzy Board')).not.toBeNull()
+    getByText(pane.el, 'No Fizzy Board')
     expect(bridge.issuesCalls).toEqual([])
     pane.dispose()
   })

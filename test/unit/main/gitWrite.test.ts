@@ -120,6 +120,16 @@ describe('unstage', () => {
     expect(outcome.ok).toBe(true)
     expect(status()).toBe('?? new.txt')
   })
+
+  it('unstages a path beginning with "-" as a literal pathspec', async () => {
+    await write('-oddname.txt', 'new\n')
+    git(['add', '--', '-oddname.txt'])
+
+    const outcome = await unstage('-oddname.txt', repo)
+
+    expect(outcome.ok).toBe(true)
+    expect(status()).toBe('?? -oddname.txt')
+  })
 })
 
 describe('discard — unstaged', () => {
@@ -143,8 +153,6 @@ describe('discard — unstaged', () => {
     expect(await exists('junk.txt')).toBe(false)
   })
 
-  // The `-d` flag itself is pinned in `gitWriteArgv.test.ts` — `git clean -f -- scratch/` (no `-d`)
-  // also deletes an explicitly-named untracked directory, so this outcome alone can't prove it.
   it('permanently deletes an untracked directory entry, including its contents', async () => {
     await mkdir(join(repo, 'scratch'))
     await write('scratch/x.txt', 'x\n')
@@ -154,6 +162,16 @@ describe('discard — unstaged', () => {
     expect(outcome.ok).toBe(true)
     expect(status()).toBe('')
     expect(await exists('scratch')).toBe(false)
+  })
+
+  it('permanently deletes an untracked path beginning with "-"', async () => {
+    await write('-oddname.txt', 'junk\n')
+
+    const outcome = await discard(fileStatus({ kind: 'untracked', path: '-oddname.txt' }), false, repo)
+
+    expect(outcome.ok).toBe(true)
+    expect(status()).toBe('')
+    expect(await exists('-oddname.txt')).toBe(false)
   })
 
   it('drops only the unstaged half of a doubly-modified (MM) file, keeping the staged half', async () => {
@@ -188,6 +206,43 @@ describe('discard — unstaged', () => {
     expect(status()).not.toContain('U')
     expect(await read('tracked.txt')).toBe('ours\n')
   })
+
+  it('resolves a conflicted path beginning with "-" to HEAD', async () => {
+    await write('-oddname.txt', 'base\n')
+    git(['add', '--', '-oddname.txt'])
+    git(['commit', '-qm', 'odd'])
+    git(['checkout', '-q', '-b', 'other'])
+    await write('-oddname.txt', 'theirs\n')
+    git(['commit', '-qam', 'theirs'])
+    git(['checkout', '-q', 'main'])
+    await write('-oddname.txt', 'ours\n')
+    git(['commit', '-qam', 'ours'])
+    try {
+      git(['merge', 'other'])
+    } catch {
+      // expected: merge conflict
+    }
+    expect(status()).toBe('UU -oddname.txt')
+
+    const outcome = await discard(fileStatus({ kind: 'conflicted', path: '-oddname.txt' }), false, repo)
+
+    expect(outcome.ok).toBe(true)
+    expect(status()).not.toContain('U')
+    expect(await read('-oddname.txt')).toBe('ours\n')
+  })
+
+  it('restores an unstaged modification of a path beginning with "-"', async () => {
+    await write('-oddname.txt', 'baseline\n')
+    git(['add', '--', '-oddname.txt'])
+    git(['commit', '-qm', 'odd'])
+    await write('-oddname.txt', 'changed\n')
+
+    const outcome = await discard(fileStatus({ kind: 'modified', path: '-oddname.txt' }), false, repo)
+
+    expect(outcome.ok).toBe(true)
+    expect(status()).toBe('')
+    expect(await read('-oddname.txt')).toBe('baseline\n')
+  })
 })
 
 describe('discard — staged', () => {
@@ -211,6 +266,31 @@ describe('discard — staged', () => {
     expect(outcome.ok).toBe(true)
     expect(status()).toBe('')
     expect(await exists('new.txt')).toBe(false)
+  })
+
+  it('restores a staged modification of a path beginning with "-"', async () => {
+    await write('-oddname.txt', 'baseline\n')
+    git(['add', '--', '-oddname.txt'])
+    git(['commit', '-qm', 'odd'])
+    await write('-oddname.txt', 'changed\n')
+    git(['add', '--', '-oddname.txt'])
+
+    const outcome = await discard(fileStatus({ kind: 'modified', path: '-oddname.txt' }), true, repo)
+
+    expect(outcome.ok).toBe(true)
+    expect(status()).toBe('')
+    expect(await read('-oddname.txt')).toBe('baseline\n')
+  })
+
+  it('deletes a staged-added path beginning with "-"', async () => {
+    await write('-oddname.txt', 'new\n')
+    git(['add', '--', '-oddname.txt'])
+
+    const outcome = await discard(fileStatus({ kind: 'added', path: '-oddname.txt' }), true, repo)
+
+    expect(outcome.ok).toBe(true)
+    expect(status()).toBe('')
+    expect(await exists('-oddname.txt')).toBe(false)
   })
 
   it('fully reverts a staged rename — the source is restored, the destination removed', async () => {

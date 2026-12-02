@@ -94,6 +94,10 @@ async function shippedSources(): Promise<Array<{ module: string; text: string }>
   )
 }
 
+function withoutComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, '')
+}
+
 describe('one spawn site for gh and fizzy', () => {
   it('lets only the named modules import child_process, under either spelling', async () => {
     const sources = await shippedSources()
@@ -106,7 +110,7 @@ describe('one spawn site for gh and fizzy', () => {
   // sees, so without this a reader could take `spawnFn` as a parameter and call `gh` with it.
   it('lets only the named modules hold a Spawn-typed value', async () => {
     const sources = await shippedSources()
-    const holders = sources.filter((source) => SPAWN_TYPE.test(source.text)).map((source) => source.module)
+    const holders = sources.filter((source) => SPAWN_TYPE.test(withoutComments(source.text))).map((source) => source.module)
 
     expect([...holders].sort()).toEqual([...ALLOWED_SPAWN_HOLDERS.keys()].sort())
   })
@@ -115,7 +119,7 @@ describe('one spawn site for gh and fizzy', () => {
     const sources = await shippedSources()
     const offenders = sources
       .filter((source) => ALLOWED_SPAWNERS.has(source.module) && source.module !== 'main/cli.ts')
-      .filter((source) => TOOL_TOKEN.test(source.text))
+      .filter((source) => TOOL_TOKEN.test(withoutComments(source.text)))
       .map((source) => source.module)
 
     expect(offenders).toEqual([])
@@ -124,11 +128,7 @@ describe('one spawn site for gh and fizzy', () => {
   // MUTATION: the regex above must read imports, not prose. Four modules discuss
   // `node:child_process` in their comments without importing it, and a check that matched the bare
   // string would fail on all four and then be "fixed" by allowlisting half the app.
-  it('reads imports, not mentions of the module in comments', async () => {
-    const sources = await shippedSources()
-    const mentioners = sources.filter((source) => source.text.includes('node:child_process')).map((source) => source.module)
-
-    expect(mentioners.length).toBeGreaterThan(ALLOWED_SPAWNERS.size)
+  it('reads imports, not mentions of the module in comments', () => {
     expect(SPAWN_IMPORT.test('// pulls in `node:child_process` through `git.ts`')).toBe(false)
     expect(SPAWN_IMPORT.test("import { spawn } from 'node:child_process'")).toBe(true)
     expect(SPAWN_IMPORT.test("const { spawn } = require('node:child_process')")).toBe(true)

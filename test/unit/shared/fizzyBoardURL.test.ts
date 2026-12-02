@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fizzyBoardShowCommand, parseFizzyBoardURL } from '../../../src/shared/fizzyBoardURL.ts'
+import { singleQuoted } from '../../../src/shared/shellQuoting.ts'
 
 /** Port of `FizzyBoardURLTests` — the ported input/output table. */
 
@@ -8,8 +9,8 @@ describe('fizzyBoardShowCommand', () => {
     expect(fizzyBoardShowCommand('03g8w4j236qfpaqrgv1esriwt')).toBe("fizzy board show '03g8w4j236qfpaqrgv1esriwt'")
   })
 
-  it('single-quotes the board id, escaping an embedded quote', () => {
-    expect(fizzyBoardShowCommand("a'b")).toBe("fizzy board show 'a'\\''b'")
+  it('passes the board id through singleQuoted', () => {
+    expect(fizzyBoardShowCommand("a'b")).toBe(`fizzy board show ${singleQuoted("a'b")}`)
   })
 })
 

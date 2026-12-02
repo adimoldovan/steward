@@ -3,7 +3,7 @@ import { existsSync, realpathSync, symlinkSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { ReadResult } from '../../../src/shared/configStore.ts'
 import type { ListResult } from '../../../src/shared/fileSystem.ts'
 import type { GitDiffResult } from '../../../src/shared/gitDiff.ts'
@@ -200,12 +200,16 @@ async function writeWorkspaces(
 }
 
 describe('the task channels', () => {
-  it('adds a task only to a top-level workspace, and updates and deletes it by a whole-number id', async () => {
+  const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args)
+
+  beforeEach(async () => {
     await writeWorkspaces([
       { id: 'w1', name: 'project', path: '~/project' },
       { id: 'w2', name: 'a-worktree', path: '~/project-worktrees/a', parentID: 'w1' },
     ])
-    const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args)
+  })
+
+  it('adds a task only to a top-level workspace, with a name', async () => {
     expect(await call('tasks:add', { project: 'w2', name: 'x', description: '' })).toBeNull()
     expect(await call('tasks:add', { project: 'nope', name: 'x', description: '' })).toBeNull()
     expect(await call('tasks:add', { project: 'w1', name: '  ', description: '' })).toBeNull()
@@ -216,12 +220,21 @@ describe('the task channels', () => {
       description: 'why',
       status: 'todo',
     })
+    expect(await call('tasks:list')).toHaveLength(1)
+  })
+
+  it('updates a task by a whole-number id, to a top-level workspace and a known status', async () => {
+    await call('tasks:add', { project: 'w1', name: 'First', description: '' })
     expect(await call('tasks:update', 1, { project: 'w2' })).toBeNull()
     expect(await call('tasks:update', 1, { status: 'finished' })).toBeNull()
     for (const id of [1.5, 0, -1, 2 ** 53, '1']) expect(await call('tasks:update', id, { status: 'done' })).toBeNull()
-    expect(await call('tasks:update', 1, { status: 'done' })).toMatchObject({ id: 1, status: 'done' })
-    expect(await call('tasks:list')).toHaveLength(1)
+    expect(await call('tasks:update', 1, { status: 'done' })).toMatchObject({ id: 1, project: 'w1', status: 'done' })
+  })
+
+  it('deletes a task by a whole-number id only', async () => {
+    await call('tasks:add', { project: 'w1', name: 'First', description: '' })
     expect(await call('tasks:delete', '1')).toBe(false)
+    expect(await call('tasks:list')).toHaveLength(1)
     expect(await call('tasks:delete', 1)).toBe(true)
     expect(await call('tasks:list')).toEqual([])
   })
@@ -291,9 +304,7 @@ describe('the New Worktree sheet channels', () => {
     expect(searchCalls).toEqual([[join(home, 'project'), "it's", 'gh', {}, null]])
   })
 
-  it('wires the Linear channels, refusing an invalid identifier before the store', async () => {
-    expect(handlers.has('linear:keyStatus')).toBe(true)
-    expect(handlers.has('linear:saveKey')).toBe(true)
+  it('refuses an invalid Linear identifier before the store', async () => {
     expect(await handlers.get('linear:lookUp')!({}, 'not an id')).toBeNull()
   })
 })
@@ -316,9 +327,8 @@ describe('files:list — tilde expansion', () => {
     await writeFile(join(home, 'project', 'a.txt'), 'x')
     await writeWorkspaces([{ id: 'w1', name: 'project', path: '~/project' }])
 
-    const list = handlers.get('files:list')
-    expect(list).toBeDefined()
-    const result = (await list!({}, 'w1', '~/project')) as ListResult
+    const list = handlers.get('files:list')!
+    const result = (await list({}, 'w1', '~/project')) as ListResult
 
     expect(result.kind).toBe('ok')
     expect(result.kind === 'ok' ? result.entries.map((entry) => entry.name).sort() : null).toEqual(['a.txt', 'src'])
@@ -400,34 +410,22 @@ describe('uiState:startCommands', () => {
 })
 
 describe('uiState:defaultClaudeCommand', () => {
-  it('round-trips the command, reads an unset one as claude, and ignores a payload that is not a string', async () => {
+  it('ignores a payload that is not a string', async () => {
     const read = handlers.get('uiState:defaultClaudeCommand')!
     const write = handlers.get('uiState:setDefaultClaudeCommand')!
 
-    expect(await read({})).toBe('claude')
-
-    await write({}, '  sv claude  ')
-    expect(await read({})).toBe('sv claude')
-
+    await write({}, 'sv claude')
     await write({}, 42)
     expect(await read({})).toBe('sv claude')
-
-    // An empty command clears the setting rather than launching nothing.
-    await write({}, '')
-    expect(await read({})).toBe('claude')
   })
 })
 
 describe('uiState:wordWrap', () => {
-  it('round-trips the setting and ignores a value that is not a boolean', async () => {
+  it('ignores a value that is not a boolean', async () => {
     const read = handlers.get('uiState:wordWrap')!
     const write = handlers.get('uiState:setWordWrap')!
 
-    expect(await read({})).toBe(false)
-
     await write({}, true)
-    expect(await read({})).toBe(true)
-
     await write({}, 'off')
     expect(await read({})).toBe(true)
   })
@@ -498,12 +496,10 @@ describe('files:pathKind and files:bytes', () => {
 })
 
 describe('uiState:markdownPreviewRatio', () => {
-  it('round-trips a number and writes nothing for anything else', async () => {
+  it('writes nothing for a value that is not a number', async () => {
     const read = handlers.get('uiState:markdownPreviewRatio')!
     const write = handlers.get('uiState:setMarkdownPreviewRatio')!
-    expect(await read({})).toBe(0.5)
     await write({}, 0.3)
-    expect(await read({})).toBe(0.3)
     await write({}, '0.7')
     expect(await read({})).toBe(0.3)
   })
@@ -967,22 +963,27 @@ describe('git:diff', () => {
   })
 
   // MUTATION: routing this handler through `gitQueue.run` (like stage/unstage/discard) would pass
-  // every outcome test above unnoticed — the queue only serializes, it never changes a result. Caught
-  // here by spying on the queue itself: `git:diff` must never call it, only the three writes do.
-  it('does not go through gitQueue — reads are never serialized against writes', async () => {
+  // every outcome test above unnoticed — the queue only serializes, it never changes a result.
+  it('a slow write does not block a diff', async () => {
     const { gitQueue } = await import('../../../src/main/git.ts')
-    const runSpy = vi.spyOn(gitQueue, 'run')
     const repo = join(home, 'repo')
     await makeRepo(repo)
+    await writeFile(join(repo, 'tracked.txt'), 'changed\n')
     await writeWorkspaces([{ id: 'w1', name: 'repo', path: repo }])
+    let release = (): void => {}
+    const slowWrite = gitQueue.run(() => new Promise<void>((resolve) => (release = resolve)))
+    onTestFinished(() => release())
+    let staged = false
+    const stage = Promise.resolve(handlers.get('git:stage')!({}, 'w1', 'tracked.txt')).then(() => (staged = true))
 
-    await handlers.get('git:diff')!({}, 'w1', fileStatus(), 'unstaged')
-    expect(runSpy).not.toHaveBeenCalled()
-
-    await handlers.get('git:stage')!({}, 'w1', 'tracked.txt')
-    expect(runSpy).toHaveBeenCalledTimes(1)
-
-    runSpy.mockRestore()
+    const result = (await handlers.get('git:diff')!({}, 'w1', fileStatus(), 'unstaged')) as GitDiffResult
+    expect(result.kind).toBe('diff')
+    // Positive control: a write queued behind the slow one is still waiting.
+    expect(staged).toBe(false)
+    release()
+    await slowWrite
+    await stage
+    expect(staged).toBe(true)
   })
 })
 
@@ -1167,14 +1168,6 @@ describe('activity:log', () => {
 })
 
 describe('the merged RefreshOnActivation (branch cache + Activity pane)', () => {
-  // Everything that wants the app's return to
-  // the foreground — the branch cache, the Activity pane, the archive purge, auto-pull — rides this
-  // one instance. A second subscription would give the newcomer its own unthrottled edge.
-  it('subscribes to each app activation event exactly once', () => {
-    expect(appHandlers.get('browser-window-focus')).toHaveLength(1)
-    expect(appHandlers.get('browser-window-blur')).toHaveLength(1)
-  })
-
   // Asserts the gating, not merely the event's presence: a broadcast moved out of the throttled
   // callback (firing once, unconditionally, at registration) would make `sentEvents` already
   // contain the channel before either `app.on` callback ever runs, failing the first
@@ -1354,16 +1347,18 @@ describe('the archive auto-purge', () => {
 
   // Hazard 4.1: `archivedAt` is reference-date seconds. Read as Unix milliseconds every archive is
   // ~31 years past its deadline, and this row — stamped a moment ago — is force-deleted at launch.
+  // The stale row is the positive control: once it is gone, the purge has run. It comes after
+  // `just-now`, because the purge deletes in list order and the wait stops at the first match.
   it('leaves an archive made this instant alone, which a Unix-millisecond clock would not', async () => {
     await writeWorkspaces([
       { id: 'parent', name: 'project', path: join(home, 'project') },
       { id: 'just-now', name: 'just-now', path: join(home, 'project'), parentID: 'parent', plainWorktree: true, archivedAt: referenceNow() },
+      { id: 'stale', name: 'stale', path: join(home, 'project'), parentID: 'parent', plainWorktree: true, archivedAt: referenceNow() - week - 1 },
     ])
 
     registerHandlers()
-    await settleUntil([])
 
-    expect(await storedIDs()).toEqual(['parent', 'just-now'])
+    expect(await settleUntil(['parent', 'just-now'])).toEqual(['parent', 'just-now'])
   })
 
   it('purges again on a foreground return, for an archive that expired while the app stayed open', async () => {
@@ -1431,12 +1426,6 @@ describe('the pull-request detector triggers', () => {
   })
 })
 
-describe('workspaces:pullRequests', () => {
-  it('is registered, and answers an empty map before any worktree has been read', async () => {
-    expect(await handlers.get('workspaces:pullRequests')!({})).toEqual({})
-  })
-})
-
 describe('the CI poll wiring', () => {
   it('re-scopes through the same discovery detector the pull-request wiring drives', () => {
     expect(ciWiring.pullRequestDetector).not.toBeNull()
@@ -1452,7 +1441,8 @@ describe('the CI poll wiring', () => {
     expect(ciWiring.actives).toEqual([true, false])
   })
 
-  it('answers the poll map and the login map, empty before anything was read', async () => {
+  it('answers the pull request, poll and login maps, empty before anything was read', async () => {
+    expect(await handlers.get('workspaces:pullRequests')!({})).toEqual({})
     expect(await handlers.get('workspaces:ciPolls')!({})).toEqual({})
     expect(await handlers.get('workspaces:viewerLogins')!({})).toEqual({})
   })

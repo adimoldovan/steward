@@ -8,6 +8,7 @@ import { SessionManager } from '../../../src/main/sessions.ts'
 import { DISABLED, type IdleEvictionConfig } from '../../../src/shared/idleEviction.ts'
 import { sessionKey } from '../../../src/shared/session.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 const MINUTE = 60_000
 
@@ -61,28 +62,7 @@ const clock: SweepClock = {
 }
 
 function workspace(id: string): Workspace {
-  return {
-    id,
-    name: id,
-    path: temp,
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-  }
+  return makeWorkspace({ id, path: temp })
 }
 
 function enabled(foregroundIdleMinutes: number, outputQuietMinutes: number): IdleEvictionConfig {
@@ -284,13 +264,12 @@ describe('load', () => {
 })
 
 describe('the timer', () => {
-  it('exists only while the policy is enabled, and sweeps every 30 seconds', () => {
+  it('exists only while the policy is enabled, and sweeps on the sweep interval', () => {
     sweep.setConfig(DISABLED)
     expect(liveTimers()).toEqual([])
 
     sweep.setConfig(enabled(0, 0))
     expect(liveTimers().map((timer) => timer.ms)).toEqual([IDLE_SWEEP_INTERVAL_MS])
-    expect(IDLE_SWEEP_INTERVAL_MS).toBe(30_000)
 
     open('a')
     liveTimers()[0]?.run()

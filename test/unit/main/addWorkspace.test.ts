@@ -7,34 +7,14 @@ import { addWorkspace } from '../../../src/main/addWorkspace.ts'
 import { parseConfig } from '../../../src/shared/configFile.ts'
 import type { MessageBoxOptions } from 'electron'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 let home: string
 let configDir: string
 let originalHome: string | undefined
 
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    name: overrides.id,
-    path: '~/code/steward',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ path: '~/code/steward', ...overrides })
 }
 
 async function seed(workspaces: Workspace[]): Promise<void> {

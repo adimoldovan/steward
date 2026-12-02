@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { HOVER_SHEET_DELAY_MS } from '../../src/renderer/worktreeHoverSheet.ts'
 import { launchApp } from './launchApp.ts'
 
 /**
@@ -21,18 +22,29 @@ test('a worktree row shows its details after a long hover, and takes them away a
     const sheet = handle.window.getByRole('tooltip', { includeHidden: true })
     const fixNav = handle.window.locator('[data-kind="worktree"]').filter({ hasText: 'wt-fix-nav' })
 
-    // Nothing at all while the pointer is merely passing: the whole point of the wait. The waits
-    // are real, not a `toHaveCount(0)` that would resolve on its first poll and pass against any
-    // delay at all.
-    await fixNav.hover()
-    await handle.window.waitForTimeout(600)
-    await expect(sheet).toHaveCount(0)
+    // Nothing at all while the pointer is merely passing: the whole point of the wait. The pointer
+    // rests on one row for less than the one-second delay, then moves on, and the next row's card is
+    // timed from that move — so a delay that did not restart, or no delay at all, shows it too early.
     await handle.window.locator('[data-kind="worktree"]').filter({ hasText: 'redesign' }).hover()
     await handle.window.waitForTimeout(600)
     await expect(sheet).toHaveCount(0)
-
+    // Timed in the renderer: from the event that arms the wait to the card's insertion, free of
+    // `hover()` and of the poll's backoff.
+    await fixNav.evaluate((row) => {
+      const timing = { entered: 0, shown: 0 }
+      Object.assign(window, { hoverTiming: timing })
+      row.addEventListener('mouseover', (event) => (timing.entered ||= event.timeStamp), { capture: true })
+      new MutationObserver((_, observer) => {
+        if (timing.entered === 0 || document.querySelector('[role="tooltip"]') === null) return
+        timing.shown = performance.now()
+        observer.disconnect()
+      }).observe(document.body, { childList: true, subtree: true })
+    })
     await fixNav.hover()
     await expect(sheet).toHaveCount(1, { timeout: 10_000 })
+    const timing = await handle.window.evaluate(() => (window as unknown as { hoverTiming: { entered: number; shown: number } }).hoverTiming)
+    expect(timing.entered, 'the row saw no mouseover').toBeGreaterThan(0)
+    expect(timing.shown - timing.entered, 'the card came before the one-second delay').toBeGreaterThanOrEqual(HOVER_SHEET_DELAY_MS)
     // The workspace's own name — `fix-nav` — not the row's label, which is the folder `wt-fix-nav`
     // while this fixture worktree has no branch.
     await expect(sheet.getByRole('heading')).toHaveText('fix-nav')
@@ -52,7 +64,8 @@ test('a worktree row shows its details after a long hover, and takes them away a
     expect(box.y + box.height).toBeLessThanOrEqual(size.height + 1)
 
     // The pointer crosses from the row onto the card, and the card stays for as long as it rests
-    // there — long past the grace period — so its text can be selected.
+    // there — long past the 300 ms grace period — so its text can be selected. The rest is the
+    // gesture itself: nothing marks a card that did not close.
     await handle.window.mouse.move(box.x + box.width / 2, box.y + 12, { steps: 5 })
     await handle.window.waitForTimeout(1000)
     await expect(sheet).toHaveCount(1)

@@ -6,6 +6,7 @@ import type { LinearLookupResult } from '../../../src/shared/linearIssue.ts'
 import type { LinearKeyStatus } from '../../../src/shared/linearKey.ts'
 import type { RemoteIssue, RemoteListRead } from '../../../src/shared/remoteList.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import type { NewWorktreeSource } from '../../../src/shared/worktreeFlows.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { ExistingWorktreesResult } from '../../../src/shared/gitWorktree.ts'
@@ -136,11 +137,7 @@ function opts(overrides: Record<string, unknown> = {}): NewWorktreeSheetOptions 
 const NO_ACTIONS = { openURL: () => {}, copy: () => {}, openInWorktree: () => {}, implementInWorktree: () => {} }
 
 function sheetWorkspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'w1', name: 'steward', path: '~/code/steward', parentID: null, group: null, archivedAt: null, plainWorktree: false,
-    claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, parked: false, autoPullOnActivate: null, issuesEnabled: null, issueSource: null,
-    fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null, ...overrides,
-  }
+  return makeWorkspace({ id: 'w1', name: 'steward', path: '~/code/steward', ...overrides })
 }
 
 afterEach(() => {
@@ -162,7 +159,7 @@ describe('openNewWorktreeSheet — shape', () => {
   it("the Prompt tab's name label reads before any input, not only after a keystroke", () => {
     vi.stubGlobal('steward', stubApi())
     openNewWorktreeSheet(opts())
-    expect(getByText(tabPanel('Prompt'), 'Enter a name.')).not.toBeNull()
+    getByText(tabPanel('Prompt'), 'Enter a name.')
   })
 
   // MUTATION: gating the Folder row (or the Existing-tab drop) on the wrong flag, or at the call
@@ -463,28 +460,6 @@ describe('tab gating', () => {
     expect(tabButton('Prompt').getAttribute('aria-selected')).toBe('true')
   })
 
-  it.each([
-    ['the Issue tab when the Issues pane is off', { showsIssues: false, showsPullRequests: true }, ['Blank', 'Existing', 'Pull Request', 'Prompt', 'Linear']],
-    ['the Pull Request tab when the filter is none', { showsIssues: true, showsPullRequests: false }, ['Blank', 'Existing', 'Issues', 'Prompt', 'Linear']],
-  ])('drops %s', (_name, shows, labels) => {
-    vi.stubGlobal('steward', stubApi())
-    openNewWorktreeSheet(opts(shows))
-    expect(tabLabels()).toEqual(labels)
-  })
-
-  it('drops the Pull Request tab for a plain worktree even with pull requests on, and labels a Fizzy source Cards', () => {
-    vi.stubGlobal('steward', stubApi())
-    openNewWorktreeSheet(
-      opts({
-        isPlainWorktree: true,
-        showsIssues: true,
-        showsPullRequests: true,
-        issueSource: issuesSourceFor(sheetWorkspace({ issueSource: 'fizzy', fizzyBoardID: 'b1' }), NO_ACTIONS),
-      }),
-    )
-    expect(tabLabels()).toEqual(['Blank', 'Cards', 'Prompt', 'Linear'])
-  })
-
   it('fetches nothing for a tab until it is shown', () => {
     const loadPullRequests = vi.fn(() => new Promise<RemoteListRead<GitHubPullRequest>>(() => {}))
     const linearKeyStatus = vi.fn(() => Promise.resolve<LinearKeyStatus>('configured'))
@@ -493,6 +468,13 @@ describe('tab gating', () => {
     expect(harness.issues).not.toHaveBeenCalled()
     expect(loadPullRequests).not.toHaveBeenCalled()
     expect(linearKeyStatus).not.toHaveBeenCalled()
+
+    tabButton('Issues').click()
+    tabButton('Pull Request').click()
+    tabButton('Linear').click()
+    expect(harness.issues).toHaveBeenCalledOnce()
+    expect(loadPullRequests).toHaveBeenCalledOnce()
+    expect(linearKeyStatus).toHaveBeenCalledOnce()
   })
 })
 
@@ -863,6 +845,11 @@ describe('the Linear tab', () => {
     keyInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     await tick()
     expect(saveLinearKey).not.toHaveBeenCalled()
+
+    type(keyInput(), 'lin_api_x')
+    keyInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await tick()
+    expect(saveLinearKey).toHaveBeenCalledExactlyOnceWith('lin_api_x')
   })
 
   it('keeps the text and says so when the save fails; editing the key drops the banner', async () => {

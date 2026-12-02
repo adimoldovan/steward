@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { expectPaneText, expectPaneTextUnwrapped, expectPaneVisible, focusPane, launchApp, terminalPanes, openedExternally, pane, paneText, runInPane, stubOpenExternal, tokenColor, UNSANDBOXED, withClipboard, workspaceRow } from './launchApp.ts'
+import { expectPaneText, expectPaneTextUnwrapped, expectPaneVisible, focusPane, launchApp, terminalPanes, openedExternally, pane, paneText, runInPane, stubOpenExternal, UNSANDBOXED, withClipboard, workspaceRow } from './launchApp.ts'
 
 // `echo MARK''ER` prints `MARKER` while the line the shell echoes back keeps the quotes, so a
 // match on the marker is a match on the command's *output*, never on the keystrokes.
@@ -32,15 +32,8 @@ test('both panes run in the workspace directory, and a live workspace reads runn
       await expectPaneTextUnwrapped(window, 'shell', `PWD-${frontend.path}`)
     }
 
-    // Off the selection, so the running colour is the row's own rather than the selection's.
-    await workspaceRow(window, 'docs-site').click()
-    const frontendName = workspaceRow(window, 'frontend').locator('[data-state]')
-    await expect(frontendName).toHaveAttribute('data-state', 'running')
-    await expect(frontendName).toHaveCSS('color', await tokenColor(window, '--fg'))
-
-    const idleName = workspaceRow(window, 'billing-api').locator('[data-state]')
-    await expect(idleName).toHaveAttribute('data-state', 'idle')
-    await expect(idleName).toHaveCSS('color', await tokenColor(window, '--fg-muted'))
+    await expect(workspaceRow(window, 'frontend').locator('[data-state]')).toHaveAttribute('data-state', 'running')
+    await expect(workspaceRow(window, 'billing-api').locator('[data-state]')).toHaveAttribute('data-state', 'idle')
   } finally {
     await close()
   }
@@ -54,11 +47,11 @@ test('leaving a workspace and coming back replays its output and the pane still 
     await runInPane(window, 'shell', `echo ${MARKER}-ONE`)
     await expectPaneText(window, 'shell', 'MARKER-ONE')
 
-    // The other workspace's own panes, not the first one's: its stand-in has to come up before
-    // the absence below means anything.
+    // The other workspace's own shell, not the first one's: it has to have run a command of its own
+    // before the absence below means anything.
     await workspaceRow(window, 'docs-site').click()
-    await expectPaneVisible(window, 'claude')
-    await expectPaneText(window, 'claude', '/bin/cat')
+    await runInPane(window, 'shell', `echo ${MARKER}-OTHER`)
+    await expectPaneText(window, 'shell', 'MARKER-OTHER')
     expect(await paneText(window, 'shell')).not.toContain('MARKER-ONE')
 
     await workspaceRow(window, 'frontend').click()

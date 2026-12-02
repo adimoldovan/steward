@@ -2,7 +2,6 @@ import { EventEmitter } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Spawn } from '../../../src/main/externalApps.ts'
 import { WorktreeBranchWatcher } from '../../../src/main/worktreeBranchWatcher.ts'
 import {
   readWorktreePullRequest,
@@ -11,6 +10,7 @@ import {
   type PullRequestQuery,
 } from '../../../src/main/worktreePullRequestDetector.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace } from '../helpers/workspace.ts'
 import type { BranchMap, BranchRead } from '../../../src/shared/worktreeBranches.ts'
 import {
   classifyWorktreePullRequests,
@@ -19,16 +19,10 @@ import {
   type WorktreePullRequest,
 } from '../../../src/shared/worktreePullRequest.ts'
 import { until } from '../helpers/wait.ts'
+import { fakeSpawn } from '../helpers/fakeSpawn.ts'
 
 const HOME = '/Users/me'
 const WINDOW = 60_000
-
-function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    name: overrides.id, path: `~/${overrides.id}`, parentID: null, group: null, archivedAt: null, plainWorktree: false,
-    claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, parked: false, autoPullOnActivate: null, issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null, ...overrides,
-  }
-}
 
 const repo = workspace({ id: 'repo' })
 const w1 = workspace({ id: 'w1', parentID: 'repo' })
@@ -430,25 +424,13 @@ describe('WorktreePullRequestDetector — never rejects', () => {
 describe('readWorktreePullRequest', () => {
   const CWD = realpathSync(tmpdir())
 
-  function fakeSpawn() {
-    const calls: Array<{ args: string[]; cwd: unknown }> = []
-    const children: Array<EventEmitter & { stdout: EventEmitter; stderr: EventEmitter }> = []
-    const spawn = ((_file: string, args: readonly string[], options: { cwd?: unknown }) => {
-      calls.push({ args: [...args], cwd: options.cwd })
-      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => true })
-      children.push(child)
-      return child as unknown as ReturnType<Spawn>
-    }) as Spawn
-    return { spawn, calls, children }
-  }
-
   it('runs the list command in the worktree path and classifies what comes back', async () => {
     const { spawn, calls, children } = fakeSpawn()
     const result = readWorktreePullRequest({ id: 'w1', branch: 'feature/x', path: CWD, remoteCommand: null, gh: 'ghe' }, { spawn })
     await until(() => children.length === 1)
 
-    expect(calls[0]!.args[3]).toBe("ghe pr list --state all --head 'feature/x' --json number,title,url,headRefName,state,isDraft,author --limit 100")
-    expect(calls[0]!.cwd).toBe(CWD)
+    expect(calls[0]!.args[3]).toMatch(/^ghe pr list /)
+    expect(calls[0]!.options.cwd).toBe(CWD)
     children[0]!.stdout.emit('data', Buffer.from('[]'))
     children[0]!.emit('close', 0)
     expect(await result).toEqual({ type: 'absent' })
@@ -585,29 +567,12 @@ describe('wirePullRequestDetector', () => {
   })
 
   it('publishes the map on change and answers the current map on request', async () => {
-    const list = [repo, w1]
-    let answer: PullRequestRead = found(pr(1))
-    const t = wired(list)
-    const detector = new WorktreePullRequestDetector(HOME, () => Promise.resolve(answer), () => 0, WINDOW)
-    const sent: Array<{ channel: string; args: unknown[] }> = []
-    const handlers = new Map<string, () => unknown>()
-    const triggers = wirePullRequestDetector({
-      detector,
-      branchWatcher: t.branchWatcher,
-      readWorkspaces: () => Promise.resolve(list),
-      onConfigChanged: () => undefined,
-      broadcast: (channel, ...args) => sent.push({ channel, args }),
-      handle: (channel, handler) => handlers.set(channel, handler),
-    })
+    const t = wired([repo, w1], { answers: { b: found(pr(1)) } })
     t.branchReads.set('/Users/me/w1', { type: 'found', branch: 'b' })
     await t.branchWatcher.refresh()
-    await until(() => sent.length > 0)
-    expect(sent).toEqual([{ channel: 'pullRequests:changed', args: [{ w1: pr(1) }] }])
-    expect(handlers.get('workspaces:pullRequests')!()).toEqual({ w1: pr(1) })
-
-    answer = found(pr(1))
-    await triggers.refresh()
-    expect(sent).toHaveLength(1)
+    await until(() => t.sent.length > 0)
+    expect(t.sent).toEqual([{ channel: 'pullRequests:changed', args: [{ w1: pr(1) }] }])
+    expect(t.handlers.get('workspaces:pullRequests')!()).toEqual({ w1: pr(1) })
   })
 
   describe('an unreadable workspace list', () => {

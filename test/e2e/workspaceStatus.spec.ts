@@ -6,19 +6,18 @@ import { expect, test } from '@playwright/test'
 import { sessionKey } from '../../src/shared/session.ts'
 import { expectPaneText, expectPaneVisible, focusPane, launchApp, workspaceRow } from './launchApp.ts'
 
-test('a worktree shows working, blocked and done from the status reports of its claude pane', async () => {
+test('a worktree shows working, blocked and done from its claude pane, and a top-level workspace pulses its letter box or its logo', async () => {
   const root = mkdtempSync(join(tmpdir(), 'steward-status-'))
   // A worktree row shows its folder's name.
   const path = join(root, 'status-wt')
   mkdirSync(path)
+  const topPath = join(root, 'status-top')
+  mkdirSync(topPath)
+  const claudeCommand = `node '${join(dirname(fileURLToPath(import.meta.url)), 'statusProbe.cjs')}'`
   const { window, close } = await launchApp({
     extraWorkspaces: [
-      {
-        id: 'status-wt',
-        name: 'status-wt',
-        path,
-        settings: { parentID: 'alpha2', claudeCommand: `node '${join(dirname(fileURLToPath(import.meta.url)), 'statusProbe.cjs')}'` },
-      },
+      { id: 'status-wt', name: 'status-wt', path, settings: { parentID: 'alpha2', claudeCommand } },
+      { id: 'status-top', name: 'status-top', path: topPath, settings: { claudeCommand } },
     ],
   })
   try {
@@ -87,66 +86,43 @@ test('a worktree shows working, blocked and done from the status reports of its 
     await expect(name).toHaveAttribute('data-state', 'attention')
     await window.keyboard.press('x')
     await expect(name).toHaveAttribute('data-state', 'running')
-  } finally {
-    await close()
-    rmSync(root, { recursive: true, force: true })
-  }
-})
 
-test('a top-level workspace pulses its letter box or its logo while Claude works', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'steward-status-'))
-  const path = join(root, 'status-top')
-  mkdirSync(path)
-  const { window, close } = await launchApp({
-    extraWorkspaces: [
-      {
-        id: 'status-top',
-        name: 'status-top',
-        path,
-        settings: { claudeCommand: `node '${join(dirname(fileURLToPath(import.meta.url)), 'statusProbe.cjs')}'` },
-      },
-    ],
-  })
-  const pulses = (selector: string | null) =>
-    workspaceRow(window, 'status-top').evaluate((row, selector) => {
-      const target = selector === null ? row : row.querySelector(selector)
-      const animations = target?.getAnimations({ subtree: selector === null }) ?? []
-      return animations.some((animation) => (animation as CSSAnimation).animationName === 'sidebar-icon-pulse')
-    }, selector)
-  try {
-    const row = workspaceRow(window, 'status-top')
-    await row.click()
+    // A top-level workspace has no icon of its own: its letter box, the row's `::before`, pulses.
+    const top = workspaceRow(window, 'status-top')
+    const pulses = () =>
+      top.evaluate((el) =>
+        el.getAnimations({ subtree: true }).some((animation) => (animation as CSSAnimation).animationName === 'sidebar-icon-pulse'),
+      )
+    await top.click()
     await expectPaneVisible(window, 'claude')
     await expectPaneText(window, 'claude', 'STATUS-REPLY')
     await focusPane(window, 'claude')
-    expect(await pulses(null)).toBe(false)
-
+    expect(await pulses()).toBe(false)
     await window.keyboard.press('w')
-    await expect.poll(() => pulses(null)).toBe(true)
+    await expect.poll(pulses).toBe(true)
 
     // The fixture has no owner logo to load, so this puts one in the row to test the CSS rule.
-    await row.evaluate((el) => {
+    await top.evaluate((el) => {
       const logo = document.createElement('img')
       logo.className = 'sidebar-logo'
       el.prepend(logo)
     })
-    await expect.poll(() => pulses('.sidebar-logo')).toBe(true)
-    await expect(row.locator('.sidebar-logo')).toHaveCSS('outline-style', 'none')
+    const logo = top.locator('.sidebar-logo')
+    await expect(logo).toHaveCSS('animation-name', 'sidebar-icon-pulse')
+    await expect(logo).toHaveCSS('outline-style', 'none')
     await window.emulateMedia({ reducedMotion: 'reduce' })
-    await expect(row.locator('.sidebar-logo')).toHaveCSS('outline-style', 'solid')
+    await expect(logo).toHaveCSS('outline-style', 'solid')
     await window.emulateMedia({ reducedMotion: 'no-preference' })
-    await row.evaluate((el) => el.querySelector('.sidebar-logo')?.remove())
+    await top.evaluate((el) => el.querySelector('.sidebar-logo')?.remove())
 
-    await expect(row).toHaveCSS('outline-style', 'none', { pseudo: 'before' })
+    await expect(top).toHaveCSS('outline-style', 'none', { pseudo: 'before' })
     await window.emulateMedia({ reducedMotion: 'reduce' })
-    await expect.poll(() => pulses(null)).toBe(false)
-    await expect(row).toHaveCSS('outline-style', 'solid', { pseudo: 'before' })
+    await expect.poll(pulses).toBe(false)
+    await expect(top).toHaveCSS('outline-style', 'solid', { pseudo: 'before' })
 
     // Still under Reduce Motion: the mark must go when the work ends.
     await window.keyboard.press('d')
-    await expect(row).toHaveCSS('outline-style', 'none', { pseudo: 'before' })
-    await window.emulateMedia({ reducedMotion: 'no-preference' })
-    await expect.poll(() => pulses(null)).toBe(false)
+    await expect(top).toHaveCSS('outline-style', 'none', { pseudo: 'before' })
   } finally {
     await close()
     rmSync(root, { recursive: true, force: true })

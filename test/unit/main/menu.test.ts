@@ -146,18 +146,14 @@ describe('menuTemplate', () => {
     expect(send.mock.calls[0]?.[0]).toBe('menu:restart')
   })
 
-  // Cmd-W is in the File menu, not in `windowMenu` — Electron 44's `windowMenu` is Minimize, Zoom
-  // and Bring All to Front. Spelling the File menu out to make room for Save is what could lose it.
-  it('keeps the File and Window menus, so Cmd-M survives', () => {
+  // Close Window is in the File menu, not in `windowMenu` — Electron 44's `windowMenu` is Minimize,
+  // Zoom and Bring All to Front, so it must stay too, or Cmd-M goes. Close Tab takes Cmd-W, so Close
+  // Window has to move off it: two items on one accelerator would show the key twice and let the menu
+  // order, not the tab set, decide which one the press reaches.
+  it('keeps the Window menu, and gives Close Window Shift+Cmd+W, leaving Cmd+W to the tab', () => {
     const template = menuTemplate(vi.fn())
     expect(rolesOf(template)).toEqual(expect.arrayContaining(['windowMenu']))
-    expect(rolesOf(submenuOf(template, 'File'))).toContain('close')
-  })
-
-  // Close Tab takes Cmd-W, so Close Window has to move off it: two items on one accelerator would
-  // show the key twice and let the menu order, not the tab set, decide which one the press reaches.
-  it('gives Close Window Shift+Cmd+W, leaving Cmd+W to the tab', () => {
-    const file = submenuOf(menuTemplate(vi.fn()), 'File')
+    const file = submenuOf(template, 'File')
     expect(file.find((item) => item.role === 'close')?.accelerator).toBe('Shift+Cmd+W')
     expect(file.filter((item) => item.accelerator === 'Cmd+W').map((item) => item.label)).toEqual(['Close Tab'])
   })
@@ -198,13 +194,6 @@ describe('menuTemplate', () => {
     expect(send).toHaveBeenLastCalledWith('menu:toggleFileTree', undefined, true)
     invoke(wrap!, undefined, false)
     expect(send).toHaveBeenLastCalledWith('menu:toggleWordWrap', undefined, false)
-  })
-
-  it('orders the File menu so Save sits behind its own separator, above Close Tab', () => {
-    const file = submenuOf(menuTemplate(vi.fn()), 'File')
-    const labels = file.map((entry) => entry.label ?? entry.type ?? entry.role)
-
-    expect(labels.slice(0, 5)).toEqual(['Add Workspace…', 'separator', 'Save', 'separator', 'Close Tab'])
   })
 
   // Renderer commands: without the forward in `main.ts` neither would have a way to open at all.

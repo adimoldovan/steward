@@ -3,30 +3,10 @@ import { bindCommandShortcuts, isBareCommandKeydown } from '../../../src/rendere
 import { openContextMenu } from '../../../src/renderer/fileTreeMenu.ts'
 import { registerOverlay } from '../../../src/renderer/overlay.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 function workspace(commands: WorkspaceCommand[]): Workspace {
-  return {
-    id: 'ws-1',
-    name: 'steward',
-    path: '/Users/me/code/steward',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands,
-  }
+  return makeWorkspace({ id: 'ws-1', name: 'steward', path: '/Users/me/code/steward', commands })
 }
 
 function command(name: string, body: string, shortcut: string | null): WorkspaceCommand {
@@ -125,12 +105,14 @@ describe('bindCommandShortcuts', () => {
 
   it('ignores a shortcut that does not parse, silently', () => {
     resetRuns()
-    const ws = workspace([command('build', 'make build', 'not a shortcut')])
+    const ws = workspace([command('build', 'make build', 'not a shortcut'), command('test', 'make test', 'cmd+shift+t')])
     bind(() => ws)
 
     dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
-
     expect(runs).toEqual([])
+
+    dispatch(keydown({ key: 'T', code: 'KeyT', metaKey: true, shiftKey: true }))
+    expect(runs).toEqual(['test'])
   })
 
   // MUTATION: iterating in reverse, or taking the last match instead of the first, leaves this red.
@@ -148,11 +130,15 @@ describe('bindCommandShortcuts', () => {
 
   it('does nothing with no workspace selected', () => {
     resetRuns()
-    bind(() => null)
+    let selected: Workspace | null = null
+    bind(() => selected)
 
     dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
-
     expect(runs).toEqual([])
+
+    selected = workspace([command('build', 'make build', 'cmd+shift+b')])
+    dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
+    expect(runs).toEqual(['build'])
   })
 
   // MUTATION: dropping the `isOverlayOpen()` guard leaves this red — the shortcut would fire while
@@ -168,6 +154,9 @@ describe('bindCommandShortcuts', () => {
 
     expect(runs).toEqual([])
     unregister()
+
+    dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
+    expect(runs).toEqual(['build'])
   })
 
   // MUTATION: `overlayOpen()`'s old hand-maintained `OVERLAY_SELECTOR` omitted `.file-tree-menu` —
@@ -185,6 +174,9 @@ describe('bindCommandShortcuts', () => {
 
     expect(runs).toEqual([])
     closeMenu()
+
+    dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
+    expect(runs).toEqual(['build'])
   })
 
   it('runs again once the overlay closes', () => {
@@ -217,11 +209,12 @@ describe('bindCommandShortcuts', () => {
     resetRuns()
     const ws = workspace([command('build', 'make build', 'cmd+shift+b')])
     const unbind = bindCommandShortcuts(() => ws, (command) => runs.push(command.name))
-    unbind()
-
     dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
+    expect(runs).toEqual(['build'])
 
-    expect(runs).toEqual([])
+    unbind()
+    dispatch(keydown({ key: 'B', code: 'KeyB', metaKey: true, shiftKey: true }))
+    expect(runs).toEqual(['build'])
   })
 })
 

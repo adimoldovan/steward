@@ -20,6 +20,7 @@ function flushWrites(pane: TerminalPaneView): Promise<void> {
 describe('TerminalPaneView', () => {
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
@@ -146,6 +147,21 @@ describe('TerminalPaneView', () => {
       },
     })
     const rowsSent = (): number[] => resize.mock.calls.map((call) => call[2] as number)
+    let resized = (): void => {}
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resized = callback
+        }
+        observe(): void {}
+        disconnect(): void {}
+      },
+    )
+    const fitNow = (): void => {
+      resized()
+      vi.advanceTimersToNextFrame()
+    }
 
     const pane = new TerminalPaneView(key)
     vi.spyOn(pane.el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 100, 100))
@@ -154,11 +170,11 @@ describe('TerminalPaneView', () => {
     await pane.start()
     expect(rowsSent()).toEqual(beforeTimer)
     termOf(pane).resize(80, 30)
-    ;(pane as unknown as { fitNow: () => void }).fitNow()
+    fitNow()
     expect(rowsSent()).toEqual(duringShrink)
     vi.advanceTimersByTime(1000)
     expect(rowsSent()).toEqual(afterTimer)
-    ;(pane as unknown as { fitNow: () => void }).fitNow()
+    fitNow()
     expect(rowsSent()).toEqual(afterRefit)
     pane.dispose()
   })

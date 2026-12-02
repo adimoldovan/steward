@@ -218,7 +218,7 @@ describe('Linear key isolation', () => {
     const sources = await shippedSources()
     const offences = [...sources].flatMap(([module, text]) => storeImportOffences(module, text, sources))
     expect(offences).toEqual([])
-    expect(sources.get(LOOKUP)).toMatch(/import \{ readLinearKey \} from '\.\/linearKeyStore\.ts'/)
+    expect(sources.get(LOOKUP)).toMatch(/import \{[^}]*\breadLinearKey\b[^}]*\} from '\.\/linearKeyStore\.ts'/)
   })
 
   it('follows imports of every form, and resolves the closure through a helper', () => {

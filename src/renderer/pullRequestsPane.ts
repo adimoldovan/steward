@@ -1,7 +1,7 @@
 import { copyToClipboard } from './clipboard.ts'
 import { h, type View } from './dom.ts'
 import type { PullRequestMapSource } from './pullRequestMaps.ts'
-import { RemoteListPaneView, remoteListRow, type RemoteListCache, type RemoteListSource } from './remoteListPane.ts'
+import { RemoteListPaneView, cappedCountLabel, remoteListRow, type RemoteListCache, type RemoteListSource } from './remoteListPane.ts'
 import { PR_LIST_LIMIT, type GitHubPullRequest, type PullRequestFilter } from '../shared/githubPullRequest.ts'
 import { resolvedGhCommand, resolvedPullRequestsFilter, type Workspace } from '../shared/workspace.ts'
 import type { WorktreePullRequest } from '../shared/worktreeFlows.ts'
@@ -27,11 +27,6 @@ interface PullRequestsSourceArgs {
   readonly actions: PullRequestRowActions
   /** The URLs of the pull requests a live worktree already has: those rows grey out and sink to the end. */
   readonly worktreeURLs?: ReadonlySet<string>
-}
-
-/** `GitHubPullRequestsView.countLabel`: `100+` once the list holds the fetch limit. */
-export function pullRequestCountLabel(count: number): string {
-  return count >= PR_LIST_LIMIT ? `${PR_LIST_LIMIT}+` : String(count)
 }
 
 /** `pr-<n>`: fixed, so opening the same pull request twice names the same worktree. */
@@ -82,7 +77,7 @@ export function githubPullRequestsSource(args: PullRequestsSourceArgs): RemoteLi
             : "You're not involved in any open pull requests on this repository.",
       },
       unconfiguredState: null,
-      countLabel: pullRequestCountLabel,
+      countLabel: cappedCountLabel(PR_LIST_LIMIT),
     },
     fetch: () => api.pullRequests(args.workspaceID),
     browseURL: () => api.pullRequestsBrowseURL(args.workspaceID),

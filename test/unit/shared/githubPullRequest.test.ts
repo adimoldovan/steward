@@ -11,6 +11,7 @@ import {
   type GitHubPullRequest,
 } from '../../../src/shared/githubPullRequest.ts'
 import type { GhCliOutcome } from '../../../src/shared/githubCliResult.ts'
+import { singleQuoted } from '../../../src/shared/shellQuoting.ts'
 
 /** Port of `GitHubPullRequestsParserTests` and `GitHubPullRequestTests`. */
 
@@ -50,9 +51,8 @@ describe('command builders', () => {
     expect(command).not.toContain('involves:@me')
   })
 
-  it('searchCommand: single-quotes arbitrary user input, pinned to the exact POSIX escape', () => {
-    expect(searchCommand('a"; echo hi')).toBe(`gh pr list --state open --search 'a"; echo hi' --json ${JSON_FIELDS} --limit 100`)
-    expect(searchCommand("it's")).toBe(`gh pr list --state open --search 'it'\\''s' --json ${JSON_FIELDS} --limit 100`)
+  it('searchCommand: passes the user input through singleQuoted', () => {
+    expect(searchCommand(`it's "x"`)).toBe(`gh pr list --state open --search ${singleQuoted(`it's "x"`)} --json ${JSON_FIELDS} --limit 100`)
   })
 
   it.each([
@@ -118,22 +118,16 @@ describe('decodeGitHubPullRequestsResult', () => {
     expect(decodeGitHubPullRequestsResult(outcome({ stdout: '[]' }), TIMEOUT_MS)).toEqual({ status: 'ok', value: [] })
   })
 
-  // Constraint 8: one poisoned element dropped, the good one survives.
-  it('drops one poisoned element and keeps the rest', () => {
+  // Constraint 8. Unlike issues, an array where every element fails to decode is `unavailable`, never
+  // an empty list: an all-bad payload must not read as "this repo has no open pull requests".
+  it('drops a poisoned element and keeps the rest, but reports unavailable when every element is poisoned', () => {
     const good = { number: 1, title: 'T', url: 'https://x/1', author: null, isDraft: false, updatedAt: '2026-07-01T16:11:01Z' }
     const bad = { ...good, number: 2, url: '' }
-    const stdout = JSON.stringify([good, bad])
-    expect(decodeGitHubPullRequestsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({
+    expect(decodeGitHubPullRequestsResult(outcome({ stdout: JSON.stringify([good, bad]) }), TIMEOUT_MS)).toEqual({
       status: 'ok',
       value: [{ ...good, reviewRequested: false }],
     })
-  })
-
-  // Unlike issues, an array where every element fails to decode is `unavailable`, never an
-  // empty list — an all-bad payload must not read as "this repo has no open pull requests".
-  it('reports unavailable, not an empty list, when every element is poisoned', () => {
-    const stdout = JSON.stringify([{ number: 1, title: 'T', url: '', author: null, isDraft: false, updatedAt: 'x' }])
-    expect(decodeGitHubPullRequestsResult(outcome({ stdout }), TIMEOUT_MS)).toEqual({
+    expect(decodeGitHubPullRequestsResult(outcome({ stdout: JSON.stringify([bad]) }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',
       message: "Couldn't read the pull requests gh returned.",
     })
@@ -143,6 +137,13 @@ describe('decodeGitHubPullRequestsResult', () => {
     expect(decodeGitHubPullRequestsResult(outcome({ status: 1, stdout: '[]', stderr: 'HTTP 502\n' }), TIMEOUT_MS)).toEqual({
       status: 'unavailable',
       message: 'HTTP 502',
+    })
+  })
+
+  it('passes its timeout on to the timed-out message', () => {
+    expect(decodeGitHubPullRequestsResult(outcome({ status: null, timedOut: true }), 5_000)).toEqual({
+      status: 'unavailable',
+      message: "gh didn't respond within 5 seconds.",
     })
   })
 

@@ -6,7 +6,7 @@ import { expectPaneText, launchApp, pane, paneText, runInPane, terminalPanes, wo
 // proves the bar's click path; `billing-api` (beta1) carries the shortcut-bound fixture commands,
 // so it is what proves the keyboard path and the ⇧⌘K palette-collision check.
 
-test('a command tab runs its command in its own pane, shows its status, and zsh shows the shell again', async () => {
+test('a command tab runs its command in its own pane, zsh shows the shell again, and Cmd+K runs a command by name', async () => {
   const { window, close } = await launchApp()
 
   try {
@@ -31,6 +31,33 @@ test('a command tab runs its command in its own pane, shows its status, and zsh 
     await runInPane(window, 'shell', "echo SHELL''-BACK")
     await expectPaneText(window, 'shell', 'SHELL-BACK')
     expect(await paneText(window, 'shell')).not.toContain('PALETTE-MARKER')
+
+    await window.keyboard.press('Meta+K')
+    const palette = window.getByRole('dialog', { name: 'Command Palette' })
+    await expect(palette).toBeVisible()
+    await expect(palette.getByRole('option')).toHaveCount(1)
+    await expect(palette.getByRole('option')).toHaveAccessibleName('Print Marker')
+    const field = palette.getByLabel('Search commands & files')
+    await field.fill('nomatch-xyz')
+    await expect(palette.getByText('No matching commands or files.', { exact: true })).toBeVisible()
+    await field.fill('Print')
+    await expect(palette.getByRole('option')).toHaveCount(1)
+    await field.press('Enter')
+    await expect(palette).toBeHidden()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(pane(window, 'shell')).toBeHidden()
+
+    // Cmd+K opens again, and a second press closes it without activating anything.
+    await window.keyboard.press('Meta+K')
+    await expect(palette).toBeVisible()
+    await window.keyboard.press('Meta+K')
+    await expect(palette).toBeHidden()
+
+    // Escape closes it too.
+    await window.keyboard.press('Meta+K')
+    await expect(palette).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(palette).toBeHidden()
   } finally {
     await close()
   }

@@ -3,6 +3,7 @@ import { AutoPullCoordinator } from '../../../src/main/autoPull.ts'
 import type { AutoPullStatusMap } from '../../../src/shared/autoPull.ts'
 import type { GitNetworkOutcome } from '../../../src/shared/gitNetwork.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 /**
  * `autoPull.ts`'s policy, with the pull, the workspace lookup, the git-repository predicate and the
@@ -13,29 +14,7 @@ import type { Workspace } from '../../../src/shared/workspace.ts'
 const INTERVAL = 60_000
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'w1',
-    name: 'steward',
-    path: '~/code/steward',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'w1', name: 'steward', path: '~/code/steward', ...overrides })
 }
 
 function tick(): Promise<void> {
@@ -50,9 +29,8 @@ interface Harness {
   readonly pushes: AutoPullStatusMap[]
   /** The git-repository predicate's answer, mutable so a test can make a folder become a repo. */
   readonly repoIDs: string[]
-  /** Call counts on the two config-reading deps, so a test can prove the throttle pre-check skips them. */
+  /** Calls to the workspace lookup, so a test can prove the throttle pre-check skips the config read. */
   workspaceCalls: number
-  gitRepoIDsCalls: number
   nudges: number
   now: number
   /** The outcome an unheld pull resolves with. */
@@ -74,7 +52,6 @@ function harness(
     repoIDs: repoIDs,
     pushes: [],
     workspaceCalls: 0,
-    gitRepoIDsCalls: 0,
     nudges: 0,
     now: 0,
     outcome: { ok: true },
@@ -92,10 +69,7 @@ function harness(
         state.workspaceCalls += 1
         return Promise.resolve(workspaces.find((candidate) => candidate.id === id) ?? null)
       },
-      gitRepoIDs: () => {
-        state.gitRepoIDsCalls += 1
-        return Promise.resolve([...repoIDs])
-      },
+      gitRepoIDs: () => Promise.resolve([...repoIDs]),
       pull: (repo) => {
         state.pulls.push(repo)
         if (!state.hold) return Promise.resolve(state.outcome)
@@ -181,30 +155,28 @@ describe('eligibility', () => {
 })
 
 describe('throttle pre-check', () => {
-  it('skips the config read entirely on an activation still inside the throttle interval', async () => {
+  it('skips the config read and the pull on an activation still inside the throttle interval', async () => {
     const h = harness()
     await h.coordinator.activate('w1')
     expect(h.workspaceCalls).toBe(1)
-    expect(h.gitRepoIDsCalls).toBe(1)
+    expect(h.pulls).toHaveLength(1)
 
     h.now = INTERVAL - 1
     await h.coordinator.activate('w1')
 
     expect(h.workspaceCalls).toBe(1)
-    expect(h.gitRepoIDsCalls).toBe(1)
     expect(h.pulls).toHaveLength(1)
   })
 
-  it('reads the config again once the throttle interval has passed', async () => {
+  it('reads the config and pulls again once the throttle interval has passed', async () => {
     const h = harness()
     await h.coordinator.activate('w1')
-    expect(h.workspaceCalls).toBe(1)
+    expect(h.pulls).toHaveLength(1)
 
     h.now = INTERVAL
     await h.coordinator.activate('w1')
 
     expect(h.workspaceCalls).toBe(2)
-    expect(h.gitRepoIDsCalls).toBe(2)
     expect(h.pulls).toHaveLength(2)
   })
 })

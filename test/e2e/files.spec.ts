@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { clickMenuItem, launchApp, narrowViewerToMinimum, workspaceRow, type FixtureWorkspace } from './launchApp.ts'
 
@@ -256,22 +256,24 @@ test('⌘F opens the find widget, and ⌥⌘F replaces every match', async () =>
   const { window, workspaces, close } = await launchApp()
   const workspace = fixtureWorkspace(workspaces)
   const path = seed(workspace, { 'find.txt': 'old one\nold two\nkeep' })('find.txt')
-  const widget = window.locator('.editor-pane .find-widget')
+  // Monaco hides the widget from the accessibility tree while it is closed.
+  const find = window.locator('.editor-pane').getByRole('textbox', { name: 'Find', exact: true })
+  const replace = window.locator('.editor-pane').getByRole('textbox', { name: 'Replace', exact: true })
 
   try {
     await openFile(window, path)
 
     await viewLines(window).first().click()
     await window.keyboard.press('ControlOrMeta+F')
-    await expect(widget).toHaveClass(/\bvisible\b/)
+    await expect(find).toBeFocused()
     await window.keyboard.press('Escape')
-    await expect(widget).not.toHaveClass(/\bvisible\b/)
+    await expect(find).toBeHidden()
 
     await viewLines(window).first().click()
     await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+F' : 'Control+H')
-    await expect(widget).toHaveClass(/\bvisible\b/)
+    await expect(find).toBeFocused()
     await window.keyboard.type('old')
-    await widget.locator('.replace-part .input').click()
+    await replace.click()
     await window.keyboard.type('new')
     await window.keyboard.press('ControlOrMeta+Alt+Enter')
 
@@ -284,88 +286,7 @@ test('⌘F opens the find widget, and ⌥⌘F replaces every match', async () =>
   }
 })
 
-/**
- * The preview slot. A single click occupies it, a double click pins, and the next single click
- * replaces the preview *in place* rather than appending a third tab.
- */
-test('a click previews, a double click pins, and the preview slot is reused in place', async () => {
-  const { window, workspaces, close } = await launchApp()
-  const workspace = fixtureWorkspace(workspaces)
-  const file = seed(workspace, {
-    'alpha.txt': 'alpha',
-    'beta.txt': 'beta',
-    'gamma.txt': 'gamma',
-    'delta.txt': 'delta',
-  })
-  const openTabs = tabs(window)
-  const openPaths = async (): Promise<readonly string[]> =>
-    await openTabs.evaluateAll((elements) => elements.map((element) => element.getAttribute('data-path') ?? ''))
-
-  try {
-    await workspaceRow(window, WORKSPACE.name).click()
-
-    await treeRow(window, file('alpha.txt')).click()
-    await expect(openTabs).toHaveCount(1)
-    expect(await openPaths()).toEqual([file('alpha.txt')])
-    await expect(openTabs.first()).toHaveClass(/tab--preview/)
-
-    // Double click: the same open-then-promote sequence the tree's rows fire, so the file lands in
-    // the preview slot and is pinned in place.
-    await treeRow(window, file('beta.txt')).dblclick()
-    await expect(openTabs).toHaveCount(1)
-    expect(await openPaths()).toEqual([file('beta.txt')])
-    await expect(openTabs.first(), 'the double-clicked tab is still a preview').not.toHaveClass(/tab--preview/)
-
-    // With no preview slot left, a click has to open one — this is the append case, and it is what
-    // makes the replacement below mean something.
-    await treeRow(window, file('gamma.txt')).click()
-    await expect(openTabs).toHaveCount(2)
-    expect(await openPaths()).toEqual([file('beta.txt'), file('gamma.txt')])
-
-    await treeRow(window, file('delta.txt')).click()
-    await expect(openTabs, 'the preview was appended instead of reused').toHaveCount(2)
-    // In place: delta took gamma's index, and did not go to the end behind the pinned tab.
-    expect(await openPaths()).toEqual([file('beta.txt'), file('delta.txt')])
-    await expect(openTabs.nth(1)).toHaveClass(/tab--preview/)
-    await expect(openTabs.nth(0), 'the pinned tab lost its pin').not.toHaveClass(/tab--preview/)
-  } finally {
-    await close()
-  }
-})
-
-test('Reveal in File Browser shows a hidden tree, opens the folders above the file and selects it', async () => {
-  const { app, window, workspaces, close } = await launchApp()
-  const workspace = fixtureWorkspace(workspaces)
-  const outer = join(workspace.path, 'outer')
-  const inner = join(outer, 'inner')
-  mkdirSync(inner, { recursive: true })
-  const leaf = seed(workspace, { 'outer/inner/leaf.txt': 'leaf' })('outer/inner/leaf.txt')
-  const twisty = (path: string): Locator => fileRow(window, path).locator('[data-twisty="toggle"]')
-
-  try {
-    await workspaceRow(window, WORKSPACE.name).click()
-    await twisty(outer).click()
-    await twisty(inner).click()
-    await treeRow(window, leaf).click()
-    await expect(tabs(window)).toHaveCount(1)
-    await twisty(outer).click()
-    await expect(treeRow(window, leaf)).toHaveCount(0)
-    expect(await clickMenuItem(app, ['View', 'Show File Tree']), 'the menu item did not untick').toBe(false)
-    await expect(window.locator('[role="tree"]')).toHaveCount(0)
-
-    await tabs(window).click({ button: 'right' })
-    await window.getByRole('menuitem', { name: 'Reveal in File Browser' }).click()
-
-    await expect(fileRow(window, leaf)).toHaveAttribute('aria-selected', 'true')
-    await expect(window.locator('[role="treeitem"][aria-selected="true"]')).toHaveCount(1)
-    const checked = await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('view-show-file-tree')?.checked)
-    expect(checked, 'the View menu still says the tree is hidden').toBe(true)
-  } finally {
-    await close()
-  }
-})
-
-test('an edit raises the dirty dot, and ⌘S clears it and writes the bytes', async () => {
+test('an edit raises the dirty dot, and File ▸ Save clears it and writes the bytes', async () => {
   const { app, window, workspaces, close } = await launchApp()
   const workspace = fixtureWorkspace(workspaces)
   const path = seed(workspace, { 'edit.txt': 'original' })('edit.txt')
@@ -380,7 +301,7 @@ test('an edit raises the dirty dot, and ⌘S clears it and writes the bytes', as
     await window.keyboard.press('End')
     await window.keyboard.type('-EDITED')
     await expect(dot, 'no dirty dot after an edit').toHaveCount(1)
-    expect(readFileSync(path, 'utf8'), 'the edit reached the disk before ⌘S').toBe('original')
+    expect(readFileSync(path, 'utf8'), 'the edit reached the disk before the save').toBe('original')
 
     await clickMenuItem(app, ['File', 'Save'])
     await expect(dot, 'the dirty dot survived the save').toHaveCount(0)

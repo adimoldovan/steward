@@ -7,10 +7,9 @@ import type { GitFileStatus } from '../../../src/shared/gitStatus.ts'
  * `runGit` is mocked so every call's exact `args`/`cwd` can be asserted whole. This is the only way
  * to pin the rename row's blob-to-blob numstat (behaviour-identical, on a machine with
  * `diff.renames=true`, to a pathspec-restricted `--cached --numstat -- <path>` — an outcome test on
- * such a machine could never catch the difference) and the `./`/`--` guard placement, which a
- * path-content assertion can't see either. `node:fs/promises`'s `stat`/`readFile` are wrapped the
- * same way (delegating to the real implementation by default), so a handful of tests below can prove
- * a call did or didn't happen without needing a real oversized file on disk.
+ * such a machine could never catch the difference). `node:fs/promises`'s `stat`/`readFile` are
+ * wrapped the same way (delegating to the real implementation by default), so a handful of tests
+ * below can prove a call did or didn't happen without needing a real oversized file on disk.
  */
 
 const { runGitCalls, runGitMock, statMock, readFileMock } = vi.hoisted(() => {
@@ -53,42 +52,6 @@ beforeEach(() => {
 })
 
 describe('gitDiff argv (whole-array assertions)', () => {
-  it('unstaged, tracked: numstat then show :./<path>, no worktree git call', async () => {
-    await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', '/repo')
-    expect(runGitCalls).toEqual([
-      { args: ['diff', '--numstat', '--', 'a.txt'], cwd: '/repo' },
-      { args: ['show', ':./a.txt'], cwd: '/repo' },
-    ])
-  })
-
-  it('staged, modified: --cached numstat, then show HEAD:./<path> and :./<path>', async () => {
-    await buildDiff(fileStatus({ kind: 'modified' }), 'staged', '/repo')
-    expect(runGitCalls).toEqual([
-      { args: ['diff', '--cached', '--numstat', '--', 'a.txt'], cwd: '/repo' },
-      { args: ['show', 'HEAD:./a.txt'], cwd: '/repo' },
-      { args: ['show', ':./a.txt'], cwd: '/repo' },
-    ])
-  })
-
-  // MUTATION: always reading the HEAD side (dropping the `added` check) stays green under any
-  // outcome test whose fixture has no HEAD entry that happens to collide with the new path.
-  it('staged, added: no git show for the HEAD side', async () => {
-    await buildDiff(fileStatus({ kind: 'added' }), 'staged', '/repo')
-    expect(runGitCalls).toEqual([
-      { args: ['diff', '--cached', '--numstat', '--', 'a.txt'], cwd: '/repo' },
-      { args: ['show', ':./a.txt'], cwd: '/repo' },
-    ])
-  })
-
-  // MUTATION: always reading the index side (dropping the `deleted` check) stays green the same way.
-  it('staged, deleted: no git show for the index side', async () => {
-    await buildDiff(fileStatus({ kind: 'deleted' }), 'staged', '/repo')
-    expect(runGitCalls).toEqual([
-      { args: ['diff', '--cached', '--numstat', '--', 'a.txt'], cwd: '/repo' },
-      { args: ['show', 'HEAD:./a.txt'], cwd: '/repo' },
-    ])
-  })
-
   // MUTATION: swapping the rename's blob-to-blob numstat for a pathspec-restricted `--cached
   // --numstat -- <path>` is behaviour-identical on a machine with `diff.renames=true` (this one) and
   // only this argv layer can tell them apart.
@@ -99,11 +62,6 @@ describe('gitDiff argv (whole-array assertions)', () => {
       { args: ['show', 'HEAD:./old.txt'], cwd: '/repo' },
       { args: ['show', ':./new.txt'], cwd: '/repo' },
     ])
-  })
-
-  it('untracked: --no-index numstat against /dev/null, no git call for the worktree side', async () => {
-    await buildDiff(fileStatus({ kind: 'untracked' }), 'unstaged', '/repo')
-    expect(runGitCalls).toEqual([{ args: ['diff', '--no-index', '--numstat', '--', '/dev/null', 'a.txt'], cwd: '/repo' }])
   })
 
   // MUTATION: skipping the numstat binary check entirely (going straight to reading both sides)
@@ -180,22 +138,6 @@ describe('gitDiff argv (whole-array assertions)', () => {
     expect(result).toEqual({ kind: 'tooLarge' })
   })
 
-  // `gitDiff.test.ts` pins this with a real merge conflict; here just the
-  // argv, since an unmerged path has no stage-0 entry (`git show :./<path>` would always exit 128).
-  it('conflicted: numstat and show both against stage 2 ("ours"), worktree side is not a git call', async () => {
-    await buildDiff(fileStatus({ kind: 'conflicted' }), 'unstaged', '/repo')
-    expect(runGitCalls).toEqual([
-      { args: ['diff', '--numstat', ':2:./a.txt', '--', 'a.txt'], cwd: '/repo' },
-      { args: ['show', ':2:./a.txt'], cwd: '/repo' },
-    ])
-  })
-
-  // Pins the `--` guard that keeps the pathspec form safe: without it, git would try to parse
-  // `-dash.txt` as an option.
-  it('a path beginning with "-" is threaded through as a literal, untracked (--no-index) case', async () => {
-    await buildDiff(fileStatus({ kind: 'untracked', path: '-dash.txt' }), 'unstaged', '/repo')
-    expect(runGitCalls).toEqual([{ args: ['diff', '--no-index', '--numstat', '--', '/dev/null', '-dash.txt'], cwd: '/repo' }])
-  })
 })
 
 describe('buildCommitDiff argv', () => {

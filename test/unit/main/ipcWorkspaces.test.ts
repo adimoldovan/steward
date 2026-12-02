@@ -2,7 +2,6 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { toReferenceDate } from '../../../src/shared/configFile.ts'
 import type { MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
 
@@ -187,7 +186,7 @@ describe('workspaces:mutate', () => {
     expect(outcome.outcome).toBe('failed')
   })
 
-  it('stores archivedAt as a reference-date number, matching toReferenceDate exactly', async () => {
+  it('stores archivedAt as seconds since 2001-01-01 UTC', async () => {
     await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: '/a' }])
     const fixedMillis = Date.parse('2024-06-01T12:00:00.000Z')
     vi.spyOn(Date, 'now').mockReturnValue(fixedMillis)
@@ -196,7 +195,7 @@ describe('workspaces:mutate', () => {
 
     expect(outcome).toEqual({ outcome: 'written' })
     const onDisk = JSON.parse(await readWorkspacesFile()) as { workspaces: Array<{ archivedAt: number }> }
-    expect(onDisk.workspaces[0]?.archivedAt).toBe(toReferenceDate(fixedMillis))
+    expect(onDisk.workspaces[0]?.archivedAt).toBe(738936000)
   })
 })
 
@@ -451,21 +450,6 @@ describe('config:changed broadcast', () => {
     await mutate({ op: 'rename', id: 'b', name: 'B2' })
 
     expect(open.webContents.send).toHaveBeenCalledTimes(2)
-  })
-
-  // The broadcast belongs to the writer, not to the mutate handler — a broadcast wired at a
-  // call site leaves every future writer silently stale. Every writer now reaches the file through
-  // the mutate handler, so no runtime case can tell the two placements apart; this reads the source
-  // instead, and reddens the moment the notification moves out to a caller.
-  it('notifies from the writer itself, not from a call site', async () => {
-    const source = await readFile(join(import.meta.dirname, '..', '..', '..', 'src', 'main', 'configStore.ts'), 'utf8')
-    const writer = source.slice(source.indexOf('async function atomicWriteWorkspacesFile('))
-    const body = writer.slice(0, writer.indexOf('\n}\n'))
-    // A statement of its own, not the substring: commenting the call out or burying it in the
-    // `catch` would leave the text in place and the notification dead.
-    expect(body).toMatch(/^\s*(await\s+)?notifyConfigChanged\(\)/m)
-    // And on the success path: the failure path returns before it.
-    expect(body.indexOf('notifyConfigChanged()')).toBeGreaterThan(body.indexOf('return { ok: false'))
   })
 })
 

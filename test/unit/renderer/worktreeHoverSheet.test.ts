@@ -98,7 +98,7 @@ describe('worktreeHoverSheet', () => {
     expect(getByRole(el, 'heading').textContent).toBe('fix-thing')
     expect(field(el, 'Branch')).toBe('fix/the-thing')
     expect(textOf(queryByText(el, /^#\d+$/))).toBe('#42')
-    expect(getByText(el, 'Add the dot')).not.toBeNull()
+    getByText(el, 'Add the dot')
     expect(textOf(queryByText(el, /^by /))).toBe('by alice')
     expect(badges(el)).toEqual(['Open'])
     expect(textOf(queryByRole(el, 'group', { name: 'Checks' }))).toBe('6/6 checks')
@@ -128,11 +128,14 @@ describe('worktreeHoverSheet', () => {
     ]
     const el = worktreeHoverSheet(details({ reviewers }))
 
-    expect(queryAllByRole(el, 'listitem').map((item) => item.querySelector('i')!.className)).toEqual([
-      'codicon codicon-check worktree-sheet__reviewer-icon worktree-sheet__reviewer-icon--APPROVED',
-      'codicon codicon-request-changes worktree-sheet__reviewer-icon worktree-sheet__reviewer-icon--CHANGES_REQUESTED',
-      'codicon codicon-circle-slash worktree-sheet__reviewer-icon worktree-sheet__reviewer-icon--DISMISSED',
-      'codicon codicon-clock worktree-sheet__reviewer-icon worktree-sheet__reviewer-icon--PENDING',
+    const modifiers = queryAllByRole(el, 'listitem').map((item) =>
+      [...item.querySelector('i')!.classList].filter((name) => name.startsWith('worktree-sheet__reviewer-icon--')),
+    )
+    expect(modifiers).toEqual([
+      ['worktree-sheet__reviewer-icon--APPROVED'],
+      ['worktree-sheet__reviewer-icon--CHANGES_REQUESTED'],
+      ['worktree-sheet__reviewer-icon--DISMISSED'],
+      ['worktree-sheet__reviewer-icon--PENDING'],
     ])
   })
 

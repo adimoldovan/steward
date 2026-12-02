@@ -2,30 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { insertionIndex, resolveDrop } from '../../../src/shared/sidebarDrop.ts'
 import type { SidebarItem } from '../../../src/shared/sidebarItems.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 function workspace(id: string, group: string | null, parentID: string | null = null): Workspace {
-  return {
-    id,
-    name: id,
-    path: `~/code/${id}`,
-    parentID,
-    group,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-  }
+  return makeWorkspace({ id, group, parentID, path: `~/code/${id}` })
 }
 
 function root(id: string, group: string | null = null): SidebarItem {

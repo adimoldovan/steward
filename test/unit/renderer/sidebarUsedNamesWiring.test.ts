@@ -11,33 +11,12 @@ import { SidebarView } from '../../../src/renderer/sidebar.ts'
 import type { NewWorktreeSheetOptions } from '../../../src/renderer/newWorktreeSheet.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { descriptionOf, getByRole } from '../helpers/query.ts'
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'a',
-    name: 'steward',
-    path: '~/code/steward',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'a', name: 'steward', path: '~/code/steward', ...overrides })
 }
 
 interface Extra {

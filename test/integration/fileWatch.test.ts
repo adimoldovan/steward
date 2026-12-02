@@ -37,8 +37,8 @@ describe('FileWatchers over a live fs.watch', { timeout: 22000 }, () => {
    * The first batch after a recursive watch starts can also report the ancestor chain and the root
    * itself, so every test warms the watcher up and discards that batch before asserting.
    */
-  async function warm(): Promise<void> {
-    await watchers.start('w1', root)
+  async function warm(workspaceID = 'w1'): Promise<void> {
+    await watchers.start(workspaceID, root)
     await sleep(300)
     await writeFile(join(root, 'warm.txt'), 'warm')
     await until(() => signals.length > 0)
@@ -112,7 +112,8 @@ describe('FileWatchers over a live fs.watch', { timeout: 22000 }, () => {
     for (let i = 0; i < 6; i++) expect(paths).toContain(join(root, `b${i}.txt`))
   })
 
-  it('stops delivering once stopped', async () => {
+  // Two warms and their waits: past the describe's budget when every ceiling is reached.
+  it('stops delivering once stopped', { timeout: 35000 }, async () => {
     await warm()
     await writeFile(join(root, 'a.txt'), 'x')
     await until(() => signals.length > 0)
@@ -123,6 +124,16 @@ describe('FileWatchers over a live fs.watch', { timeout: 22000 }, () => {
     await writeFile(join(root, 'b.txt'), 'x')
     await settle()
     expect(signals).toEqual([])
+
+    // The positive control: the same root still reports writes to a watcher that is running.
+    try {
+      await warm('w2')
+      await writeFile(join(root, 'c.txt'), 'x')
+      await until(() => signals.some((entry) => entry.workspaceID === 'w2' && (entry.signal.paths ?? []).includes(join(root, 'c.txt'))))
+      expect(signals.every((entry) => entry.workspaceID === 'w2')).toBe(true)
+    } finally {
+      watchers.stop('w2')
+    }
   })
 
   it('says nothing at all about object-store churn once the watch is warm', async () => {

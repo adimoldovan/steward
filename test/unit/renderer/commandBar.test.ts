@@ -89,17 +89,11 @@ describe('CommandBarView', () => {
 
   // MUTATION: always enabling the "+" (dropping `disabled: options.onOpenSettings === null`)
   // leaves this red — clicking it would open a sheet whose edits the store would drop.
-  it('disables the "+" when settings can\'t be opened, and a click does nothing', () => {
+  it('disables the "+" when settings can\'t be opened', () => {
     const bar = new CommandBarView([], { ...noop, onOpenSettings: null })
     document.body.append(bar.el)
 
     expect(addButton().disabled).toBe(true)
-    // A disabled button fires no click at all — proving the disabled attribute is really on it,
-    // the same way a real pointer click would be swallowed.
-    const clicked = vi.fn()
-    addButton().addEventListener('click', clicked)
-    addButton().dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(clicked).not.toHaveBeenCalled()
     bar.dispose()
   })
 
@@ -202,17 +196,17 @@ describe('CommandBarView', () => {
 
   // MUTATION: mapping every exit to `succeeded` leaves this red.
   it.each([
-    { status: 'idle' as const, shown: 'idle' },
-    { status: 'running' as const, shown: 'running' },
-    { status: { exitCode: 0 }, shown: 'succeeded' },
-    { status: { exitCode: 2 }, shown: 'failed' },
-  ])('shows the $shown dot for a $status run', ({ status, shown }) => {
+    { status: 'idle' as const, shown: 'Not run' },
+    { status: 'running' as const, shown: 'Running' },
+    { status: { exitCode: 0 }, shown: 'Finished' },
+    { status: { exitCode: 2 }, shown: 'Failed' },
+  ])('describes a $status run as $shown', ({ status, shown }) => {
     const bar = new CommandBarView([command('build', 'make build')], { ...noop, onOpenSettings: () => {} })
     document.body.append(bar.el)
 
     bar.setStatus('build', status)
 
-    expect(buttons()[0]!.dataset['status']).toBe(shown)
+    expect(buttons()[0]!.getAttribute('aria-description')).toBe(shown)
     bar.dispose()
   })
 
@@ -224,7 +218,7 @@ describe('CommandBarView', () => {
 
     bar.update([command('build', 'make build'), command('test', 'make test')])
 
-    expect(buttons()[0]!.dataset['status']).toBe('failed')
+    expect(buttons()[0]!.getAttribute('aria-description')).toBe('Failed')
     expect(buttons()[0]!.getAttribute('aria-selected')).toBe('true')
     expect(bar.selectedCommand).toBe('build')
     bar.dispose()
@@ -238,7 +232,7 @@ describe('CommandBarView', () => {
     bar.setStatus('build', { exitCode: 129 })
     bar.update([command('build', 'make build')])
 
-    expect(buttons()[0]!.dataset['status']).toBe('idle')
+    expect(buttons()[0]!.getAttribute('aria-description')).toBe('Not run')
     bar.dispose()
   })
 
@@ -261,7 +255,7 @@ describe('CommandBarView', () => {
     bar.update([])
     bar.update([command('build', 'make build')])
 
-    expect(buttons()[0]!.dataset['status']).toBe('idle')
+    expect(buttons()[0]!.getAttribute('aria-description')).toBe('Not run')
     bar.dispose()
   })
 })

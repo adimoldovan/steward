@@ -11,6 +11,7 @@ import { encodeProjectPath } from '../../../src/shared/claudeCommand.ts'
 import { commandKey, sessionKey } from '../../../src/shared/session.ts'
 import type { TerminalState } from '../../../src/shared/session.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 const SESSION_ID = '11111111-1111-4111-8111-111111111111'
 
@@ -82,29 +83,7 @@ let previousConfigDir: string | undefined
 let previousHome: string | undefined
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'a',
-    name: 'steward',
-    path: temp,
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'a', name: 'steward', path: temp, ...overrides })
 }
 
 function transcript(cwd: string, sessionID: string): void {
@@ -764,7 +743,7 @@ describe('evictWorkspace', () => {
 })
 
 describe('attach, write, resize and teardown', () => {
-  it('returns the buffered output and the liveness flag', () => {
+  it('returns the buffered output and the liveness flag, and answers for an unknown key without throwing', () => {
     const recorded = spawns()
     const manager = new SessionManager(recorded.spawn, () => {})
     manager.open(workspace(), [])
@@ -773,10 +752,7 @@ describe('attach, write, resize and teardown', () => {
     expect(manager.attach(sessionKey('a', 'claude'))).toEqual({ buffered: 'hello world', alive: true })
     claudePty(recorded).finish()
     expect(manager.attach(sessionKey('a', 'claude'))).toEqual({ buffered: 'hello world', alive: false })
-  })
 
-  it('answers for an unknown key without throwing', () => {
-    const manager = new SessionManager(spawns().spawn, () => {})
     expect(manager.attach(sessionKey('nope', 'claude'))).toEqual({ buffered: '', alive: false })
     expect(() => manager.write(sessionKey('nope', 'shell'), 'x')).not.toThrow()
     expect(() => manager.resize(sessionKey('nope', 'shell'), 80, 24)).not.toThrow()
@@ -1095,22 +1071,6 @@ describe('open after a stop', () => {
     manager.open(workspace(), [])
     expect(recorded.calls).toHaveLength(2)
   })
-
-  it('spawns nothing after a drain', async () => {
-    const recorded = spawns()
-    const manager = new SessionManager(recorded.spawn, () => {})
-    manager.open(workspace(), [])
-    manager.stop('a')
-    claudePty(recorded).finish()
-    shellPty(recorded).finish()
-    await manager.drain(10)
-
-    manager.open(workspace(), [])
-    manager.open(workspace({ id: 'b' }), [])
-
-    expect(recorded.calls).toHaveLength(2)
-    expect(manager.state().running).toEqual([])
-  })
 })
 
 describe('activity hooks', () => {
@@ -1315,23 +1275,30 @@ describe('seeding a prompt', () => {
     expect(claudePty(recorded).writes).toEqual(['claude\n'])
   })
 
-  it('drops a handover whose check was still running when the workspace was forgotten', async () => {
+  it.each([
+    { forgotten: true, writes: ['claude\n'] },
+    { forgotten: false, writes: ['claude\n', `${pasted('/handover-pickup')}\r`] },
+  ])('delivers a handover unless the workspace was forgotten while its check ran (forgotten: $forgotten)', async ({ forgotten, writes }) => {
     const recorded = spawns()
     let answer: (untracked: boolean) => void = () => {}
     const manager = new SessionManager(recorded.spawn, () => {}, () => new Promise((resolve) => (answer = resolve)))
     writeFileSync(join(temp, 'handover.md'), '# Handover\n')
     manager.expectHandover(realpathSync(temp))
     manager.open(workspace(), [])
-    manager.forgetSeed('a')
+    if (forgotten) manager.forgetSeed('a')
     answer(true)
     await settle()
     manager.evictWorkspace('a')
     manager.open(workspace(), [])
+    await settle()
     recorded.ptys[2]?.emit(`% ${READY}`)
-    expect(recorded.ptys[2]?.writes).toEqual(['claude\n'])
+    expect(recorded.ptys[2]?.writes).toEqual(writes)
   })
 
-  it('calls off a pickup whose check returns after the reader typed into the pane', async () => {
+  it.each([
+    { typed: true, writes: ['claude\n'] },
+    { typed: false, writes: ['claude\n', `${pasted('/handover-pickup')}\r`] },
+  ])('calls off a pickup whose check returns after the reader typed into the pane (typed: $typed)', async ({ typed, writes }) => {
     const recorded = spawns()
     let answer: (untracked: boolean) => void = () => {}
     const manager = new SessionManager(recorded.spawn, () => {}, () => new Promise((resolve) => (answer = resolve)))
@@ -1340,13 +1307,16 @@ describe('seeding a prompt', () => {
     manager.open(workspace(), [])
     claudePty(recorded).emit(`% ${READY}`)
     manager.typed(sessionKey('a', 'shell'))
-    manager.typed(sessionKey('a', 'claude'))
+    if (typed) manager.typed(sessionKey('a', 'claude'))
     answer(true)
     await settle()
-    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+    expect(claudePty(recorded).writes).toEqual(writes)
   })
 
-  it('calls off a pickup whose command read returns after the reader typed into the pane', async () => {
+  it.each([
+    { typed: true, writes: ['claude\n'] },
+    { typed: false, writes: ['claude\n', `${pasted('/pickup')}\r`] },
+  ])('calls off a pickup whose command read returns after the reader typed into the pane (typed: $typed)', async ({ typed, writes }) => {
     const recorded = spawns()
     let answer: (command: string | null) => void = () => {}
     const manager = new SessionManager(recorded.spawn, () => {}, () => Promise.resolve(true), () => new Promise((resolve) => (answer = resolve)))
@@ -1355,10 +1325,10 @@ describe('seeding a prompt', () => {
     manager.open(workspace(), [])
     claudePty(recorded).emit(`% ${READY}`)
     await settle()
-    manager.typed(sessionKey('a', 'claude'))
+    if (typed) manager.typed(sessionKey('a', 'claude'))
     answer('/pickup')
     await settle()
-    expect(claudePty(recorded).writes).toEqual(['claude\n'])
+    expect(claudePty(recorded).writes).toEqual(writes)
   })
 
   // The Enter that accepts Claude's folder trust dialog, which comes up before the main screen.
@@ -1705,5 +1675,64 @@ describe('isLocalHandover', () => {
   it('answers no outside a repository', async () => {
     writeFileSync(join(temp, 'handover.md'), '# Handover\n')
     expect(await isLocalHandover(temp)).toBe(false)
+  })
+})
+
+describe('SessionManager.drain', () => {
+  it('kills every pty and resolves only once each exit has arrived', async () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    manager.open(workspace({ id: 'b' }), [])
+    let drained = false
+    const drain = manager.drain().then(() => (drained = true))
+    expect(recorded.ptys.map((pty) => pty.killed)).toEqual([true, true, true, true])
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(drained).toBe(false)
+    for (const pty of recorded.ptys) pty.finish()
+    await drain
+    expect(manager.state().running).toEqual([])
+  })
+
+  it('waits for the exit of a pty killed earlier, whose pane callback the kill suppressed', async () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    manager.open(workspace(), [])
+    manager.evictWorkspace('a')
+    shellPty(recorded).finish()
+    let drained = false
+    const drain = manager.drain(1_000).then(() => (drained = true))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(drained).toBe(false)
+    claudePty(recorded).finish()
+    await drain
+    expect(drained).toBe(true)
+  })
+
+  it('does not wait past its bound for a pty that never exits', async () => {
+    vi.useFakeTimers()
+    try {
+      const recorded = spawns()
+      const manager = new SessionManager(recorded.spawn, () => {})
+      manager.open(workspace(), [])
+      let drained = false
+      const drain = manager.drain().then(() => (drained = true))
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(drained).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(drained).toBe(true)
+      await drain
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('spawns nothing after a drain, so a late restore cannot leave a live pty behind', async () => {
+    const recorded = spawns()
+    const manager = new SessionManager(recorded.spawn, () => {})
+    await manager.drain()
+    manager.open(workspace(), [])
+    expect(recorded.ptys).toEqual([])
+    expect(manager.state().running).toEqual([])
   })
 })

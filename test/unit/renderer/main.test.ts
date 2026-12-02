@@ -3,6 +3,7 @@ import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { getByLabel, getByRole, nameOf, queryAllByRole, queryByLabel, queryByRole } from '../helpers/query.ts'
 import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 /**
  * Imports the real `main.ts` under a full `StewardApi` stub, to prove the wiring that lives only in
@@ -11,28 +12,7 @@ import type { Workspace, WorkspaceCommand } from '../../../src/shared/workspace.
  */
 
 function workspace(commands: WorkspaceCommand[]): Workspace {
-  return {
-    id: 'ws-1',
-    name: 'steward',
-    path: '/code/steward',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands,
-  }
+  return makeWorkspace({ id: 'ws-1', name: 'steward', path: '/code/steward', commands })
 }
 
 interface Harness {
@@ -245,12 +225,19 @@ describe('main.ts wiring', () => {
     await tick()
     expect(palettes()).toHaveLength(0)
     const read = vi.spyOn(window.steward.workspaces, 'read')
+    const scrolled: Element[] = []
+    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled.push(this)
+    })
     showArchived!(false)
     await tick()
+    scrollIntoView.mockRestore()
 
     expect(read, 'Home re-reads on show, so its retention captions are current').toHaveBeenCalled()
     expect(home.hidden).toBe(false)
-    expect(queryByLabel(home, 'Archived Worktrees')).not.toBeNull()
+    const archived = queryByLabel(home, 'Archived Worktrees')
+    expect(archived).not.toBeNull()
+    expect(scrolled, 'the archived list was not scrolled into view').toContain(archived)
     expect(workspaceRow().getAttribute('aria-current')).toBeNull()
 
     read.mockClear()
@@ -343,6 +330,22 @@ describe('main.ts wiring', () => {
 
     expect(harness.claudeCommands).toEqual(['sv claude --model opus'])
     expect(harness.startCommands).toEqual([{ issue: '/fix', pullRequest: '/code-review', handover: '/handover-pickup' }])
+  }, 20_000)
+
+  it('saves the Tasks Folder field through main, and shows main’s refusal under it', async () => {
+    await boot(workspace([]))
+    const setTasksFolder = vi.spyOn(window.steward.uiState, 'setTasksFolder').mockResolvedValue('not a full path')
+    harness.menu.get('menu:appSettings')!(false)
+    await tick()
+    const settings = getByLabel(document, 'Steward Settings')
+    const folder = getByLabel(settings, 'Tasks Folder') as HTMLInputElement
+
+    folder.value = 'shared/steward'
+    folder.dispatchEvent(new Event('change', { bubbles: true }))
+    await tick()
+
+    expect(setTasksFolder).toHaveBeenCalledWith('shared/steward')
+    expect(settings.textContent).toContain('Steward cannot use this folder: not a full path')
   }, 20_000)
 
   // Main's read does not queue behind its writes, so a read sent during a save could return the old
@@ -518,5 +521,44 @@ describe('main.ts wiring', () => {
     press({ key: 'k', metaKey: true })
 
     expect(palettes()).not.toHaveLength(0)
+  }, 20_000)
+
+  it('keeps the title bar’s Search button disabled until a workspace is selected', async () => {
+    document.body.innerHTML = '<div id="root"></div>'
+    vi.stubGlobal('steward', stubApi(workspace([])))
+    vi.resetModules()
+    await import('../../../src/renderer/main.ts')
+    await tick()
+    const search = getByRole(document, 'button', { name: 'Search' }) as HTMLButtonElement
+    expect(search.disabled).toBe(true)
+
+    workspaceRow().dispatchEvent(new Event('click', { bubbles: true }))
+    await tick()
+    expect(search.disabled).toBe(false)
+    search.click()
+    expect(palettes()).toHaveLength(1)
+    expect(document.activeElement).toBe(getByLabel(palettes()[0]!, 'Search commands & files'))
+
+    navButton('Home').click()
+    await tick()
+    expect(search.disabled).toBe(true)
+  }, 20_000)
+
+  // The palette's own tests stop at `onOpenFile`; this is the hop from there to the viewer.
+  it('opens a palette file result as a pinned tab', async () => {
+    await boot(workspace([]))
+    vi.spyOn(window.steward.files, 'enumerate').mockResolvedValue([{ path: '/code/steward/notes.md', relativePath: 'notes.md' }])
+
+    // The button, not ⌘K: earlier imports' ⌘K listeners would open palettes of their own.
+    getByRole(document, 'button', { name: 'Search' }).click()
+    await tick()
+    const field = getByLabel(palettes()[0]!, 'Search commands & files') as HTMLInputElement
+    field.value = 'notes'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await tick()
+
+    const tab = getByRole(getByRole(document, 'tablist', { name: 'Open files' }), 'tab', { name: /notes\.md/ })
+    expect(tab.className).not.toContain('tab--preview')
   }, 20_000)
 })

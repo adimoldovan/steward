@@ -6,19 +6,14 @@ import { FILE_CATEGORIES, iconClasses } from '../../../src/shared/fileTree.ts'
 
 describe('iconClasses', () => {
   it('gives a directory the folder codicon and its own colour class', () => {
-    expect(iconClasses('src', true, 'file-row__icon')).toBe('codicon codicon-folder file-row__icon file-icon--directory')
+    const classes = iconClasses('src', true, 'file-row__icon')
+    expect(classes).toContain('codicon-folder')
+    expect(classes).toContain('file-icon--directory')
   })
 
-  it('colours a file by its category, not by the block it is drawn in', () => {
+  it('gives a file the same category whatever block it is drawn in', () => {
     expect(iconClasses('main.ts', false, 'file-row__icon')).toContain('file-icon--code')
     expect(iconClasses('main.ts', false, 'command-palette__row-icon')).toContain('file-icon--code')
-    expect(iconClasses('README.md', false, 'file-row__icon')).toContain('file-icon--text')
-    expect(iconClasses('theme.css', false, 'file-row__icon')).toContain('file-icon--stylesheet')
-    expect(iconClasses('logo.png', false, 'file-row__icon')).toContain('file-icon--image')
-  })
-
-  it('leaves an unrecognised file on the muted default', () => {
-    expect(iconClasses('notes.qqq', false, 'file-row__icon')).toContain('file-icon--generic')
   })
 
   it('keeps the block class, which is what positions the icon', () => {

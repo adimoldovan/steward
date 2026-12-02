@@ -62,13 +62,7 @@ describe('one browser-window-focus listener', () => {
     expect(quoters).toEqual(['main/ipc.ts'])
   })
 
-  it('reads calls, not mentions of the event in comments', async () => {
-    const mentioners: string[] = []
-    for (const path of await sourceFiles(SOURCE_ROOT)) {
-      if ((await readFile(path, 'utf8')).includes('browser-window-focus')) mentioners.push(path)
-    }
-
-    expect(mentioners.length).toBeGreaterThan(1)
+  it('reads calls, not mentions of the event in comments', () => {
     expect('// `browser-window-focus`/`-blur` fire per window'.match(FOCUS_SUBSCRIPTION)).toBeNull()
     expect("app.on('browser-window-focus', () => undefined)".match(FOCUS_SUBSCRIPTION)).not.toBeNull()
     expect('app.once(\n  "browser-window-focus", listener)'.match(FOCUS_SUBSCRIPTION)).not.toBeNull()

@@ -18,7 +18,6 @@ test('the sidebar collapses to a rail from the title bar and the menu, and comes
     (await handle.window.locator('.workspace-columns').boundingBox())?.width ?? 0
 
   try {
-    const layout = handle.window.locator('.app-layout')
     const sidebar = handle.window.getByRole('region', { name: 'Workspaces', exact: true })
     await expect(sidebar).toBeVisible()
     const openWidth = await railWidth()
@@ -26,11 +25,10 @@ test('the sidebar collapses to a rail from the title bar and the menu, and comes
     expect(openWidth).toBeGreaterThan(100)
 
     await handle.window.getByRole('button', { name: 'Toggle Sidebar' }).click()
-    await expect(layout).toHaveClass(/app-layout--sidebar-collapsed/)
 
     // The rail: still visible, a fraction of the width, and the names it has no room for are gone.
+    await expect.poll(railWidth).toBeLessThan(openWidth / 2)
     await expect(sidebar).toBeVisible()
-    expect(await railWidth()).toBeLessThan(openWidth / 2)
     await expect(sidebar.locator('[data-kind="workspace"] [data-state]').first()).toBeHidden()
 
     // The panes took the width the sidebar gave up, rather than disappearing with it.
@@ -45,16 +43,16 @@ test('the sidebar collapses to a rail from the title bar and the menu, and comes
     expect(checkedAfterButton).toBe(false)
 
     await clickMenuItem(handle.app, ['View', 'Show Sidebar'])
-    await expect(layout).not.toHaveClass(/app-layout--sidebar-collapsed/)
+    await expect.poll(railWidth).toBeCloseTo(openWidth, 0)
     await expect(sidebar.locator('[data-kind="workspace"] [data-state]').first()).toBeVisible()
 
     // Collapsed again, then relaunched: the setting is on disk, not only in the window.
     await clickMenuItem(handle.app, ['View', 'Show Sidebar'])
-    await expect(layout).toHaveClass(/app-layout--sidebar-collapsed/)
+    await expect.poll(railWidth).toBeLessThan(openWidth / 2)
 
     handle = await handle.relaunch()
-    await expect(handle.window.locator('.app-layout')).toHaveClass(/app-layout--sidebar-collapsed/)
     await expect(handle.window.getByRole('region', { name: 'Workspaces', exact: true })).toBeVisible()
+    await expect.poll(railWidth).toBeLessThan(openWidth / 2)
     expect(await panesWidth()).toBeGreaterThan(panesBefore)
   } finally {
     await handle.close()

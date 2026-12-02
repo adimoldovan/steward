@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { clickMenuItem, launchApp, workspaceRow } from './launchApp.ts'
+import { launchApp, workspaceRow } from './launchApp.ts'
 
 /** `toBeVisible` passes for an element something else is drawn over, so ask what the columns' centre hits. */
 async function homeIsOnTop(window: Page): Promise<boolean> {
@@ -43,8 +43,9 @@ test('Home shows while nothing is selected, and the settings button opens Stewar
     await frontendRow.click()
 
     // The rail keeps both buttons, at one glyph each.
-    await window.locator('.titlebar__sidebar-toggle').click()
-    await expect(window.locator('.app-layout')).toHaveClass(/app-layout--sidebar-collapsed/)
+    const toggle = window.getByRole('button', { name: 'Toggle Sidebar', exact: true })
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
     await expect(homeButton.getByText('Home', { exact: true })).toBeHidden()
     await homeButton.click()
     await expect(home).toBeVisible()
@@ -53,37 +54,6 @@ test('Home shows while nothing is selected, and the settings button opens Stewar
     await expect(frontendRow).not.toHaveAttribute('aria-current', 'true')
     await settingsButton.click()
     await expect(appSettings).toBeInViewport()
-  } finally {
-    await close()
-  }
-})
-
-test('Home counts the workspaces and lists the archived worktrees, and the View menu opens it there', async () => {
-  const { app, window, close } = await launchApp()
-  try {
-    const home = window.getByRole('region', { name: 'Home', exact: true })
-    const archived = window.getByRole('region', { name: 'Archived Worktrees' })
-    const stats = home.getByRole('definition')
-    const archivedRows = archived.getByRole('group')
-    await expect(home.getByRole('term')).toHaveText(['Workspaces', 'Worktrees', 'Parked', 'Agents working'])
-    await expect(stats).toHaveText(['5', '2', '0', /^\d+$/])
-    await expect(archivedRows).toHaveCount(1)
-    await expect(archivedRows).toHaveAccessibleName('old-experiment')
-    await expect(home.getByRole('button', { name: 'Add Workspace' })).toHaveText('Add Workspace…')
-
-    await workspaceRow(window, 'frontend').click()
-    await expect(home).toBeHidden()
-    await clickMenuItem(app, ['View', 'Show Archived Worktrees'])
-    await expect(home).toBeVisible()
-    expect(await homeIsOnTop(window)).toBe(true)
-    await expect(archived).toBeInViewport()
-    await expect(window.locator('.archived-modal')).toHaveCount(0)
-
-    await archived.getByRole('button', { name: 'Restore' }).click()
-    await expect(archivedRows).toHaveCount(0)
-    await expect(archived.getByRole('heading', { level: 3 })).toHaveText('No Archived Worktrees')
-    await expect(stats).toHaveText(['5', '3', '0', /^\d+$/])
-    await expect(window.locator('[data-kind="worktree"]').filter({ hasText: 'wt-old-experiment' })).toBeVisible()
   } finally {
     await close()
   }

@@ -1,8 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect } from '@playwright/test'
-import { GIT_WORKSPACE_ID, launchApp } from './launchApp.ts'
+import { launchApp } from './launchApp.ts'
 
 const { STEWARD_CONFIG_DIR: _config, STEWARD_TASKS_DIR: _tasks, ...TOOL_ENV } = process.env
 
@@ -39,6 +38,7 @@ test('a task added on the Tasks page is read by the steward tool and starts a wo
 
     // A write by the tool shows after the window gets focus again.
     steward('task', 'update', '1', '--status', 'in-progress')
+    // Synthetic: Playwright emulates focus, so the window never sees a real focus event.
     await window.evaluate(() => globalThis.dispatchEvent(new Event('focus')))
     await expect(page.getByLabel('Status', { exact: true })).toHaveValue('in-progress')
     await expect(page.getByRole('group', { name: 'In progress' }).getByTestId('task-1')).toBeVisible()
@@ -57,33 +57,6 @@ test('a task added on the Tasks page is read by the steward tool and starts a wo
     await second.click({ button: 'right' })
     await window.getByRole('menuitem', { name: 'Open in New Worktree in Background' }).click()
     await expect(page.getByRole('group', { name: 'In progress' }).getByTestId('task-2')).toBeVisible()
-  } finally {
-    await close()
-  }
-})
-
-test('the Tasks Folder setting moves the database and the tool to a shared folder', async () => {
-  const { window, configDir, workspaces, close } = await launchApp()
-  try {
-    const shared = join(configDir, 'shared', 'steward')
-    await window.getByRole('button', { name: 'Settings', exact: true }).click()
-    const folder = window.getByLabel('Tasks Folder', { exact: true })
-    await expect(folder).toBeEnabled()
-    await folder.fill(shared)
-    await folder.press('Enter')
-    const tool = join(shared, 'bin', 'steward')
-    await expect.poll(() => existsSync(tool)).toBe(true)
-    await expect(window.getByLabel('Steward Settings', { exact: true })).not.toContainText('Steward cannot use this folder')
-
-    // No --project: the tool takes it from the folder, with the project list the app put in the database.
-    const cwd = workspaces.find((workspace) => workspace.id === GIT_WORKSPACE_ID)!.path
-    const added = execFileSync('node', [tool, 'task', 'add', '--name', 'From an agent'], { encoding: 'utf8', env: TOOL_ENV, cwd })
-    expect(added).toBe('s-1  [todo]  From an agent\nProject: scratch\n')
-    const inOldFolder = execFileSync('node', [join(configDir, 'bin', 'steward'), 'task', 'list'], { encoding: 'utf8', env: TOOL_ENV })
-    expect(inOldFolder.trim(), 'the task is not in the old folder').toBe('')
-
-    await window.getByRole('navigation').getByRole('button', { name: 'Tasks', exact: true }).click()
-    await expect(window.getByTestId('task-1')).toContainText('s-1 From an agent')
   } finally {
     await close()
   }

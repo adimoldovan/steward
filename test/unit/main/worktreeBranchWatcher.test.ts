@@ -180,6 +180,11 @@ describe('WorktreeBranchWatcher.refresh', () => {
     const live = workspace({ id: 'w1', path: '~/repo-worktrees/w1', parentID: 'repo' })
     await refreshWith(w, [repo, live])
     expect(started[0]!.watch.closed).toBe(false)
+    const before: unknown[] = []
+    w.onChange((map) => before.push(map))
+    reads.set('/Users/me/repo-worktrees/w1', { type: 'found', branch: 'before-dispose' })
+    await refreshWith(w, [repo, live])
+    expect(before).toEqual([{ w1: 'before-dispose' }])
 
     w.dispose()
 
@@ -189,6 +194,7 @@ describe('WorktreeBranchWatcher.refresh', () => {
     reads.set('/Users/me/repo-worktrees/w1', { type: 'found', branch: 'after-dispose' })
     await refreshWith(w, [repo, live])
     expect(seen).toEqual([])
+    expect(w.branches).toEqual({ w1: 'before-dispose' })
   })
 })
 
@@ -536,6 +542,10 @@ describe('WorktreeBranchWatcher .git change wiring', () => {
     await vi.advanceTimersByTimeAsync(200)
 
     expect(readBranch).not.toHaveBeenCalled()
+
+    started[0]!.emit('change', 'change', 'HEAD')
+    await vi.advanceTimersByTimeAsync(200)
+    expect(readBranch).toHaveBeenCalledTimes(1)
   })
 
   it('coalesces a burst into one refresh', async () => {
@@ -678,6 +688,14 @@ describe('WorktreeBranchWatcher snapshot and repo set', () => {
     await new Promise((settle) => setTimeout(settle, 0))
     expect(created).toEqual([])
     watcher.dispose()
+
+    const control = build([workspace({ id: 'repo', path: '~/repo' })], [])
+    await control.watcher.refresh()
+    control.watcher.onNewWorktree((_id, path) => created.push(path))
+    control.started[0]!.watch.emit('change', 'change', 'worktrees/x/HEAD')
+    await new Promise((settle) => setTimeout(settle, 0))
+    expect(created).toEqual(['/Users/me/wt/x'])
+    control.watcher.dispose()
   })
 
   it('does not watch a remote workspace with no worktree rows, but does watch a local one', async () => {

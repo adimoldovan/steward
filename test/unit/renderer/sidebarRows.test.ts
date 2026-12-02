@@ -3,34 +3,13 @@ import { groupHeaderRow, workspaceRow, worktreeRow, type WorktreeRowOptions } fr
 import { getByLabel, getByRole, getByText, queryAllByRole, queryByLabel, queryByRole, queryByText } from '../helpers/query.ts'
 import type { SidebarItem } from '../../../src/shared/sidebarItems.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import type { WorktreePullRequest } from '../../../src/shared/worktreePullRequest.ts'
 
 const NO_PR = { pullRequest: null, ciStatus: null, approval: null, rechecking: false } as const
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'a',
-    name: 'steward',
-    path: '~/code/steward',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'a', name: 'steward', path: '~/code/steward', ...overrides })
 }
 
 describe('groupHeaderRow', () => {
@@ -55,26 +34,12 @@ describe('groupHeaderRow', () => {
     expect(onToggle).toHaveBeenCalledOnce()
   })
 
-  it('is focusable via keyboard', () => {
-    const row = groupHeaderRow(
-      { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: false, id: 'steward.group:Work' },
-      { collapsed: true, needsAttention: false, draggable: false, onToggle: vi.fn() },
-    )
-    expect(row.el.getAttribute('tabindex')).toBe('0')
-  })
-
-  it('carries aria-expanded reflecting the collapsed state', () => {
-    const item: SidebarItem = { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: false, id: 'steward.group:Work' }
-    const collapsed = groupHeaderRow(item, { collapsed: true, needsAttention: false, draggable: false, onToggle: vi.fn() })
-    const open = groupHeaderRow(item, { collapsed: false, needsAttention: false, draggable: false, onToggle: vi.fn() })
-    expect(collapsed.el.getAttribute('aria-expanded')).toBe('false')
-    expect(open.el.getAttribute('aria-expanded')).toBe('true')
-  })
-
-  it('toggles on Enter and Space, not on other keys', () => {
+  it('is in the tab order, and toggles on Enter and Space, not on other keys', () => {
     const item: SidebarItem = { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: false, id: 'steward.group:Work' }
     const onToggle = vi.fn()
     const row = groupHeaderRow(item, { collapsed: true, needsAttention: false, draggable: false, onToggle })
+    // happy-dom focuses any element, so `focus()` would prove nothing: read the tab order instead.
+    expect(row.el.tabIndex).toBe(0)
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
@@ -108,7 +73,7 @@ describe('workspaceRow', () => {
   it('shows the git badge only when the workspace is a git repo', () => {
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
     const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: true, style: 'running', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
-    expect(getByRole(row.el, 'img', { name: 'Git repository' })).not.toBeNull()
+    getByRole(row.el, 'img', { name: 'Git repository' })
     expect(getByText(row.el, 'steward').dataset.state).toBe('running')
   })
 
@@ -127,16 +92,11 @@ describe('workspaceRow', () => {
     expect(badge.getAttribute('title')).toBe('Waiting for CI')
   })
 
-  it('is focusable via keyboard', () => {
-    const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
-    const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect: vi.fn(), onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
-    expect(row.el.getAttribute('tabindex')).toBe('0')
-  })
-
-  it('calls onSelect on Enter and Space', () => {
+  it('is in the tab order, and calls onSelect on Enter and Space', () => {
     const onSelect = vi.fn()
     const item: SidebarItem = { kind: 'workspace', workspace: workspace(), id: 'a', worktreeCount: 0, hiddenAttention: false }
     const row = workspaceRow(item, { draggable: false, selected: false, isGitRepo: false, style: 'idle', onSelect, onContextMenu: vi.fn(), onAddWorktree: null, isCreatingWorktree: false, autoPullStatus: null, folded: false, onToggleFold: vi.fn(), logoURL: null })
+    expect(row.el.tabIndex).toBe(0)
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     expect(onSelect).toHaveBeenCalledTimes(2)
@@ -357,17 +317,7 @@ describe('worktreeRow', () => {
     expect(badge.classList.contains('sidebar-work-status-badge--workOnItLater')).toBe(true)
   })
 
-  it('is focusable via keyboard', () => {
-    const item: SidebarItem = {
-      kind: 'worktree',
-      workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
-      id: 'a1',
-    }
-    const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: null, onSelect: vi.fn(), onContextMenu: vi.fn(), autoPullStatus: null })
-    expect(row.el.getAttribute('tabindex')).toBe('0')
-  })
-
-  it('activates on Enter and Space, like the other rows', () => {
+  it('is in the tab order, and activates on Enter and Space, like the other rows', () => {
     const item: SidebarItem = {
       kind: 'worktree',
       workspace: workspace({ id: 'a1', path: '~/code/steward/fix-thing', parentID: 'a' }),
@@ -375,6 +325,7 @@ describe('worktreeRow', () => {
     }
     const onSelect = vi.fn()
     const row = worktreeRow(item, { ...NO_PR, selected: false, style: 'idle', busy: false, branch: null, onSelect, onContextMenu: vi.fn(), autoPullStatus: null })
+    expect(row.el.tabIndex).toBe(0)
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
     row.el.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
@@ -438,12 +389,12 @@ describe('worktreeRow — the pull request', () => {
   it('has no PR line when there is no PR', () => {
     const el = row({ pullRequest: null, ciStatus: 'failed' })
     expect(queryByText(el, '#42')).toBeNull()
-    expect([...el.children].map((child) => child.className)).toEqual(['sidebar-row__main'])
+    expect(el.querySelector('.sidebar-row__pr')).toBeNull()
   })
 
   it('puts the PR line above the branch line, the number in the row name style, then the title', () => {
     const el = row()
-    expect([...el.children].map((child) => child.className)).toEqual(['sidebar-row__pr', 'sidebar-row__main', 'sidebar-row__secondary'])
+    expect(getByText(el, '#42').compareDocumentPosition(getByText(el, 'fix-thing')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(getByText(el, '#42').dataset.state).toBe('running')
     expect(getByText(el, 'Add the dot').previousElementSibling).toBe(getByText(el, '#42'))
   })

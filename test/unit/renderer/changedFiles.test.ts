@@ -6,6 +6,7 @@ import type { GitLog } from '../../../src/shared/gitLog.ts'
 import type { GitNetworkOutcome, GitWriteOutcome } from '../../../src/shared/gitNetwork.ts'
 import type { GitFileKind, GitFileStatus, WorkspaceGitStatus } from '../../../src/shared/gitStatus.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { descriptionOf, getByRole, getByText, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 
@@ -14,29 +15,7 @@ function tick(): Promise<void> {
 }
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'a',
-    name: 'project',
-    path: '/root',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'a', name: 'project', path: '/root', ...overrides })
 }
 
 function status(overrides: Partial<WorkspaceGitStatus> = {}): WorkspaceGitStatus {
@@ -199,9 +178,8 @@ describe('the four states', () => {
     view.show(workspace())
     await tick()
 
-    const children = [...view.el.querySelector('.changed-files__content')!.children]
-    expect(children[0]?.textContent).toBe('No Changes')
-    expect(children[1]?.classList.contains('commit-history')).toBe(true)
+    expect(getByRole(view.el, 'status').textContent).toBe('No Changes')
+    expect(getByRole(view.el, 'button', { name: 'Commit history (1)' })).not.toBeNull()
 
     view.dispose()
   })
@@ -420,14 +398,9 @@ describe('the two sections', () => {
     view.show(workspace())
     await tick()
 
+    // `queryAllByRole` returns matches in DOM order, so a swap of the two `append` calls fails this.
     const headers = queryAllByRole(view.el, 'button', { name: SECTION })
     expect(headers.map((header) => header.textContent)).toEqual(['Staged (1)', 'Unstaged (1)'])
-    // DOM order, not just section identity: a swap of the two `append` calls would still pass the
-    // line above (same two headers, same counts) but fail this one.
-    const content = view.el.querySelector('.changed-files__content')!
-    const stagedIndex = [...content.children].findIndex((el) => el.textContent?.startsWith('Staged'))
-    const unstagedIndex = [...content.children].findIndex((el) => el.textContent?.startsWith('Unstaged'))
-    expect(stagedIndex).toBeLessThan(unstagedIndex)
 
     view.dispose()
   })
@@ -441,8 +414,8 @@ describe('the two sections', () => {
     view.show(workspace())
     await tick()
 
-    expect(view.el.querySelector('[data-path="both.txt"][data-side="staged"]')).not.toBeNull()
-    expect(view.el.querySelector('[data-path="both.txt"][data-side="unstaged"]')).not.toBeNull()
+    expect(getByText(getByRole(view.el, 'list', { name: 'Staged' }), 'both.txt')).not.toBeNull()
+    expect(getByText(getByRole(view.el, 'list', { name: 'Unstaged' }), 'both.txt')).not.toBeNull()
 
     view.dispose()
   })
@@ -548,7 +521,6 @@ describe('row content', () => {
     await tick()
 
     const row = view.el.querySelector('[data-path="bad.txt"]')!
-    expect(row.className).toContain('changed-file-row--dim')
     row.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(onOpenDiff).not.toHaveBeenCalled()
 
@@ -663,8 +635,6 @@ describe('context menu', () => {
     await tick()
 
     const row = view.el.querySelector('[data-path="newDir/"]')!
-    expect(row.className).toContain('changed-file-row--dim')
-
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     expect(menuItemLabels()).toContain('Stage')
     expect(menuItemLabels()).toContain('Discard Changes…')
@@ -745,7 +715,7 @@ describe('stage, unstage, discard', () => {
 
     expect(stubs.writes).toEqual([{ kind: 'stage', workspaceID: 'a', path: 'a.txt' }])
     // The explicit refresh landed: the row is now in the Staged section.
-    expect(view.el.querySelector('[data-path="a.txt"][data-side="staged"]')).not.toBeNull()
+    expect(getByRole(view.el, 'button', { name: 'Staged (1)' })).not.toBeNull()
     expect(queryByRole(view.el, 'alertdialog')).toBeNull()
 
     view.dispose()
@@ -935,6 +905,7 @@ describe('stage, unstage, discard', () => {
     await tick()
 
     // Only the two workspace-switch reads happened — no extra read for 'a' after its write landed.
+    expect(stubs.writes).toHaveLength(1)
     expect(stubs.calls).toEqual(['a', 'b'])
 
     view.dispose()
@@ -1021,6 +992,10 @@ describe('refresh', () => {
     await vi.advanceTimersByTimeAsync(150)
     expect(stubs.calls).toEqual(['a'])
 
+    fireChanged('a')
+    await vi.advanceTimersByTimeAsync(150)
+    expect(stubs.calls).toEqual(['a', 'a'])
+
     view.dispose()
   })
 
@@ -1084,6 +1059,7 @@ describe('branch header', () => {
     view.show(workspace())
     await tick()
 
+    expect(getByRole(view.el, 'status').textContent).toBe('No Changes')
     expect(queryByRole(view.el, 'group', { name: 'Branch' })).toBeNull()
 
     view.dispose()
@@ -1141,9 +1117,9 @@ describe('branch header', () => {
   })
 
   it.each([
-    { name: 'only the ahead badge, with an up arrow, when only ahead is above zero', aheadCount: 2, behindCount: 0, shown: 'ahead', count: '2', arrow: '.codicon-arrow-up', hidden: 'behind' },
-    { name: 'only the behind badge, with a down arrow, when only behind is above zero', aheadCount: 0, behindCount: 3, shown: 'behind', count: '3', arrow: '.codicon-arrow-down', hidden: 'ahead' },
-  ])('shows $name', async ({ aheadCount, behindCount, shown, count, arrow, hidden }) => {
+    { name: 'only the ahead badge when only ahead is above zero', aheadCount: 2, behindCount: 0, shown: 'ahead', count: '2', hidden: 'behind' },
+    { name: 'only the behind badge when only behind is above zero', aheadCount: 0, behindCount: 3, shown: 'behind', count: '3', hidden: 'ahead' },
+  ])('shows $name', async ({ aheadCount, behindCount, shown, count, hidden }) => {
     const stubs = makeStubs(() => Promise.resolve(status({ branch: { type: 'named', name: 'main' }, aheadCount, behindCount })))
     vi.stubGlobal('steward', stubApi(stubs))
     const view = new ChangedFilesView({ onOpenDiff: () => {}, onOpenCommitDiff: () => {}, onOpenSource: () => {} })
@@ -1152,7 +1128,6 @@ describe('branch header', () => {
 
     const badge = getByRole(view.el, 'img', { name: new RegExp(`${shown}$`) })
     expect(badge.textContent).toBe(count)
-    expect(badge.querySelector(arrow)).not.toBeNull()
     expect(queryByRole(view.el, 'img', { name: new RegExp(`${hidden}$`) })).toBeNull()
 
     view.dispose()

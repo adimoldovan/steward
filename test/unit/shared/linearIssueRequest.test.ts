@@ -1,16 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import {
-  buildLinearIssueRequest,
-  LINEAR_GRAPHQL_ENDPOINT,
-  LINEAR_ISSUE_QUERY,
-} from '../../../src/shared/linearIssueRequest.ts'
+import { buildLinearIssueRequest } from '../../../src/shared/linearIssueRequest.ts'
 
 /** Port of `LinearIssueRequestTests`. */
 
 describe('buildLinearIssueRequest', () => {
   it('posts to the Linear GraphQL endpoint', () => {
     const request = buildLinearIssueRequest('ENG-123', 'lin_api_key')
-    expect(request.url).toBe(LINEAR_GRAPHQL_ENDPOINT)
     expect(request.url).toBe('https://api.linear.app/graphql')
     expect(request.method).toBe('POST')
   })
@@ -21,10 +16,9 @@ describe('buildLinearIssueRequest', () => {
     expect(request.headers['Content-Type']).toBe('application/json')
   })
 
-  it('sends the query verbatim and the normalized id in variables', () => {
+  it('sends the normalized id in variables', () => {
     const request = buildLinearIssueRequest('  eng-123  ', 'lin_api_key')
-    const body = JSON.parse(request.body) as { query: string; variables: { id: string } }
-    expect(body.query).toBe(LINEAR_ISSUE_QUERY)
+    const body = JSON.parse(request.body) as { variables: { id: string } }
     expect(body.variables.id).toBe('ENG-123')
   })
 

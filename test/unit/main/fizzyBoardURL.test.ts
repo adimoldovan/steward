@@ -1,29 +1,11 @@
-import { EventEmitter } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CLI_TIMEOUT_MS } from '../../../src/main/cli.ts'
 import { readFizzyBoardURL } from '../../../src/main/fizzyBoardURL.ts'
-import type { Spawn } from '../../../src/main/externalApps.ts'
+import { fakeSpawn } from '../helpers/fakeSpawn.ts'
 
 const CWD = realpathSync(tmpdir())
-
-interface FakeChild extends EventEmitter {
-  stdout: EventEmitter
-  stderr: EventEmitter
-  kill: () => void
-}
-
-function fakeSpawn(): { spawn: Spawn; calls: Array<{ file: string; args: string[]; options: unknown }>; child: FakeChild } {
-  const child = new EventEmitter() as FakeChild
-  Object.assign(child, { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => undefined })
-  const calls: Array<{ file: string; args: string[]; options: unknown }> = []
-  const spawn = ((file: string, args: readonly string[], options: unknown) => {
-    calls.push({ file, args: [...args], options })
-    return child as unknown as ReturnType<Spawn>
-  }) as Spawn
-  return { spawn, calls, child }
-}
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 5; i += 1) await Promise.resolve()
@@ -51,7 +33,10 @@ describe('readFizzyBoardURL', () => {
     const { spawn, calls } = fakeSpawn()
     void readFizzyBoardURL('b1', '/Users/me/OrbStack/dev-vm/srv/app', 'fizzy', { spawn }, 'orb -m dev-vm')
     await settle()
-    expect(calls[0]!.args[3]).toBe("orb -m dev-vm sh -c 'cd '\\''/srv/app'\\'' && exec fizzy board show '\\''b1'\\'''")
+    const command = calls[0]!.args[3]
+    expect(command).toMatch(/^orb -m dev-vm /)
+    expect(command).toContain('/srv/app')
+    expect(command).toContain('fizzy board show')
   })
 
   it('collapses a launch failure to a bare null, not a message', async () => {

@@ -6,35 +6,14 @@ import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { queryByRole } from '../helpers/query.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'a',
-    name: 'project',
-    path: '/root',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'a', name: 'project', path: '/root', ...overrides })
 }
 
 interface Stubs {
@@ -120,13 +99,15 @@ function newStore(): GitRepoIDStore {
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', FakeResizeObserver)
-  Element.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, width: 1600, height: 900 }) as DOMRect
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 0, left: 0, width: 1600, height: 900 } as DOMRect)
 })
 
 afterEach(() => {
   for (const store of stores) store.dispose()
   stores = []
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  document.body.replaceChildren()
 })
 
 describe('GitRepoIDStore', () => {
@@ -245,9 +226,12 @@ describe('GitRepoIDStore', () => {
 })
 
 describe('sharing one store between the sidebar and the changed-files pane', () => {
+  const listed = { read: () => Promise.resolve({ ok: true as const, workspaces: [workspace({ id: 'a', path: '/a' })] }) }
+  const gitBadge = (sidebar: SidebarView): HTMLElement | null => queryByRole(sidebar.el, 'img', { name: 'Git repository' })
+
   it('reads workspaces:gitRepos exactly once for both consumers, and both agree on the answer', async () => {
     const stubs: Stubs = { callCount: 0, ids: ['a'] }
-    vi.stubGlobal('steward', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs, listed))
     const store = newStore()
 
     const sidebar = new SidebarView(() => {}, store)
@@ -256,13 +240,16 @@ describe('sharing one store between the sidebar and the changed-files pane', () 
 
     await store.ready
     await sidebar.gitRepoIDsReady
+    await sidebar.ready
     columns.show(workspace({ id: 'a', path: '/a' }))
     await tick()
 
     // One bridge call total — not one each for the sidebar and the pane.
     expect(stubs.callCount).toBe(1)
-    // Both consumers agree 'a' is a repo: the pane mounted its changes split...
+    // Both consumers agree 'a' is a repo: the pane mounted its changes split, and the sidebar row
+    // has its git badge.
     expect(queryByRole(columns.el, 'region', { name: 'Changed files' })).not.toBeNull()
+    expect(gitBadge(sidebar)).not.toBeNull()
 
     sidebar.dispose()
     columns.dispose()
@@ -270,16 +257,18 @@ describe('sharing one store between the sidebar and the changed-files pane', () 
 
   it('refreshes both consumers from one read on a window focus event', async () => {
     const stubs: Stubs = { callCount: 0, ids: [] }
-    vi.stubGlobal('steward', stubApi(stubs))
+    vi.stubGlobal('steward', stubApi(stubs, listed))
     const store = newStore()
 
     const sidebar = new SidebarView(() => {}, store)
     const columns = new WorkspaceColumnsView({ terminals: fakeTerminals(), viewer: fakeViewer(), gitRepos: store })
     document.body.append(columns.el)
+    await sidebar.ready
     columns.show(workspace({ id: 'a', path: '/a' }))
     await tick()
     // Not a repo yet, per the empty first answer.
     expect(queryByRole(columns.el, 'region', { name: 'Changed files' })).toBeNull()
+    expect(gitBadge(sidebar)).toBeNull()
 
     stubs.ids = ['a']
     window.dispatchEvent(new Event('focus'))
@@ -287,6 +276,7 @@ describe('sharing one store between the sidebar and the changed-files pane', () 
 
     expect(stubs.callCount).toBe(2)
     expect(queryByRole(columns.el, 'region', { name: 'Changed files' })).not.toBeNull()
+    expect(gitBadge(sidebar)).not.toBeNull()
 
     sidebar.dispose()
     columns.dispose()

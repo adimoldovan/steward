@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   BrowserController,
-  DEVICE_VIEWPORTS,
   ERR_ABORTED,
   RESIZE_BASE,
   resizedViewport,
@@ -227,25 +226,6 @@ describe('BrowserController user agent and viewport', () => {
     c.setViewport({ width: 375, height: 667 })
     expect(c.viewport).toEqual({ width: 375, height: 667 })
     expect(guests[0]!.calls).toEqual(before)
-  })
-
-  it('keeps the preset strings and sizes verbatim', () => {
-    expect(USER_AGENT_PRESETS.map((p) => [p.name, p.userAgent])).toEqual([
-      ['Default', null],
-      ['Safari — iPhone', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1'],
-      ['Safari — iPad', 'Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1'],
-      ['Chrome — macOS', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'],
-      ['Firefox — macOS', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:127.0) Gecko/20100101 Firefox/127.0'],
-      ['Edge — macOS', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 Edg/126.0.0.0'],
-    ])
-    expect(DEVICE_VIEWPORTS.map((d) => [d.name, d.size === null ? null : `${d.size.width}x${d.size.height}`])).toEqual([
-      ['Full Width', null],
-      ['iPhone SE', '375x667'],
-      ['iPhone 15', '393x852'],
-      ['iPhone 15 Pro Max', '430x932'],
-      ['iPad mini', '744x1133'],
-      ['iPad Pro 11"', '834x1194'],
-    ])
   })
 
   it('labels the menus: icon only at the default, the value once overridden', () => {

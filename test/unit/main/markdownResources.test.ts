@@ -213,9 +213,7 @@ describe('the preview scheme', () => {
           .filter((line) => /MARKDOWN_SCHEME|steward-markdown/.test(line) && /\.handle\(/.test(line))
           .map((line) => `${name}: ${line.trim()}`),
       )
-    expect(calls).toEqual([
-      'main.ts: session.defaultSession.protocol.handle(MARKDOWN_SCHEME, markdownResourceHandler(workspaceRoot))',
-    ])
+    expect(calls).toEqual([expect.stringMatching(/^main\.ts: (?:session\.)?defaultSession\.protocol\.handle\(MARKDOWN_SCHEME\b/)])
   })
 
   it('is not among the schemes the browser partition handles', () => {

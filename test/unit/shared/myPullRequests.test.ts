@@ -34,7 +34,9 @@ describe('my pull requests', () => {
     expect(sectionSearch('team', { created: 'created', review: 'created', excludedOwners: [] })).toBe(
       'is:pr is:open archived:false review-requested:@me -user-review-requested:@me sort:updated-desc',
     )
-    expect(sectionBrowseURL('created', query)).toBe(`https://github.com/pulls?q=${encodeURIComponent(sectionSearch('created', query))}`)
+    expect(sectionBrowseURL('created', query)).toBe(
+      'https://github.com/pulls?q=is%3Apr%20is%3Aopen%20archived%3Afalse%20author%3A%40me%20sort%3Acreated-desc',
+    )
   })
 
   it('leaves the excluded owners out of every section', () => {

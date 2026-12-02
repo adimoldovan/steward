@@ -2,32 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspacePanesView } from '../../../src/renderer/workspacePanes.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import { getByRole, queryAllByRole } from '../helpers/query.ts'
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'ws-1',
-    name: 'steward',
-    path: '/code/steward',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: [{ name: 'build', command: 'make build', shortcut: null }],
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'ws-1', name: 'steward', path: '/code/steward', commands: [{ name: 'build', command: 'make build', shortcut: null }], ...overrides })
 }
 
 function stubApi(): StewardApi {
@@ -91,7 +70,12 @@ describe('WorkspacePanesView', () => {
 
     panes.show(workspace())
 
-    expect(shellSideChildren()).toEqual(['command-bar', 'terminal-pane'])
+    const bar = getByRole(document.body, 'tablist', { name: 'Terminals' })
+    const shell = getByRole(document.body, 'region', { name: 'Shell' })
+    const shellSide = shell.parentElement!
+    expect(bar.compareDocumentPosition(shell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(shellSide.contains(bar)).toBe(true)
+    expect(shellSide.contains(getByRole(document.body, 'region', { name: 'Claude' }))).toBe(false)
     panes.dispose()
   })
 

@@ -7,6 +7,11 @@ export const REMOTE_LIST_FRESHNESS_MS = 300_000
 /** How long a resolved browse link is served from the cache — "which repo is this" changes far less than the list. */
 export const BROWSE_URL_FRESHNESS_MS = 3_600_000
 
+/** The badge says `100+` once the list holds the fetch limit, so a truncated list is never shown as complete. */
+export function cappedCountLabel(limit: number): (count: number) => string {
+  return (count) => (count >= limit ? `${limit}+` : String(count))
+}
+
 /** The three-part message every non-list state renders (`RemoteListMessage`). `icon` is a codicon name. */
 export interface RemoteListMessage {
   readonly icon: string

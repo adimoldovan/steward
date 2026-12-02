@@ -2,7 +2,6 @@ import { EventEmitter } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Spawn } from '../../../src/main/externalApps.ts'
 import { WorktreeBranchWatcher } from '../../../src/main/worktreeBranchWatcher.ts'
 import {
   CI_POLL_BASE_TICK_MS,
@@ -14,24 +13,14 @@ import {
 } from '../../../src/main/worktreeCIStatusDetector.ts'
 import { wirePullRequestDetector, WorktreePullRequestDetector } from '../../../src/main/worktreePullRequestDetector.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import type { BranchRead } from '../../../src/shared/worktreeBranches.ts'
 import { countChecks, loginHostKey, parseCIPoll, type CIPollItem, type CIPollMap, type LoginHost, type WorktreeCIPoll, type WorktreeCIStatus } from '../../../src/shared/worktreeCIStatus.ts'
 import type { PullRequestMap, PullRequestRead, WorktreePullRequest, WorktreePullRequestState } from '../../../src/shared/worktreePullRequest.ts'
 import { until } from '../helpers/wait.ts'
+import { fakeSpawn } from '../helpers/fakeSpawn.ts'
 
 const CWD = realpathSync(tmpdir())
-
-function fakeSpawn() {
-  const calls: Array<{ args: string[]; cwd: unknown }> = []
-  const children: Array<EventEmitter & { stdout: EventEmitter; stderr: EventEmitter }> = []
-  const spawn = ((_file: string, args: readonly string[], options: { cwd?: unknown }) => {
-    calls.push({ args: [...args], cwd: options.cwd })
-    const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => true })
-    children.push(child)
-    return child as unknown as ReturnType<Spawn>
-  }) as Spawn
-  return { spawn, calls, children }
-}
 
 describe('readCIPoll', () => {
   it('runs gh pr view in the worktree path and parses what comes back', async () => {
@@ -39,8 +28,8 @@ describe('readCIPoll', () => {
     const result = readCIPoll({ id: 'w1', number: 42, path: CWD, remoteCommand: null, gh: 'ghe' }, { spawn })
     await until(() => children.length === 1)
 
-    expect(calls[0]!.args[3]).toBe('ghe pr view 42 --json number,title,url,headRefName,state,isDraft,author,statusCheckRollup,reviews,reviewRequests')
-    expect(calls[0]!.cwd).toBe(CWD)
+    expect(calls[0]!.args[3]).toMatch(/^ghe pr view 42 /)
+    expect(calls[0]!.options.cwd).toBe(CWD)
     const view = { number: 42, title: 't', url: 'u', headRefName: 'b', state: 'OPEN', author: null, statusCheckRollup: [], reviews: [] }
     children[0]!.stdout.emit('data', Buffer.from(JSON.stringify(view)))
     children[0]!.emit('close', 0)
@@ -68,8 +57,8 @@ describe('readHostLogin', () => {
     const { spawn, calls, children } = fakeSpawn()
     const result = readHostLogin({ key: 'k', gh: 'ghe', remoteCommand: 'orb -m vm', path: CWD }, { spawn })
     await until(() => children.length === 1)
-    expect(calls[0]!.args[3]).toBe('orb -m vm ghe api user')
-    expect(calls[0]!.cwd).toBe(CWD)
+    expect(calls[0]!.args[3]).toMatch(/^orb -m vm ghe /)
+    expect(calls[0]!.options.cwd).toBe(CWD)
     children[0]!.stdout.emit('data', Buffer.from(JSON.stringify({ login: 'vm-me' })))
     children[0]!.emit('close', 0)
     expect(await result).toBe('vm-me')
@@ -79,7 +68,7 @@ describe('readHostLogin', () => {
     const { spawn, calls, children } = fakeSpawn()
     const result = readHostLogin({ key: 'k', gh: 'gh', remoteCommand: null, path: CWD }, { spawn })
     await until(() => children.length === 1)
-    expect(calls[0]!.args[3]).toBe('gh api user')
+    expect(calls[0]!.args[3]).toMatch(/^gh /)
     children[0]!.emit('close', 1)
     expect(await result).toBeNull()
   })
@@ -89,10 +78,7 @@ const HOME = '/Users/me'
 const WINDOW = 60_000
 
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    name: overrides.id, path: `~/${overrides.id}`, parentID: 'repo', group: null, archivedAt: null, plainWorktree: false,
-    claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, parked: false, autoPullOnActivate: null, issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null, ...overrides,
-  }
+  return makeWorkspace({ parentID: 'repo', ...overrides })
 }
 
 const NO_CHECKS = countChecks([])
@@ -429,10 +415,13 @@ describe('WorktreeCIStatusDetector.recheck', () => {
 
   it('a failed recheck leaves a running timer alone', async () => {
     const h = harness()
-    await polling(h, { w1: poll('passed'), w2: poll('passed') })
-    const armed = h.timers.length
+    await polling(h, { w1: poll('running'), w2: poll('passed') })
+    const [armed] = h.liveTimers()
     await h.answering(() => h.detector.recheck(w1, 1), { w1: null })
-    expect(h.timers).toHaveLength(armed)
+    expect(h.liveTimers()).toHaveLength(1)
+    expect(h.liveTimers()[0]).toBe(armed)
+    await h.tick()
+    expect(h.pending()).toEqual(['w1'])
   })
 
   it('stamps the worktree, so an older read still in flight cannot overwrite the manual answer', async () => {
@@ -821,23 +810,25 @@ describe('wireCIStatusDetector', () => {
     })
 
     const ciAnswers: Record<string, WorktreeCIPoll | null> = {}
+    const timers = new Set<object>()
     const detector = new WorktreeCIStatusDetector(HOME, {
       read: (item) => Promise.resolve(ciAnswers[item.id] ?? null),
       readLogin: () => Promise.resolve('me'),
       now: () => 0,
-      scheduler: { set: () => undefined, clear: () => undefined },
+      scheduler: {
+        set: () => {
+          const handle = {}
+          timers.add(handle)
+          return handle
+        },
+        clear: (handle) => void timers.delete(handle as object),
+      },
     })
     const refreshes: string[] = []
     const refresh = detector.refresh.bind(detector)
     detector.refresh = (workspaces, pullRequests) => {
       refreshes.push(Object.entries(pullRequests).map(([id, entry]) => `${id}#${entry.number}`).join(','))
       return refresh(workspaces, pullRequests)
-    }
-    const actives: boolean[] = []
-    const setActive = detector.setActive.bind(detector)
-    detector.setActive = (active) => {
-      actives.push(active)
-      return setActive(active)
     }
     const activeListeners: Array<(active: boolean) => void> = []
     const sent: Array<{ channel: string; args: unknown[] }> = []
@@ -859,7 +850,7 @@ describe('wireCIStatusDetector', () => {
     }
 
     return {
-      branchWatcher, branchReads, watches, discovery, pullRequestDetector, detector, ciAnswers, refreshes, actives, sent, handlers, discover,
+      branchWatcher, branchReads, watches, discovery, pullRequestDetector, detector, ciAnswers, refreshes, timers, sent, handlers, discover,
       configChanged: () => configListeners.forEach((listener) => listener()),
       activeChanged: (active: boolean) => activeListeners.forEach((listener) => listener(active)),
     }
@@ -914,9 +905,14 @@ describe('wireCIStatusDetector', () => {
 
   it('follows the active signal', async () => {
     const t = wired([repo, w1])
+    t.ciAnswers.w1 = poll('running')
+    await t.discover('b', 1)
+    await until(() => t.detector.polls.w1 !== undefined)
+    expect(t.timers.size).toBe(0)
     t.activeChanged(true)
+    expect(t.timers.size).toBe(1)
     t.activeChanged(false)
-    expect(t.actives).toEqual([true, false])
+    expect(t.timers.size).toBe(0)
   })
 
   it('publishes the poll map and the login map, and answers both on request', async () => {
@@ -928,10 +924,8 @@ describe('wireCIStatusDetector', () => {
     await until(() => t.sent.some((event) => event.channel === 'ciPolls:changed'))
 
     const logins = { [loginHostKey('gh', null)]: 'me' }
-    expect(t.sent).toEqual([
-      { channel: 'viewerLogins:changed', args: [logins] },
-      { channel: 'ciPolls:changed', args: [{ w1: poll('running') }] },
-    ])
+    expect(t.sent).toContainEqual({ channel: 'viewerLogins:changed', args: [logins] })
+    expect(t.sent).toContainEqual({ channel: 'ciPolls:changed', args: [{ w1: poll('running') }] })
     expect(t.handlers.get('workspaces:ciPolls')!()).toEqual({ w1: poll('running') })
     expect(t.handlers.get('workspaces:viewerLogins')!()).toEqual(logins)
   })

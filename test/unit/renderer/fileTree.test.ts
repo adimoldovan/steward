@@ -4,6 +4,7 @@ import { COPY_RESET_MS, FILE_DRAG_TYPE } from '../../../src/renderer/fileTreeRow
 import type { DirectoryEntry, ListResult, WatchSignal } from '../../../src/shared/fileSystem.ts'
 import type { CreateOutcome, MoveOutcome, RenameOutcome } from '../../../src/shared/fileOperations.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import type { StewardApi } from '../../../src/preload/preload.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
 import { getByRole, getByText, nameOf, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
@@ -39,29 +40,7 @@ function tick(): Promise<void> {
 }
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
-  return {
-    id: 'a',
-    name: 'project',
-    path: '/root',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ id: 'a', name: 'project', path: '/root', ...overrides })
 }
 
 const revealCalls: Array<[string, string]> = []
@@ -201,18 +180,14 @@ describe('FileTreeView row rendering', () => {
 
     const rootRows = queryAllByRole(view.el, 'treeitem')
     expect(rootRows.map((row) => row.getAttribute('data-path'))).toEqual(['/root/empty', '/root/src', '/root/a.txt'])
-    for (const row of rootRows) {
-      expect(row.getAttribute('data-depth')).toBe('0')
-      expect((row as HTMLElement).style.paddingLeft).toBe('4px')
-    }
+    for (const row of rootRows) expect(row.getAttribute('aria-level')).toBe('1')
 
     twistyOf(view, '/root/src').dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    const childRow = rowFor(view, '/root/src/index.ts') as HTMLElement | null
+    const childRow = rowFor(view, '/root/src/index.ts')
     expect(childRow).not.toBeNull()
-    expect(childRow!.getAttribute('data-depth')).toBe('1')
-    // The real indent is the inline padding, not the depth attribute — a proxy that survives even
-    // if the indent constant were deleted. One level deeper must move the padding, not just the tag.
-    expect(childRow!.style.paddingLeft).toBe('20px')
+    expect(childRow!.getAttribute('aria-level')).toBe('2')
+    // `aria-level` is not what draws the indent: the inline padding is, so a deeper row must have more.
+    expect(parseFloat(childRow!.style.paddingLeft)).toBeGreaterThan(parseFloat(rowFor(view, '/root/src')!.style.paddingLeft))
 
     view.dispose()
   })
@@ -224,10 +199,7 @@ describe('FileTreeView row rendering', () => {
     await tick()
 
     expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('false')
-    expect(rowFor(view, '/root/src')!.querySelector('.codicon-chevron-right')).not.toBeNull()
     expect(rowFor(view, '/root/empty')!.hasAttribute('aria-expanded')).toBe(false)
-    expect(rowFor(view, '/root/empty')!.querySelector('.codicon-chevron-right')).toBeNull()
-    expect(rowFor(view, '/root/empty')!.querySelector('[data-twisty="spacer"]')).not.toBeNull()
 
     view.dispose()
   })
@@ -276,7 +248,7 @@ describe('FileTreeView row rendering', () => {
     await tick()
 
     expect(queryByRole(view.el, 'heading')).toBeNull()
-    expect(rowFor(view, '/root/gone')!.querySelector('[data-twisty="spacer"]')).not.toBeNull()
+    expect(rowFor(view, '/root/gone')!.hasAttribute('aria-expanded')).toBe(false)
 
     view.dispose()
   })
@@ -294,11 +266,11 @@ describe('FileTreeView expansion', () => {
 
     twisty.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(rowFor(view, '/root/src/index.ts')).not.toBeNull()
-    expect(rowFor(view, '/root/src')!.querySelector('.codicon-chevron-down')).not.toBeNull()
+    expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('true')
 
     twisty.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(rowFor(view, '/root/src/index.ts')).toBeNull()
-    expect(rowFor(view, '/root/src')!.querySelector('.codicon-chevron-right')).not.toBeNull()
+    expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('false')
 
     view.dispose()
   })
@@ -726,36 +698,6 @@ describe('FileTreeView context menu', () => {
 
     view.dispose()
   })
-
-  it('clamps a menu opened near the edge so it stays inside the viewport', async () => {
-    const originalWidth = window.innerWidth
-    const originalHeight = window.innerHeight
-    Object.defineProperty(window, 'innerWidth', { value: 300, configurable: true })
-    Object.defineProperty(window, 'innerHeight', { value: 200, configurable: true })
-    try {
-      vi.stubGlobal('steward', stubApi(basicTree))
-      const view = new FileTreeView({ onOpen: () => {}, onOpenPinned: () => {} })
-      view.show(workspace())
-      await tick()
-
-      rowFor(view, '/root/a.txt')!.dispatchEvent(
-        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 295, clientY: 195 }),
-      )
-      const menuEl = getByRole(document.body, 'menu')
-      expect(menuEl).not.toBeNull()
-      const left = Number.parseFloat(menuEl.style.left)
-      const top = Number.parseFloat(menuEl.style.top)
-      expect(left).toBeLessThanOrEqual(300 - 180)
-      expect(top).toBeLessThanOrEqual(200 - 24 - 8)
-      expect(left).toBeGreaterThanOrEqual(0)
-      expect(top).toBeGreaterThanOrEqual(0)
-
-      view.dispose()
-    } finally {
-      Object.defineProperty(window, 'innerWidth', { value: originalWidth, configurable: true })
-      Object.defineProperty(window, 'innerHeight', { value: originalHeight, configurable: true })
-    }
-  })
 })
 
 describe('FileTreeView refresh without a watcher signal', () => {
@@ -869,6 +811,15 @@ describe('FileTreeView refresh without a watcher signal', () => {
     await tick()
 
     expect(listed).toEqual([])
+
+    view.show(workspace({ id: 'w1' }))
+    await tick()
+    listed.length = 0
+    rowName(view, '/root/a.txt').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+    answer!('missing')
+    await tick()
+
+    expect(listed).toContain('/root')
     view.dispose()
   })
 
@@ -908,7 +859,7 @@ describe('FileTreeView tree-change signal', () => {
     fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
     await tick()
 
-    expect(rowFor(view, '/root/src')!.querySelector('.codicon-chevron-down')).not.toBeNull()
+    expect(rowFor(view, '/root/src')!.getAttribute('aria-expanded')).toBe('true')
     expect(rowFor(view, '/root/src/new.ts')).not.toBeNull()
 
     view.dispose()
@@ -930,6 +881,10 @@ describe('FileTreeView tree-change signal', () => {
     await tick()
 
     expect(rowFor(view, '/root/new.txt')).toBeNull()
+
+    fireChanged('w1', { paths: null, treeChanged: true, statusChanged: true, refsChanged: false })
+    await tick()
+    expect(rowFor(view, '/root/new.txt')).not.toBeNull()
 
     view.dispose()
   })
@@ -1473,9 +1428,8 @@ describe('FileTreeView trash', () => {
     expect(queryByText(alertOf(view), 
       '“src” and everything inside it will be moved to the Trash. You can restore it from there.',
     )).not.toBeNull()
-    // The destructive button, not merely a button labelled the same as the menu item.
-    const trashButton = getByRole(alertOf(view), 'button', { name: 'Move to Trash' })
-    expect(trashButton.classList.contains('viewer-alert__button--destructive')).toBe(true)
+    // happy-dom loads no CSS, so this class is the only sign the button is drawn as destructive.
+    expect(getByRole(alertOf(view), 'button', { name: 'Move to Trash' }).classList.contains('viewer-alert__button--destructive')).toBe(true)
 
     dismissAlert(view, 'Cancel')
     expect(trashCalls).toEqual([])

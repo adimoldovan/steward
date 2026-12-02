@@ -199,16 +199,3 @@ describe('external:openOnGitHub', () => {
     expect(shell.openExternal).not.toHaveBeenCalled()
   })
 })
-
-// The behaviour is pinned in `worktreePullRequestActions.test.ts` against fakes; this pins only that
-// `registerHandlers` puts both channels on the bus. An id with no worktree never reaches `gh`.
-describe('the worktree PR channels', () => {
-  it('registers external:openPullRequest and pullRequests:recheck', async () => {
-    await writeWorkspaces([])
-
-    expect(handlers.has('external:openPullRequest')).toBe(true)
-    await expect(handlers.get('pullRequests:recheck')!({}, 'gone')).resolves.toBeUndefined()
-    handlers.get('external:openPullRequest')!({}, 'gone')
-    expect(shell.openExternal).not.toHaveBeenCalled()
-  })
-})

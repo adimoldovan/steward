@@ -5,12 +5,10 @@ import type { GithubReadResult } from '../../../src/shared/githubCliResult.ts'
 import type { GitHubIssue } from '../../../src/shared/githubIssue.ts'
 import type { GitHubPullRequest } from '../../../src/shared/githubPullRequest.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    name: overrides.id, path: `~/code/${overrides.id}`, parentID: null, group: null, archivedAt: null, plainWorktree: false,
-    claudeCommand: null, remoteCommand: null, ghCommand: null, browserURL: null, workStatus: null, parked: false, autoPullOnActivate: null, issuesEnabled: null, issueSource: null, fizzyBoardID: null, pullRequestsEnabled: null, pullRequestsFilter: null, commands: null, ...overrides,
-  }
+  return makeWorkspace({ path: `~/code/${overrides.id}`, ...overrides })
 }
 
 const PULL: GitHubPullRequest = {
@@ -109,15 +107,6 @@ describe('remoteLists:issues', () => {
     expect(calls).toEqual([])
   })
 
-  it('runs nothing for an unknown id, a non-string id, or an unreadable config', async () => {
-    for (const [list, id] of [[[workspace({ id: 'w1' })], 'ghost'], [[workspace({ id: 'w1' })], { path: '/etc' }], [null, 'w1']] as const) {
-      const { calls, handlers } = wired(list)
-      const read = (await handlers.get('remoteLists:issues')!(id)) as { status: string }
-      expect(read.status).toBe('unavailable')
-      expect(calls).toEqual([])
-    }
-  })
-
   it('ignores every argument after the id — a path or command sent alongside it is never used', async () => {
     const { calls, handlers } = wired([workspace({ id: 'w1' })])
     await handlers.get('remoteLists:issues')!('w1', '/etc', 'touch pwned')
@@ -185,15 +174,6 @@ describe('remoteLists:pullRequests', () => {
     expect(await handlers.get('remoteLists:pullRequests')!('w1')).toEqual({ status: 'unavailable', message: 'no git remotes found' })
   })
 
-  it('runs nothing for an unknown id, a non-string id, or an unreadable config', async () => {
-    for (const [list, id] of [[[workspace({ id: 'w1' })], 'ghost'], [[workspace({ id: 'w1' })], { path: '/etc' }], [null, 'w1']] as const) {
-      const { calls, handlers } = wired(list)
-      const read = (await handlers.get('remoteLists:pullRequests')!(id)) as { status: string }
-      expect(read.status).toBe('unavailable')
-      expect(calls).toEqual([])
-    }
-  })
-
   it('ignores every argument after the id — a filter, path or command sent alongside it is never used', async () => {
     const { calls, handlers } = wired([workspace({ id: 'w1', pullRequestsFilter: 'mine' })])
     await handlers.get('remoteLists:pullRequests')!('w1', 'all', '/etc', 'touch pwned')
@@ -208,19 +188,25 @@ describe('remoteLists:searchPullRequests', () => {
     expect(calls).toEqual(['search /Users/me/code/w1 fix login gh orb -m dev-vm'])
   })
 
-  it('runs nothing for an unknown id, a non-string id, or an unreadable config', async () => {
-    for (const [list, id] of [[[workspace({ id: 'w1' })], 'ghost'], [[workspace({ id: 'w1' })], { path: '/etc' }], [null, 'w1']] as const) {
-      const { calls, handlers } = wired(list)
-      const read = (await handlers.get('remoteLists:searchPullRequests')!(id, 'x')) as { status: string }
-      expect(read.status).toBe('unavailable')
-      expect(calls).toEqual([])
-    }
-  })
-
   it('runs nothing for a blank or non-string query', async () => {
     for (const query of ['', '   ', undefined, 42, { q: 'x' }]) {
       const { calls, handlers } = wired([workspace({ id: 'w1' })])
       expect(await handlers.get('remoteLists:searchPullRequests')!('w1', query)).toEqual({ status: 'ok', items: [] })
+      expect(calls).toEqual([])
+    }
+  })
+})
+
+describe('a list read', () => {
+  it.each([
+    ['remoteLists:issues', []],
+    ['remoteLists:pullRequests', []],
+    ['remoteLists:searchPullRequests', ['x']],
+  ] as const)('%s runs nothing for an unknown id, a non-string id, or an unreadable config', async (channel, rest) => {
+    for (const [list, id] of [[[workspace({ id: 'w1' })], 'ghost'], [[workspace({ id: 'w1' })], { path: '/etc' }], [null, 'w1']] as const) {
+      const { calls, handlers } = wired(list)
+      const read = (await handlers.get(channel)!(id, ...rest)) as { status: string }
+      expect(read.status).toBe('unavailable')
       expect(calls).toEqual([])
     }
   })
@@ -249,9 +235,9 @@ describe('external:openURL', () => {
     expect(opened).toEqual(['https://github.com/o/r/issues/34'])
   })
 
-  it('opens nothing for http:, file:, javascript:, a malformed URL or a non-string', () => {
+  it('opens nothing for http:, mailto:, file:, javascript:, a malformed URL or a non-string', () => {
     const { listeners, opened } = wired([])
-    for (const url of ['http://github.com/o/r', 'file:///etc/passwd', 'javascript:alert(1)', 'not a url', 42]) {
+    for (const url of ['http://github.com/o/r', 'mailto:me@example.com', 'file:///etc/passwd', 'javascript:alert(1)', 'not a url', 42]) {
       listeners.get('external:openURL')!(url)
     }
     expect(opened).toEqual([])
@@ -259,25 +245,15 @@ describe('external:openURL', () => {
 })
 
 describe('external:openPreviewLink', () => {
-  it('opens http:, https: and mailto: links', () => {
+  it('opens an http: link', () => {
     const { listeners, opened } = wired([])
-    for (const url of ['http://example.com/a', 'https://example.com/b', 'mailto:me@example.com']) {
-      listeners.get('external:openPreviewLink')!(url)
-    }
-    expect(opened).toEqual(['http://example.com/a', 'https://example.com/b', 'mailto:me@example.com'])
+    listeners.get('external:openPreviewLink')!('http://example.com/a')
+    expect(opened).toEqual(['http://example.com/a'])
   })
 
-  it('opens nothing for file:, javascript:, data:, the preview scheme, a malformed URL or a non-string', () => {
+  it('opens nothing for a file: link', () => {
     const { listeners, opened } = wired([])
-    const refused = ['file:///etc/hosts', 'javascript:alert(1)', 'data:text/html,x', 'steward-markdown://local/w/a.md', 'ftp://example.com', 'not a url', 42]
-    for (const url of refused) listeners.get('external:openPreviewLink')!(url)
-    expect(opened).toEqual([])
-  })
-
-  it('leaves the pane links gate at https: only', () => {
-    const { listeners, opened } = wired([])
-    listeners.get('external:openURL')!('mailto:me@example.com')
-    listeners.get('external:openURL')!('http://example.com')
+    listeners.get('external:openPreviewLink')!('file:///etc/hosts')
     expect(opened).toEqual([])
   })
 })

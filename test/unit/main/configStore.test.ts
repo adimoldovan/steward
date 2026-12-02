@@ -31,6 +31,7 @@ import {
 } from '../../../src/main/configStore.ts'
 import { DISABLED } from '../../../src/shared/idleEviction.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 
 let root: string
 let configDir: string
@@ -66,7 +67,10 @@ describe('readWorkspaces', () => {
 
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error('expected ok')
-    expect(result.workspaces).toHaveLength(2)
+    expect(result.workspaces.map(({ id, name, path }) => ({ id, name, path }))).toEqual([
+      { id: 'a', name: 'Repo', path: repoPath },
+      { id: 'b', name: 'Plain', path: plainPath },
+    ])
   })
 
   it('returns an empty list, not an error, when the file is missing', async () => {
@@ -168,29 +172,7 @@ describe('readGitRepoIDs', () => {
 })
 
 describe('mutateWorkspacesDetailed', () => {
-  const fixtureWorkspace = (overrides: Partial<Workspace> = {}): Workspace => ({
-    id: 'a',
-    name: 'Repo',
-    path: '/repo',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  })
+  const fixtureWorkspace = (overrides: Partial<Workspace> = {}): Workspace => makeWorkspace({ id: 'a', name: 'Repo', path: '/repo', ...overrides })
 
   it('carries changedIDs and the mutated list through on a written outcome', async () => {
     await mkdir(configDir, { recursive: true })
@@ -225,29 +207,7 @@ describe('mutateWorkspacesDetailed', () => {
 })
 
 describe('writeWorkspaces', () => {
-  const workspace = (overrides: Partial<Workspace> = {}): Workspace => ({
-    id: 'a',
-    name: 'Repo',
-    path: '/repo',
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  })
+  const workspace = (overrides: Partial<Workspace> = {}): Workspace => makeWorkspace({ id: 'a', name: 'Repo', path: '/repo', ...overrides })
 
   // There is no standalone `writeWorkspaces` export — every production write goes through
   // `mutateWorkspacesDetailed` (`ipc.ts`'s `workspaces:mutate` handler), so this drives the same
@@ -301,10 +261,12 @@ describe('writeWorkspaces', () => {
     expect(after.workspaces[0].id).toBe('a')
   })
 
-  it('leaves no temp file behind after a successful write', async () => {
+  it('leaves no temp file behind after a successful write of any atomically written file', async () => {
     await writeWorkspaces([workspace()])
+    await writeDefaultClaudeCommand('sv claude')
+    await writeWorktreesFolder('/Users/Shared/wt')
 
-    expect(await readdir(configDir)).toEqual(['workspaces.json'])
+    expect((await readdir(configDir)).sort()).toEqual(['claude-command.json', 'workspaces.json', 'worktrees-folder.json'])
   })
 
   it('fires onConfigChanged after a successful write, and not after a refused one', async () => {
@@ -368,11 +330,18 @@ describe('readCollapsedGroups', () => {
   })
 })
 
-describe('writeCollapsedGroups', () => {
-  it('writes under configDir() and nowhere else', async () => {
+describe('the settings files', () => {
+  it('are written under configDir() and nowhere else', async () => {
     await writeCollapsedGroups(['Work'])
+    await writeSplitRatio(0.4)
+    await writeSidebarWidth(300)
+    await writeWordWrap(true)
 
-    expect(JSON.parse(await readFile(join(configDir, 'sidebar-state.json'), 'utf8'))).toEqual(['Work'])
+    const stored = async (file: string): Promise<unknown> => JSON.parse(await readFile(join(configDir, file), 'utf8'))
+    expect(await stored('sidebar-state.json')).toEqual(['Work'])
+    expect(await stored('split-ratio.json')).toBe(0.4)
+    expect(await stored('sidebar-width.json')).toBe(300)
+    expect(await stored('word-wrap.json')).toBe(true)
     expect(await readdir(root)).toEqual(['steward'])
   })
 })
@@ -416,13 +385,6 @@ describe('the split ratio', () => {
 
     expect(await readSplitRatio()).toBe(0.5)
   })
-
-  it('writes under configDir() and nowhere else', async () => {
-    await writeSplitRatio(0.4)
-
-    expect(JSON.parse(await readFile(join(configDir, 'split-ratio.json'), 'utf8'))).toBe(0.4)
-    expect(await readdir(root)).toEqual(['steward'])
-  })
 })
 
 describe('the sidebar width', () => {
@@ -451,13 +413,6 @@ describe('the sidebar width', () => {
     await writeFile(join(configDir, 'sidebar-width.json'), '"wide"')
 
     expect(await readSidebarWidth()).toBe(260)
-  })
-
-  it('writes under configDir() and nowhere else', async () => {
-    await writeSidebarWidth(300)
-
-    expect(JSON.parse(await readFile(join(configDir, 'sidebar-width.json'), 'utf8'))).toBe(300)
-    expect(await readdir(root)).toEqual(['steward'])
   })
 })
 
@@ -497,13 +452,6 @@ describe('the editor word-wrap setting', () => {
 
     expect(await readWordWrap()).toBe(false)
   })
-
-  it('writes under configDir() and nowhere else', async () => {
-    await writeWordWrap(true)
-
-    expect(JSON.parse(await readFile(join(configDir, 'word-wrap.json'), 'utf8'))).toBe(true)
-    expect(await readdir(root)).toEqual(['steward'])
-  })
 })
 
 describe('the sidebar visibility setting', () => {
@@ -528,16 +476,16 @@ describe('the sidebar visibility setting', () => {
   })
 
   // Two writers now: the View-menu item and the title bar's button. Interleaved open-truncate-write
-  // on one file can leave a half-written value, which then reads back as the fallback. A runtime
-  // test cannot show this — three five-byte writes settle in submission order either way — so this
-  // reads the source, and reddens when the queue is taken back out.
-  it('writes through a queue, as the ratio writer beside it does', async () => {
-    const source = await readFile(
-      join(import.meta.dirname, '..', '..', '..', 'src', 'main', 'configStore.ts'),
-      'utf8',
-    )
-    const writer = source.slice(source.indexOf('async function writeFlag('))
-    expect(writer.slice(0, writer.indexOf('\n}\n'))).toContain('flagQueue.run(')
+  // on one file can leave a half-written value, such as `truee`, which reads back as the fallback.
+  // One burst loses the race only some of the time, so this runs a hundred.
+  it('keeps the last of many writes asked for at once', async () => {
+    for (let round = 0; round < 100; round++) {
+      const last = round % 2 === 1
+      const values: boolean[] = Array.from({ length: 40 }, (_, i) => i % 2 === 0)
+      values.push(last)
+      await Promise.all(values.map((value) => writeSidebarVisible(value)))
+      expect(await readSidebarVisible(), `round ${round}`).toBe(last)
+    }
   })
 })
 
@@ -559,11 +507,6 @@ describe('the default claude command setting', () => {
     await writeFile(join(configDir, 'claude-command.json'), '{"command":"sv claude"}')
 
     expect(readDefaultClaudeCommand()).toBe('claude')
-  })
-
-  it('leaves no temp file behind', async () => {
-    await writeDefaultClaudeCommand('sv claude')
-    expect(await readdir(configDir)).toEqual(['claude-command.json'])
   })
 })
 
@@ -601,11 +544,6 @@ describe('the worktrees folder setting', () => {
 
     await writeWorktreesFolder(null)
     expect(await readWorktreesFolder()).toBeNull()
-  })
-
-  it('leaves no temp file behind', async () => {
-    await writeWorktreesFolder('/Users/Shared/wt')
-    expect(await readdir(configDir)).toEqual(['worktrees-folder.json'])
   })
 
   it('expands a hand-written tilde and drops a trailing slash', async () => {

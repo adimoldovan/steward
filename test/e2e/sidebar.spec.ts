@@ -1,61 +1,14 @@
 import { test, expect } from '@playwright/test'
-import { launchApp, terminalPanes, tokenColor, workspaceRow } from './launchApp.ts'
+import { launchApp, terminalPanes, workspaceRow } from './launchApp.ts'
 
-test('the sidebar renders fixture order and nesting, hides archived rows, and responds to clicks and the Next Workspace menu item', async () => {
-  const { app, window, workspaces, close } = await launchApp()
-  const path = (id: string): string => workspaces.find((workspace) => workspace.id === id)?.path ?? id
+test('the Next Workspace menu item moves the selection while the window is hidden', async () => {
+  const { app, window, close } = await launchApp()
 
   try {
-    const rows = window.locator('.sidebar-row')
-    await expect(rows).toHaveCount(9)
-
-    const rowInfo = await rows.evaluateAll((elements) =>
-      elements.map((element) => ({
-        className: element.className,
-        text: element.textContent?.trim() ?? '',
-      })),
-    )
-
-    expect(rowInfo.map((row) => row.className)).toEqual([
-      'sidebar-row sidebar-row--group',
-      'sidebar-row sidebar-row--workspace',
-      'sidebar-row sidebar-row--workspace',
-      'sidebar-row sidebar-row--worktree',
-      'sidebar-row sidebar-row--worktree',
-      'sidebar-row sidebar-row--group',
-      'sidebar-row sidebar-row--workspace',
-      'sidebar-row sidebar-row--workspace',
-      'sidebar-row sidebar-row--workspace',
-    ])
-
-    expect(rowInfo.map((row) => row.text)).toEqual([
-      'Alpha (2)',
-      'frontend',
-      'docs-site',
-      'wt-fix-nav',
-      'redesign',
-      'Beta (2)',
-      'billing-api',
-      'billing-worker',
-      'scratch',
-    ])
-    // The path left the row for its tooltip.
-    await expect(window.locator('[data-kind="workspace"]').filter({ hasText: 'frontend' })).toHaveAttribute('title', `frontend\n${path('alpha1')}`)
-
-    await expect(window.getByRole('region', { name: 'Workspaces', exact: true })).not.toContainText('old-experiment')
-    await expect(window.getByRole('region', { name: 'Workspaces', exact: true })).not.toContainText('wt-old-experiment')
-
-    await expect(window.getByText('No workspace selected', { exact: true })).toHaveCount(1)
-
     const frontendRow = workspaceRow(window, 'frontend')
     await frontendRow.click()
     await expect(terminalPanes(window)).toHaveCount(2)
     await expect(frontendRow).toHaveAttribute('aria-current', 'true')
-
-    const selectedColor = await frontendRow
-      .locator('[data-state]')
-      .evaluate((element) => getComputedStyle(element).color)
-    expect(selectedColor).toBe(await tokenColor(window, '--fg'))
 
     // ⌘M, then ⌃⌘]. A minimised window keeps the app's menu bar, so the accelerator still fires,
     // and Electron hands the handler no window because none is focused. That is the case

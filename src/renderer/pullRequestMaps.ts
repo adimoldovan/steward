@@ -8,8 +8,8 @@ export interface PullRequestMapSource {
 }
 
 /**
- * A renderer mirror of one map main publishes: one read at construction, then every push. The same
- * shape as `BranchStore`, for the PR detectors' three maps.
+ * A renderer mirror of one map main publishes: one read at construction, then every push. Backs the
+ * worktree branch map and the PR detectors' three maps.
  */
 export class PushedMapStore<T> {
   private map: T

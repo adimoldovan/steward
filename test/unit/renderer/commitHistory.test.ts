@@ -82,9 +82,16 @@ describe('relativeTime', () => {
 })
 
 describe('CommitHistory', () => {
-  it('second line holds author, time and short hash; pills are coloured by kind', async () => {
+  it('second line holds author, time and short hash', async () => {
+    fake.log.mockResolvedValue({ commits: [commit(1)], hasMore: false, upstream: null, base: null })
+    history.show('a')
+    await tick()
+    expect(getByText(commitRow(root()!, 1), new RegExp(`^author 1·.+·${hash(1).slice(0, 7)}$`))).not.toBeNull()
+  })
+
+  it('names the refs that point at a commit on its row', async () => {
     fake.log.mockResolvedValue({
-      commits: [commit(1, { branchOnly: true, tags: ['v1.0'] }), commit(2, { branchOnly: false })],
+      commits: [commit(1, { tags: ['v1.0'] }), commit(2)],
       hasMore: false,
       upstream: { name: 'origin/feat', hash: hash(1) },
       base: { name: 'origin/main', hash: hash(2) },
@@ -92,17 +99,37 @@ describe('CommitHistory', () => {
     history.show('a')
     await tick()
     const el = root()!
-    const first = commitRow(el, 1)
-    expect(getByText(first, new RegExp(`^author 1·.+·${hash(1).slice(0, 7)}$`))).not.toBeNull()
-    expect(refs(first)).toEqual([
-      ['upstream', 'origin/feat'],
-      ['tag', 'v1.0'],
-    ])
-    expect(refs(commitRow(el, 2))).toEqual([['base', 'origin/main']])
-    expect(first.hasAttribute('data-branch-only')).toBe(true)
-    expect(first.hasAttribute('data-inherited')).toBe(false)
-    expect(first.getAttribute('title')).toContain('Only on this branch')
-    expect(commitRow(el, 2).hasAttribute('data-inherited')).toBe(true)
+    expect(getByText(commitRow(el, 1), 'origin/feat')).not.toBeNull()
+    expect(getByText(commitRow(el, 1), 'v1.0')).not.toBeNull()
+    expect(getByText(commitRow(el, 2), 'origin/main')).not.toBeNull()
+  })
+
+  it('says in the tooltip when a commit is only on this branch', async () => {
+    fake.log.mockResolvedValue({
+      commits: [commit(1, { branchOnly: true }), commit(2, { branchOnly: false })],
+      hasMore: false,
+      upstream: null,
+      base: { name: 'origin/main', hash: hash(2) },
+    })
+    history.show('a')
+    await tick()
+    expect(commitRow(root()!, 1).title).toContain('Only on this branch')
+    expect(commitRow(root()!, 2).title).not.toContain('Only on this branch')
+  })
+
+  // `changedFiles.css` dims an inherited row from this attribute alone.
+  it('marks a commit inherited from the base, and none without a base', async () => {
+    const commits = [commit(1, { branchOnly: true }), commit(2, { branchOnly: false })]
+    fake.log.mockResolvedValue({ commits, hasMore: false, upstream: null, base: { name: 'origin/main', hash: hash(2) } })
+    history.show('a')
+    await tick()
+    expect(commitRow(root()!, 1).hasAttribute('data-inherited')).toBe(false)
+    expect(commitRow(root()!, 2).hasAttribute('data-inherited')).toBe(true)
+
+    fake.log.mockResolvedValue({ commits, hasMore: false, upstream: null, base: null })
+    history.show('b')
+    await tick()
+    expect(commitRow(root()!, 2).hasAttribute('data-inherited')).toBe(false)
   })
 
   it('a base equal to the upstream draws one pill', async () => {
@@ -113,40 +140,44 @@ describe('CommitHistory', () => {
     expect(refs(root()!)).toEqual([['upstream', 'origin/main']])
   })
 
-  it('no base: nothing is dimmed', async () => {
-    fake.log.mockResolvedValue({ commits: [commit(1)], hasMore: false, upstream: null, base: null })
-    history.show('a')
-    await tick()
-    expect(root()!.querySelector('[data-inherited]')).toBeNull()
-  })
-
-  it('draws one row per commit', async () => {
-    fake.log.mockResolvedValue({
-      commits: [commit(1, { pushed: false }), commit(2), commit(3)],
-      hasMore: false,
-      upstream: { name: 'origin/main', hash: hash(2) },
-      base: null,
+  describe('with one unpushed commit of three', () => {
+    beforeEach(async () => {
+      fake.log.mockResolvedValue({
+        commits: [commit(1, { pushed: false }), commit(2), commit(3)],
+        hasMore: false,
+        upstream: { name: 'origin/main', hash: hash(2) },
+        base: null,
+      })
+      history.show('a')
+      await tick()
     })
-    history.show('a')
-    await tick()
-    const el = root()!
-    expect(queryAllByText(el, /^subject \d$/).map((e) => e.textContent)).toEqual([
-      'subject 1',
-      'subject 2',
-      'subject 3',
-    ])
-    expect(queryAllByText(el, /^author \d$/).map((e) => e.textContent)).toEqual([
-      'author 1',
-      'author 2',
-      'author 3',
-    ])
-    expect(el.querySelectorAll('[data-unpushed]')).toHaveLength(1)
-    expect(commitRow(el, 1).hasAttribute('data-unpushed')).toBe(true)
-    expect(refs(el)).toEqual([['upstream', 'origin/main']])
-    expect(refs(commitRow(el, 2))).toEqual([['upstream', 'origin/main']])
-    expect(getByRole(el, 'button', { name: 'Commit history (3)' })).not.toBeNull()
-    expect(commitRow(el, 1).getAttribute('title')).toContain('\n\nsubject 1\n\nbody 1')
-    expect(onChange).toHaveBeenCalled()
+
+    it('draws one row per commit', () => {
+      const el = root()!
+      expect(queryAllByText(el, /^subject \d$/).map((e) => e.textContent)).toEqual([
+        'subject 1',
+        'subject 2',
+        'subject 3',
+      ])
+      expect(queryAllByText(el, /^author \d$/).map((e) => e.textContent)).toEqual([
+        'author 1',
+        'author 2',
+        'author 3',
+      ])
+      expect(commitRow(el, 1).getAttribute('title')).toContain('\n\nsubject 1\n\nbody 1')
+      expect(onChange).toHaveBeenCalled()
+    })
+
+    // The unpushed dot is drawn by CSS from this attribute alone.
+    it('marks the unpushed commit, and only it', () => {
+      const el = root()!
+      expect(el.querySelectorAll('[data-unpushed]')).toHaveLength(1)
+      expect(commitRow(el, 1).hasAttribute('data-unpushed')).toBe(true)
+    })
+
+    it('counts the commits in the header', () => {
+      expect(getByRole(root()!, 'button', { name: 'Commit history (3)' })).not.toBeNull()
+    })
   })
 
   it('renders a message as text', async () => {
@@ -167,7 +198,6 @@ describe('CommitHistory', () => {
     history.show('a')
     await tick()
     const more = getByRole(root()!, 'button', { name: 'Load more' })
-    expect(more.textContent).toBe('Load more')
     fake.log.mockResolvedValue({ commits: [commit(1), commit(2)], hasMore: false, upstream: null, base: null })
     more.click()
     await tick()
@@ -217,7 +247,6 @@ describe('CommitHistory', () => {
     expect(fake.commitFiles).toHaveBeenCalledTimes(1)
     expect(fake.commitFiles).toHaveBeenCalledWith('a', hash(1))
     const fileRow = root()!.querySelector<HTMLElement>(FILE_ROW)!
-    expect(fileRow.dataset['side']).toBe('commit')
     fileRow.click()
     expect(onOpenCommitDiff).toHaveBeenCalledWith(hash(1), 'src/a.ts')
 
@@ -279,8 +308,7 @@ describe('CommitHistory', () => {
     fake.log.mockResolvedValue({ commits: [commit(1)], hasMore: true, upstream: null, base: null })
     history.show('a')
     await tick()
-    const row = root()!.querySelector<HTMLElement>('[data-commit]')!
-    expect(row.getAttribute('role')).toBe('button')
+    const row = commitRow(root()!, 1)
     expect(row.tabIndex).toBe(0)
     row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await tick()

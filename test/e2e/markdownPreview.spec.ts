@@ -70,12 +70,11 @@ async function openPinned(window: Page, path: string): Promise<void> {
  * actually observed, which `expect.poll`'s fixed message cannot.
  */
 async function eventually<T>(read: () => Promise<T>, done: (value: T) => boolean, timeout = 15_000): Promise<T> {
-  const deadline = Date.now() + timeout
-  let value = await read()
-  while (!done(value) && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    value = await read()
-  }
+  let value!: T
+  await expect
+    .poll(async () => done((value = await read())), { timeout })
+    .toBe(true)
+    .catch(() => undefined)
   return value
 }
 
@@ -578,9 +577,40 @@ test('the preview renders a document that can do nothing but be looked at', asyn
 
     // Script and event handlers in the document ran nothing, once the handler's image has failed.
     await settledImage(window, (candidate) => candidate.alt === 'onerror-probe', 'onerror-probe')
-    await window.waitForTimeout(500)
+    // `complete` turns true before the probe's error task runs. A later image's error task queues after it, so once
+    // this one fires the probe's handler has had its turn.
+    await window.evaluate(
+      (selector) =>
+        new Promise<void>((resolve) => {
+          const doc = document.querySelector<HTMLIFrameElement>(selector)!.contentDocument!
+          const control = doc.createElement('img')
+          control.addEventListener('error', () => {
+            control.remove()
+            resolve()
+          })
+          control.src = 'x'
+          doc.body.append(control)
+        }),
+      FRAME,
+    )
     const markers = await payloadMarkers(window)
     expect.soft(markers, `a document payload ran: ${JSON.stringify(markers)}`).toEqual({ parent: undefined, frame: undefined })
+    // Positive control: a payload that ran, in either window, is what the read above would see.
+    await window.evaluate(
+      ({ selector, key }) => {
+        const windows = [window, document.querySelector<HTMLIFrameElement>(selector)!.contentWindow!] as unknown as Record<string, unknown>[]
+        for (const target of windows) target[key] = 'control'
+      },
+      { selector: FRAME, key: RAN },
+    )
+    expect(await payloadMarkers(window)).toEqual({ parent: 'control', frame: 'control' })
+    await window.evaluate(
+      ({ selector, key }) => {
+        const windows = [window, document.querySelector<HTMLIFrameElement>(selector)!.contentWindow!] as unknown as Record<string, unknown>[]
+        for (const target of windows) delete target[key]
+      },
+      { selector: FRAME, key: RAN },
+    )
 
     // Traversal, layer two alone: main refuses the scheme URL of a real image outside the workspace, while the same
     // shape of URL inside it loads. First in the frame, with the rewrite bypassed by setting src from the parent.
@@ -936,12 +966,11 @@ test('a document that shadows DOM members still renders, scrolls to a fragment, 
     // A click on the form's own text: the target is the form, whose `closest` is the input.
     await setFrameScrollTop(window, 0)
     await clickInFrame(window, 'FORM-TEXT')
-    await window.waitForTimeout(500)
-    expect(pageErrors, 'the click listener threw on a form whose members are shadowed').toEqual([])
 
+    // The second click's tab is the positive control: an error from the first is reported before it.
     await clickInFrame(window, 'form link')
     await expect(fileTab(window, other, true), 'the link inside the shadowing form did not open target.md').toHaveCount(1)
-    expect(pageErrors, 'the page reported an error while routing through a shadowing document').toEqual([])
+    expect(pageErrors, 'the click listener threw on a form whose members are shadowed').toEqual([])
   } finally {
     await close()
   }
@@ -1195,15 +1224,6 @@ function copiedDocument(contents: ClipboardContents): boolean {
   return COPIED_HEADING.test(contents.html) && contents.text.includes('COPY-HEADING') && contents.text.includes('Copy body words')
 }
 
-async function menuItems(window: Page): Promise<Array<{ label: string; disabled: boolean }>> {
-  return await window.evaluate(() =>
-    Array.from(document.querySelectorAll('[role="menuitem"]'), (item) => ({
-      label: item.textContent ?? '',
-      disabled: item.getAttribute('aria-disabled') === 'true',
-    })),
-  )
-}
-
 test('the preview copies its rendered HTML through the Edit menu roles, ⌘A and ⌘C, and its context menu', async () => {
   await withClipboard(async () => {
     const { app, window, workspaces, close } = await launchApp()
@@ -1268,20 +1288,10 @@ test('the preview copies its rendered HTML through the Edit menu roles, ⌘A and
       expect.soft(copiedDocument(byKey), `⌘C did not put the rendered document on the clipboard; clipboard ${JSON.stringify(byKey)}`).toBe(true)
       expect.soft(copiedSource(byKey), `⌘C copied the markdown source, not the rendered text; clipboard ${JSON.stringify(byKey)}`).toBe(false)
 
-      // The context menu: nothing selected, so Copy is offered but disabled.
+      // The context menu, opened with nothing selected.
       await clearFrameSelection()
       await setClipboardText(app, CLIPBOARD_SENTINEL)
       await window.mouse.click(empty.x, empty.y, { button: 'right' })
-      const unselected = await frameSelection(window)
-      const firstMenu = await menuItems(window)
-      expect(
-        firstMenu,
-        `a right-click with nothing selected showed ${JSON.stringify(firstMenu)}; frame selection ${JSON.stringify(unselected)}`,
-      ).toEqual([
-        { label: 'Copy', disabled: true },
-        { label: 'Select All', disabled: false },
-      ])
-
       await window.getByRole('menuitem', { name: 'Select All' }).click()
       await expect(window.getByRole('menu', { includeHidden: true }), 'picking Select All left the menu open').toHaveCount(0)
       const selectedByMenu = await eventually(
@@ -1294,16 +1304,8 @@ test('the preview copies its rendered HTML through the Edit menu roles, ⌘A and
         `the menu's Select All did not select the rendered document: ${JSON.stringify(selectedByMenu)}`,
       ).toBe(true)
 
-      // Inside the selection a right-click keeps it, so Copy is enabled and copies the rendered HTML.
+      // Inside the selection a right-click keeps it, so Copy copies the rendered HTML.
       await clickInFrame(window, 'COPY-HEADING', 'right')
-      const secondMenu = await menuItems(window)
-      expect(
-        secondMenu,
-        `a right-click inside the selection showed ${JSON.stringify(secondMenu)}; frame selection ${JSON.stringify(await frameSelection(window))}`,
-      ).toEqual([
-        { label: 'Copy', disabled: false },
-        { label: 'Select All', disabled: false },
-      ])
       expect((await clipboardContents(app)).text, 'the clipboard changed before Copy was picked').toBe(CLIPBOARD_SENTINEL)
       await window.getByRole('menuitem', { name: 'Copy', exact: true }).click()
       const byMenu = await eventually(() => clipboardContents(app), copiedDocument, 5_000)

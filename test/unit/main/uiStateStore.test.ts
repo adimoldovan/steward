@@ -102,25 +102,22 @@ describe('column ratios', () => {
   it('refuses to store a ratio that is not one', async () => {
     writeColumnRatios('a', { tree: 1.5, viewer: 0.5 })
     writeColumnRatios('b', { tree: 0.5, viewer: Number.NaN })
+    writeColumnRatios('c', { tree: 0.25, viewer: 0.6, changes: 1.5 })
     await expect(readFile(layoutPath(), 'utf8')).rejects.toThrow()
+
+    writeColumnRatios('d', { tree: 0.5, viewer: 0.5 })
+    expect(readColumnRatios('d')).toEqual({ tree: 0.5, viewer: 0.5 })
   })
 
-  it('round trips the remote-lists ratio, and refuses one that is not a ratio', () => {
+  it('round trips the remote-lists and changes ratios, and refuses one that is not a ratio', () => {
     writeColumnRatios('a', { tree: 0.25, viewer: 0.6, remoteLists: 0.55 })
     expect(readColumnRatios('a')).toEqual({ tree: 0.25, viewer: 0.6, remoteLists: 0.55 })
 
     writeColumnRatios('a', { tree: 0.25, viewer: 0.6, remoteLists: 2 })
     expect(readColumnRatios('a')).toEqual({ tree: 0.25, viewer: 0.6, remoteLists: 0.55 })
-  })
 
-  it('round trips the changes ratio alongside tree and viewer', () => {
-    writeColumnRatios('a', { tree: 0.25, viewer: 0.6, changes: 0.7 })
-    expect(readColumnRatios('a')).toEqual({ tree: 0.25, viewer: 0.6, changes: 0.7 })
-  })
-
-  it('refuses to store an out-of-range changes ratio, leaving nothing written at all', async () => {
-    writeColumnRatios('a', { tree: 0.25, viewer: 0.6, changes: 1.5 })
-    await expect(readFile(layoutPath(), 'utf8')).rejects.toThrow()
+    writeColumnRatios('b', { tree: 0.25, viewer: 0.6, changes: 0.7 })
+    expect(readColumnRatios('b')).toEqual({ tree: 0.25, viewer: 0.6, changes: 0.7 })
   })
 })
 

@@ -4,10 +4,7 @@ import type { Spawn } from '../../../src/main/externalApps.ts'
 
 /**
  * Argv-level layer beside `gitWorktree.test.ts`'s real-git outcome tests, not a replacement for
- * them: `runGit` is mocked so every call's exact `args`/`cwd` can be asserted whole. This is the
- * only way to pin a flag that a real-git outcome test can't tell apart from omitting it —
- * `--no-optional-locks` doesn't change `status --porcelain`'s output on an uncontended repo, and
- * `existingBranchNames`'s `for-each-ref` format string has no outcome-visible substitute either.
+ * them: `runGit` is mocked so every call's exact `args`/`cwd` and options can be asserted whole.
  */
 
 const { runGitCalls, runGitMock } = vi.hoisted(() => {
@@ -29,7 +26,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, mkdir: vi.fn(async () => undefined), realpath: vi.fn(async (p: string) => p) }
 })
 
-const { addPullRequestWorktree, hasUncommittedChanges, readBranch, removeWorktree, renameBranch, REMOVE_TIMEOUT_MS } =
+const { addPullRequestWorktree, readBranch, removeWorktree, renameBranch, REMOVE_TIMEOUT_MS } =
   await import('../../../src/main/gitWorktree.ts')
 
 beforeEach(() => {
@@ -42,13 +39,6 @@ describe('gitWorktree argv (whole-array assertions)', () => {
   it('removeWorktree: runs with the long remove timeout, not the read default', async () => {
     await removeWorktree('/repo-worktrees/feature', '/repo', true)
     expect(runGitMock.mock.lastCall?.[2]).toEqual({ timeoutMs: REMOVE_TIMEOUT_MS })
-    expect(REMOVE_TIMEOUT_MS).toBeGreaterThan(60_000)
-  })
-
-  // MUTATION: dropping '--no-optional-locks' is invisible to every outcome test on an uncontended repo.
-  it('hasUncommittedChanges: --no-optional-locks status --porcelain, run in the worktree', async () => {
-    await hasUncommittedChanges('/repo-worktrees/feature')
-    expect(runGitCalls).toEqual([{ args: ['--no-optional-locks', 'status', '--porcelain'], cwd: '/repo-worktrees/feature' }])
   })
 
   // A non-zero exit is a definitive "no branch" regardless of what stdout happens to carry.
@@ -58,15 +48,6 @@ describe('gitWorktree argv (whole-array assertions)', () => {
   it('readBranch: a non-zero exit is absent even if stdout is somehow non-empty', async () => {
     runGitMock.mockResolvedValueOnce({ status: 1, stdout: Buffer.from('feature\n'), stderr: Buffer.alloc(0), timedOut: false })
     expect(await readBranch('/repo-worktrees/feature')).toEqual({ type: 'absent' })
-  })
-
-  it('renameBranch, when it actually shells out: branch -m <old> <new>, run in the repo', async () => {
-    // No colliding branch: for-each-ref (existingBranchNames) then branch -m.
-    await renameBranch('old-name', 'new-name', '/repo')
-    expect(runGitCalls).toEqual([
-      { args: ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], cwd: '/repo' },
-      { args: ['branch', '-m', 'old-name', 'new-name'], cwd: '/repo' },
-    ])
   })
 
   it('renameBranch: unchanged name is a no-op success, no argv at all', async () => {

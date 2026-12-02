@@ -6,34 +6,13 @@ import {
   type ConfigDocument,
 } from '../../../src/shared/configFile.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import { setWorkspaceSettings } from '../../../src/shared/workspaceMutations.ts'
 
 const path = '/Users/me/.config/steward/workspaces.json'
 
 function workspace(overrides: Partial<Workspace> & { id: string }): Workspace {
-  return {
-    name: overrides.id,
-    path: `~/${overrides.id}`,
-    parentID: null,
-    group: null,
-    archivedAt: null,
-    plainWorktree: false,
-    claudeCommand: null,
-    remoteCommand: null,
-    ghCommand: null,
-    browserURL: null,
-    archiveCommand: null,
-    workStatus: null,
-    parked: false,
-    autoPullOnActivate: null,
-    issuesEnabled: null,
-    issueSource: null,
-    fizzyBoardID: null,
-    pullRequestsEnabled: null,
-    pullRequestsFilter: null,
-    commands: null,
-    ...overrides,
-  }
+  return makeWorkspace({ archiveCommand: null, ...overrides })
 }
 
 function parseOrThrow(text: string): ConfigDocument {
