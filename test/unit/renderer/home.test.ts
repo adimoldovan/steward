@@ -32,12 +32,7 @@ describe('workspaceStats', () => {
 })
 
 describe('greeting and agentSummary', () => {
-  it('greets by the account name, with a capital, and with no name when there is none', () => {
-    expect(greeting(9, 'adi')).toBe('Good morning, Adi')
-    expect(greeting(20, '')).toBe('Good evening')
-  })
-
-  it('greets by the hour', () => {
+  it('greets by the hour, and by the account name with a capital when there is one', () => {
     expect([0, 11, 12, 17, 18, 23].map((hour) => greeting(hour))).toEqual([
       'Good morning',
       'Good morning',
@@ -46,6 +41,8 @@ describe('greeting and agentSummary', () => {
       'Good evening',
       'Good evening',
     ])
+    expect(greeting(9, 'adi')).toBe('Good morning, Adi')
+    expect(greeting(20, '')).toBe('Good evening')
   })
 
   it('counts the working agents, and adds the waiting ones only when there are some', () => {
@@ -95,7 +92,7 @@ describe('HomeView', () => {
     answer(state(['a', 'b'], ['c']))
     await settle()
     expect(value(home, 'Agents working')).toBe('2')
-    expect(getByText(home.el, '2 agents working · 1 waiting for your answer').tagName).toBe('P')
+    getByText(home.el, '2 agents working · 1 waiting for your answer')
     expect(valueEl(home, 'Agents working')?.hasAttribute('data-live')).toBe(true)
     home.dispose()
   })

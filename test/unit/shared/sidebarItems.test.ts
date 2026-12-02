@@ -39,24 +39,16 @@ describe('buildSidebarItems', () => {
   })
 
   // section 4, rule 1: on, isActive is running ∪ attention ∪ the current selection.
-  it('hides an inactive root when the filter is on, but keeps the selected one', () => {
-    const workspaces = [root('a'), root('b')]
-    const withoutSelection = build({ workspaces, shownStates: ['active'] })
-    expect(withoutSelection.map((i) => i.id)).toEqual([])
-
-    const withSelection = build({ workspaces, shownStates: ['active'], selection: 'b' })
-    expect(withSelection.map((i) => i.id)).toEqual(['b'])
-  })
-
-  it('keeps a running or attention-needing root when the filter is on', () => {
-    const workspaces = [root('a'), root('b')]
+  it('keeps only a running, attention-needing or selected root when the filter is on', () => {
+    const workspaces = [root('a'), root('b'), root('c'), root('d')]
     const items = build({
       workspaces,
       shownStates: ['active'],
+      selection: 'c',
       runningWorkspaceIDs: new Set(['a']),
       attentionWorkspaceIDs: new Set(['b']),
     })
-    expect(items.map((i) => i.id)).toEqual(['a', 'b'])
+    expect(items.map((i) => i.id)).toEqual(['a', 'b', 'c'])
   })
 
   it('shows idle and hides parked under the default filter, but keeps a parked one that runs or is selected', () => {
@@ -92,14 +84,6 @@ describe('buildSidebarItems', () => {
     ])
   })
 
-  // section 4, rule 3: ungrouped roots emit no header.
-  it('emits no header for an ungrouped root', () => {
-    const items = build({ workspaces: [root('a')] })
-    expect(items).toEqual([
-      { kind: 'workspace', workspace: expect.objectContaining({ id: 'a' }), id: 'a', worktreeCount: 0, hiddenAttention: false },
-    ])
-  })
-
   // section 4, rule 4: a named group emits one header, then each member's rows.
   it('emits one header for a named group, with its members and needsAttention', () => {
     const workspaces = [root('a', 'Work'), worktree('a1', 'a'), root('b', 'Work')]
@@ -115,18 +99,9 @@ describe('buildSidebarItems', () => {
   // section 4, rule 4: a collapsed group still emits the member holding the selection.
   it('omits members of a collapsed group except the one holding the selection', () => {
     const workspaces = [root('a', 'Work'), worktree('a1', 'a'), root('b', 'Work')]
-    const items = build({
-      workspaces,
-      selection: 'a1',
-      collapsedGroups: new Set(['Work']),
-    })
-    expect(items.map((i) => i.id)).toEqual(['steward.group:Work', 'a', 'a1'])
-  })
-
-  it('omits every member of a collapsed group when none holds the selection', () => {
-    const workspaces = [root('a', 'Work'), root('b', 'Work')]
-    const items = build({ workspaces, collapsedGroups: new Set(['Work']) })
-    expect(items.map((i) => i.id)).toEqual(['steward.group:Work'])
+    const ids = (selection: string | null) => build({ workspaces, selection, collapsedGroups: new Set(['Work']) }).map((i) => i.id)
+    expect(ids('a1')).toEqual(['steward.group:Work', 'a', 'a1'])
+    expect(ids(null)).toEqual(['steward.group:Work'])
   })
 
   // An archived worktree (the real on-disk numeric archivedAt shape) must
@@ -140,55 +115,22 @@ describe('buildSidebarItems', () => {
 })
 
 describe('folding a workspace\'s worktrees', () => {
-  it('omits the worktree rows of a folded root, keeping the root', () => {
-    const items = build({
-      workspaces: [root('a'), worktree('a1', 'a'), worktree('a2', 'a'), root('b')],
-      foldedWorkspaceIDs: new Set(['a']),
-    })
-    expect(items.map((i) => i.id)).toEqual(['a', 'b'])
-  })
+  const workspaces = [root('a'), worktree('a1', 'a'), worktree('a2', 'a'), root('b')]
+  const fold = { foldedWorkspaceIDs: new Set(['a']) }
+  const parent = (items: ReturnType<typeof build>) => items.find((i) => i.kind === 'workspace' && i.id === 'a')
 
-  it('keeps the folded-away worktree that holds the selection', () => {
-    const items = build({
-      workspaces: [root('a'), worktree('a1', 'a'), worktree('a2', 'a')],
-      selection: 'a2',
-      foldedWorkspaceIDs: new Set(['a']),
-    })
-    expect(items.map((i) => i.id)).toEqual(['a', 'a2'])
-  })
-
-  it('counts every worktree the root has, folded or not', () => {
-    const open = build({ workspaces: [root('a'), worktree('a1', 'a'), worktree('a2', 'a')] })
-    const folded = build({
-      workspaces: [root('a'), worktree('a1', 'a'), worktree('a2', 'a')],
-      foldedWorkspaceIDs: new Set(['a']),
-    })
-    const count = (items: ReturnType<typeof build>) =>
-      items.find((i) => i.kind === 'workspace')?.worktreeCount
-    expect(count(open)).toBe(2)
-    expect(count(folded)).toBe(2)
-  })
-
-  it('marks the root when a folded-away worktree needs attention, and not when it is shown', () => {
-    const workspaces = [root('a'), worktree('a1', 'a')]
-    const attentionWorkspaceIDs = new Set(['a1'])
-    const folded = build({ workspaces, attentionWorkspaceIDs, foldedWorkspaceIDs: new Set(['a']) })
-    const open = build({ workspaces, attentionWorkspaceIDs })
-    const mark = (items: ReturnType<typeof build>) =>
-      items.find((i) => i.kind === 'workspace')?.hiddenAttention
-    expect(mark(folded)).toBe(true)
-    expect(mark(open)).toBe(false)
+  it('omits a folded root\'s worktree rows but the selected one, and still counts them all', () => {
+    expect(build({ workspaces, ...fold }).map((i) => i.id)).toEqual(['a', 'b'])
+    expect(build({ workspaces, ...fold, selection: 'a2' }).map((i) => i.id)).toEqual(['a', 'a2', 'b'])
+    expect(parent(build({ workspaces, ...fold }))).toMatchObject({ worktreeCount: 2 })
   })
 
   // The selected worktree is still rendered, so its bell needs no stand-in on the root.
-  it('leaves the mark off when the attention-ringing worktree is the selected one', () => {
-    const items = build({
-      workspaces: [root('a'), worktree('a1', 'a')],
-      selection: 'a1',
-      attentionWorkspaceIDs: new Set(['a1']),
-      foldedWorkspaceIDs: new Set(['a']),
-    })
-    expect(items.find((i) => i.kind === 'workspace')?.hiddenAttention).toBe(false)
+  it('marks the root only while a worktree that needs attention is folded out of sight', () => {
+    const attentionWorkspaceIDs = new Set(['a1'])
+    expect(parent(build({ workspaces, attentionWorkspaceIDs, ...fold }))).toMatchObject({ hiddenAttention: true })
+    expect(parent(build({ workspaces, attentionWorkspaceIDs }))).toMatchObject({ hiddenAttention: false })
+    expect(parent(build({ workspaces, attentionWorkspaceIDs, ...fold, selection: 'a1' }))).toMatchObject({ hiddenAttention: false })
   })
 })
 

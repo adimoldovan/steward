@@ -28,8 +28,12 @@ function drag(handle: HTMLElement, ...positions: number[]): void {
 }
 
 describe('sidebarResizer', () => {
-  it('starts at the default width', () => {
-    const { layout } = mount()
+  it('starts at the default width, and does not follow a pointer that never pressed the handle', () => {
+    const { layout, handle } = mount()
+    expect(width(layout)).toBe(`${SIDEBAR_DEFAULT_PX}px`)
+
+    handle.dispatchEvent(new PointerEvent('pointermove', { clientX: 400, pointerId: 1, bubbles: true }))
+
     expect(width(layout)).toBe(`${SIDEBAR_DEFAULT_PX}px`)
   })
 
@@ -60,14 +64,6 @@ describe('sidebarResizer', () => {
     drag(handle, SIDEBAR_DEFAULT_PX)
 
     expect(onCommit).not.toHaveBeenCalled()
-  })
-
-  it('does not follow a pointer that never pressed the handle', () => {
-    const { layout, handle } = mount()
-
-    handle.dispatchEvent(new PointerEvent('pointermove', { clientX: 400, pointerId: 1, bubbles: true }))
-
-    expect(width(layout)).toBe(`${SIDEBAR_DEFAULT_PX}px`)
   })
 
   it('returns to the default on a double click, and commits it', () => {

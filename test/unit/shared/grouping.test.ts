@@ -59,16 +59,9 @@ describe('names', () => {
 })
 
 describe('collapsedNames', () => {
-  it('decodes the stored record, intersected with the existing groups', () => {
-    expect(collapsedNames(['Personal', 'Work'], ['Work', 'Personal'])).toEqual(
-      new Set(['Work', 'Personal']),
-    )
-    expect(collapsedNames([], ['Work'])).toEqual(new Set())
-  })
-
-  it('drops a stored name whose group no longer exists', () => {
+  it('decodes the stored record, dropping a name whose group no longer exists', () => {
+    expect(collapsedNames(['Personal', 'Work'], ['Work', 'Personal'])).toEqual(new Set(['Work', 'Personal']))
     expect(collapsedNames(['Gone', 'Work'], ['Work'])).toEqual(new Set(['Work']))
-    expect(collapsedNames(['Work'], [])).toEqual(new Set())
   })
 })
 

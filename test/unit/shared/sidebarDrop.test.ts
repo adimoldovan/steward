@@ -58,19 +58,16 @@ describe('resolveDrop', () => {
 
   // Including the gap immediately after the block: without it, dropping an ungrouped row back where
   // it started would pull it into the group above.
-  it('refuses a zero-distance drag, in its own span and in the gap after it', () => {
+  it('refuses a zero-distance drag, in its own span and in the gap after it, for a row and for a block', () => {
     const items = [header('Work', 'a'), root('a', 'Work'), root('b')]
     expect(resolveDrop(items, [2], 2)).toBeNull()
     expect(resolveDrop(items, [2], 3)).toBeNull()
+    expect(resolveDrop([root('a'), root('b'), root('c'), root('d')], [2, 3], 3)).toBeNull()
   })
 
   it('moves a contiguous block of two', () => {
     const items = [root('a'), root('b'), root('c'), root('d')]
     expect(resolveDrop(items, [2, 3], 0)).toEqual({ ids: ['c', 'd'], before: 'a', group: null, at: 0 })
-  })
-
-  it('refuses a contiguous block dropped inside its own span', () => {
-    expect(resolveDrop([root('a'), root('b'), root('c'), root('d')], [2, 3], 3)).toBeNull()
   })
 
   it('moves a non-contiguous selection, which its own span does not refuse', () => {

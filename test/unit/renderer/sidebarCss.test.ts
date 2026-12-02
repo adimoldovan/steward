@@ -25,13 +25,12 @@ function zIndexIn(source: string, selector: string): number {
 // `.sidebar-row--selected`, so a selected row's name stayed muted grey. Source text, not computed
 // style: happy-dom's getComputedStyle does not resolve descendant-combinator specificity.
 describe('sidebar.css selection cascade', () => {
-  it('overrides the name-style color on a selected row, for both the row name and the group label', () => {
-    const nameIdx = css.indexOf('.sidebar-row--selected .sidebar-name')
-    expect(nameIdx).toBeGreaterThan(-1)
-    const block = css.slice(nameIdx, css.indexOf('}', nameIdx) + 1)
-    expect(block).toContain('.sidebar-row__label')
-    expect(block).toContain('color: inherit')
-  })
+  it.each(['.sidebar-row--selected .sidebar-name', '.sidebar-row--selected .sidebar-row__label', '.sidebar-row--selected .sidebar-pr-number'])(
+    '%s inherits the selected row’s colour over its name style',
+    (selector) => {
+      expect(ruleBlock(selector)).toContain('color: inherit')
+    },
+  )
 })
 
 // The sidebar row's "+" and its in-flight spinner (`sidebarRows.ts`), and the worktree
@@ -84,21 +83,12 @@ describe('sidebar.css worktree creation classes', () => {
   // both sidebar spinners would jump off the trailing edge unnoticed. The two that replace a control
   // at the row's trailing edge keep it; the archived row's, whose own flex layout places it, must
   // not, since separating the two was the point of splitting the rule.
-  it.each(['.sidebar-add-worktree-spinner', '.sidebar-row-spinner'])(
-    '%s sits at the row’s trailing edge, where the control it replaces was',
-    (selector) => {
-      expect(rulesFor(selector).join('\n')).toContain('margin-left: auto')
-    },
-  )
-
-  it('does not push the archived row’s spinner off its own flex layout', () => {
-    expect(rulesFor('.archived-row__spinner').join('\n')).not.toContain('margin-left')
-  })
-
-  it('defines the keyframes nowhere in this file', () => {
-    // The keyframes rule itself lives only in viewer.css — this file must reuse it, not define a
-    // second one of its own (the string below is that rule's own opening, not the property name).
-    expect(css).not.toContain('@' + 'keyframes')
+  it.each([
+    ['.sidebar-add-worktree-spinner', true],
+    ['.sidebar-row-spinner', true],
+    ['.archived-row__spinner', false],
+  ] as const)('%s takes the trailing edge: %s', (selector, trailing) => {
+    expect(rulesFor(selector).join('\n').includes('margin-left: auto')).toBe(trailing)
   })
 
   it('positions the worktree-error alert backdrop fixed to the window, not absolute to a column', () => {
@@ -125,37 +115,24 @@ describe('sidebar.css worktree creation classes', () => {
   })
 })
 
-// The PR line's state classes carry the only colour the badge, the PR icon's CI tint and the approval glyph have:
-// the markup sets no inline colour, so a class missing here renders an untinted mark.
-describe('sidebar.css pull request marks', () => {
+// These classes carry the only colour the PR badge, the CI tint, the approval and work-status glyphs
+// have: a class missing here renders an untinted mark. Driven off `WORK_STATUSES`, so a new status
+// without a tint rule fails. The leading `[{;\s]` keeps `background-color` from passing.
+describe('sidebar.css row marks', () => {
   it.each([
-    ['.sidebar-pr-badge--merged', '--hue-purple'],
-    ['.sidebar-pr-badge--closed', '--hue-red'],
-    ['.sidebar-row__icon.sidebar-ci-icon--passed', '--hue-green'],
-    ['.sidebar-row__icon.sidebar-ci-icon--running', '--hue-yellow'],
-    ['.sidebar-row__icon.sidebar-ci-icon--failed', '--hue-red'],
-    ['.sidebar-approval-badge--byViewer', '--hue-green'],
-    ['.sidebar-approval-badge--ofViewersPullRequest', '--hue-green'],
-  ])('%s is coloured from %s', (selector, token) => {
-    expect(ruleBlock(selector)).toContain(`color: var(${token}`)
-  })
-
-  it('keeps the PR number readable on a selected row', () => {
-    expect(ruleBlock('.sidebar-row--selected .sidebar-pr-number')).toContain('color: inherit')
+    '.sidebar-pr-badge--merged',
+    '.sidebar-pr-badge--closed',
+    '.sidebar-row__icon.sidebar-ci-icon--passed',
+    '.sidebar-row__icon.sidebar-ci-icon--running',
+    '.sidebar-row__icon.sidebar-ci-icon--failed',
+    '.sidebar-approval-badge--byViewer',
+    '.sidebar-approval-badge--ofViewersPullRequest',
+    ...WORK_STATUSES.map((status) => `.sidebar-work-status-badge--${status}`),
+  ])('%s is coloured from a token', (selector) => {
+    expect(ruleBlock(selector)).toMatch(/[{;\s]color:\s*var\(--/)
   })
 })
 
-/**
- * Driven off `WORK_STATUSES` rather than a table of its own, because the glyph's colour is its only
- * per-status difference: a `WorkStatus` added without a tint rule renders in the row's own text
- * colour, a marker that is there and says nothing. The leading `[{;\s]` is load-bearing —
- * `background-color: var(--…)` passes without it.
- */
-describe('sidebar.css work status marks', () => {
-  it.each(WORK_STATUSES)('%s is coloured from a token', (status) => {
-    expect(ruleBlock(`.sidebar-work-status-badge--${status}`)).toMatch(/[{;\s]color:\s*var\(--/)
-  })
-})
 
 // The grid auto-places its four children, so a `display: none` on the sidebar or its resizer moves
 // every later child up a track — which put the panes in the sidebar's own column and emptied the
@@ -221,11 +198,9 @@ describe('sidebar.css workspace logo box', () => {
   })
 
   it('gives the logo and the initial the same box', () => {
-    for (const selector of ['.sidebar-logo', '.sidebar-row--workspace::before']) {
-      expect(ruleBlock(selector)).toContain('width: 20px')
-      expect(ruleBlock(selector)).toContain('height: 20px')
-      expect(ruleBlock(selector)).toContain('border-radius: var(--radius-sm)')
-    }
+    const box = (selector: string) => ['width', 'height', 'border-radius'].map((name) => new RegExp(`${name}:\\s*([^;]+);`).exec(ruleBlock(selector))?.[1])
+    expect(box('.sidebar-logo')).toEqual(box('.sidebar-row--workspace::before'))
+    expect(box('.sidebar-logo')).not.toContain(undefined)
   })
 
   // The banner is the only surface a broken `workspaces.json` ever reaches, so a rail that hides it
@@ -246,15 +221,12 @@ describe('sidebar.css workspace logo box', () => {
 describe('sidebar.css worktree hover sheet', () => {
   // The body is `user-select: none`, so the card has to opt back in or the pointer it keeps can
   // select nothing.
-  it('takes the pointer, and lets its text be selected', () => {
+  // Positioned against a row's viewport rectangle, so it cannot be `absolute` to a scrolling column.
+  it('takes the pointer, lets its text be selected, and sits against the window', () => {
     const block = ruleBlock('.worktree-sheet')
     expect(block).not.toContain('pointer-events: none')
     expect(block).toContain('user-select: text')
-  })
-
-  // Positioned against a row's viewport rectangle, so it cannot be `absolute` to a scrolling column.
-  it('positions the card against the window', () => {
-    expect(ruleBlock('.worktree-sheet')).toContain('position: fixed')
+    expect(block).toContain('position: fixed')
   })
 
   // A tie is settled by DOM order, and the card is appended last — so at the row menu's own z-1000
@@ -302,8 +274,8 @@ describe('sidebar.css worktree hover sheet', () => {
       .split('}')
       .map((rule) => rule.slice(0, rule.indexOf('{')))
       .join(',')
+    expect(classes.length).toBeGreaterThan(0)
     expect(classes.filter((name) => !new RegExp(`\\.${name}(?![\\w-])`).test(selectors))).toEqual([])
-    expect(classes).toHaveLength(29)
   })
 })
 

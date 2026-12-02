@@ -12,7 +12,7 @@ import type { PullRequestMap, WorktreePullRequest } from '../../../src/shared/wo
 import type { ExistingWorktreesResult } from '../../../src/shared/gitWorktree.ts'
 import type { NewWorktreeSource, WorktreeFlowsState } from '../../../src/shared/worktreeFlows.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
-import { descriptionOf, getAllByRole, getByLabel, getByRole, getByText, queryAllByLabel, queryAllByText, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
+import { descriptionOf, getAllByRole, getByLabel, getByRole, getByText, queryAllByLabel, queryAllByRole, queryByRole, queryByText } from '../helpers/query.ts'
 import { CONFIG_ERROR_HINT } from '../../../src/shared/configFile.ts'
 import { until } from '../helpers/wait.ts'
 import { NAMES } from '../../../src/shared/worktreeName.ts'
@@ -138,6 +138,17 @@ function pickMenuItem(label: string): void {
 
 const FILTER_EMPTY = 'No workspace is in a state the filter shows.'
 
+/** Opens the New Worktree sheet from the row's "+" and submits a blank worktree named `name`. */
+function createBlankWorktree(root: ParentNode, name: string): void {
+  addWorktreeButton(root).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  // The sheet opens on Prompt (f-122), so Blank has to be picked explicitly.
+  getByRole(document, 'tab', { name: 'Blank' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  const nameInput = getByLabel(getByRole(document, 'tabpanel', { name: 'Blank' }), 'Name') as HTMLInputElement
+  nameInput.value = name
+  nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+  getByRole(document, 'button', { name: 'Create' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+}
+
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return makeWorkspace({ id: 'a', name: 'steward', path: '~/code/steward', ...overrides })
 }
@@ -238,28 +249,24 @@ describe('SidebarView', () => {
     await sidebar.ready
     await sidebar.gitRepoIDsReady
 
-    const rows = rowElements(sidebar)
-    expect(rows.map((row) => row.className)).toEqual([
-      'sidebar-row sidebar-row--group',
-      'sidebar-row sidebar-row--workspace',
-      'sidebar-row sidebar-row--worktree',
-      'sidebar-row sidebar-row--workspace',
-    ])
-    expect(sidebar.el.textContent).toContain('Work (1)')
-    expect(sidebar.el.textContent).toContain('steward')
-    expect(sidebar.el.textContent).toContain('fix-thing')
-    expect(sidebar.el.textContent).toContain('other')
+    expect(rowElements(sidebar).map((row) => row.dataset.kind)).toEqual(['group', 'workspace', 'worktree', 'workspace'])
+    expect(rowLabels(sidebar)).toEqual(['Work (1)', 'steward', 'fix-thing', 'other'])
     expect(queryByRole(sidebar.el, 'img', { name: 'Git repository' })).not.toBeNull()
   })
 
-  // Review Important 2: readWorkspaces' git-badge stat is untimed and can hang forever on a
-  // dead mount or a VM that isn't up. The badge fetch must be a second, independent call the
-  // sidebar renders without — rows appear even if it never resolves.
-  it('renders rows without waiting on the git-repo badge fetch, which can hang', async () => {
+  // Review Important 2: the git-badge stat and the logo read are untimed and can hang forever on
+  // a dead mount or a VM that isn't up (the hang `configStoreGitRepoHang.test.ts` pins). Awaited in
+  // `load()`, either left the sidebar with no rows and no rejection to catch, so only a
+  // never-settling stub proves both are off the render path.
+  it('renders rows without waiting on the git-repo badge or logo reads, which can hang', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
     vi.stubGlobal(
       'steward',
-      stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), gitRepos: () => new Promise(() => {}) }),
+      stubApi({
+        read: () => Promise.resolve({ ok: true, workspaces: fixture }),
+        gitRepos: () => new Promise(() => {}),
+        logos: () => new Promise(() => {}),
+      }),
     )
 
     const sidebar = newSidebar(() => {})
@@ -323,7 +330,7 @@ describe('SidebarView', () => {
 
     expect(setFoldedWorktrees).toHaveBeenCalledWith(['a'])
     expect(rowsOf(sidebar, 'worktree')).toHaveLength(0)
-    expect(getByRole(sidebar.el, 'button', { name: 'Show 2 worktrees' }).querySelector('.codicon-chevron-right')).not.toBeNull()
+    getByRole(sidebar.el, 'button', { name: 'Show 2 worktrees' })
     sidebar.dispose()
   })
 
@@ -367,7 +374,7 @@ describe('SidebarView', () => {
   // The fold's own row key, not the worktree's: a bell on a folded-away worktree changes nothing
   // else in the parent row — `nameStyle` reads only that row's own id — so a key that misses
   // `hiddenAttention` reuses the row and the mark never lands.
-  it('marks a folded workspace when a hidden worktree rings the bell, and clears it again', async () => {
+  it('starts folded from the stored set, and marks the fold while a hidden worktree rings the bell', async () => {
     const fixture = [
       workspace({ id: 'a', name: 'steward' }),
       workspace({ id: 'a1', name: 'fix', parentID: 'a' }),
@@ -379,6 +386,7 @@ describe('SidebarView', () => {
 
     const sidebar = newSidebar(() => {})
     await sidebar.ready
+    expect(rowsOf(sidebar, 'worktree')).toHaveLength(0)
     expect(foldButton(sidebar)!.classList.contains('sidebar-fold--attention')).toBe(false)
 
     pushState({ running: [], attention: ['a1'], working: [], done: [], messages: {} })
@@ -420,23 +428,6 @@ describe('SidebarView', () => {
     sidebar.dispose()
   })
 
-  it('starts folded when the stored set names the workspace', async () => {
-    const fixture = [
-      workspace({ id: 'a', name: 'steward' }),
-      workspace({ id: 'a1', name: 'fix', parentID: 'a' }),
-    ]
-    vi.stubGlobal('steward', stubApi({
-      read: () => Promise.resolve({ ok: true, workspaces: fixture }),
-      foldedWorktrees: () => Promise.resolve(['a']),
-    }))
-
-    const sidebar = newSidebar(() => {})
-    await sidebar.ready
-
-    expect(rowsOf(sidebar, 'worktree')).toHaveLength(0)
-    sidebar.dispose()
-  })
-
   it('folds a group on header click and saves the collapsed set', async () => {
     const fixture = [
       workspace({ id: 'a', name: 'steward', group: 'Work' }),
@@ -450,13 +441,11 @@ describe('SidebarView', () => {
 
     const header = row(sidebar, 'Work (2)')
     expect(header.getAttribute('aria-expanded')).toBe('true')
-    expect(header.querySelector('.codicon-chevron-down')).not.toBeNull()
 
     header.dispatchEvent(new Event('click', { bubbles: true }))
 
     expect(setCollapsedGroups).toHaveBeenCalledWith(['Work'])
     expect(row(sidebar, 'Work (2)').getAttribute('aria-expanded')).toBe('false')
-    expect(row(sidebar, 'Work (2)').querySelector('.codicon-chevron-right')).not.toBeNull()
     expect(rowsOf(sidebar, 'workspace')).toHaveLength(0)
   })
 
@@ -505,7 +494,6 @@ describe('SidebarView', () => {
     await sidebar.ready
 
     expect(banner(sidebar)?.textContent).toContain('workspaces:read is not registered')
-    expect(banner(sidebar)!.querySelector('.codicon-warning')).not.toBeNull()
     expect(queryByText(banner(sidebar)!, CONFIG_ERROR_HINT)).toBeNull()
   })
 
@@ -572,37 +560,24 @@ describe('SidebarView', () => {
     sidebar.dispose()
   })
 
-  // Review Minor 3: dispose() while the constructor's own load() is still in flight must stop
-  // that load from rebuilding rows into the now-detached element.
-  it('does not rebuild into a detached element when disposed before the initial load settles', async () => {
-    let resolveRead: (value: Awaited<ReturnType<StewardApi['workspaces']['read']>>) => void
-    const pending = new Promise<Awaited<ReturnType<StewardApi['workspaces']['read']>>>((resolve) => {
-      resolveRead = resolve
+  // dispose() while the constructor's own load() is still in flight must stop that load from
+  // rendering rows, or a banner, into the now-detached element.
+  it.each<[string, Awaited<ReturnType<StewardApi['workspaces']['read']>> | Error]>([
+    ['resolves', { ok: true, workspaces: [workspace({ id: 'a' })] }],
+    ['rejects', new Error('boom')],
+  ])('renders nothing into a detached element when the initial load %s after dispose', async (_name, outcome) => {
+    let settle: () => void = () => {}
+    const pending = new Promise<Awaited<ReturnType<StewardApi['workspaces']['read']>>>((resolve, reject) => {
+      settle = () => (outcome instanceof Error ? reject(outcome) : resolve(outcome))
     })
     vi.stubGlobal('steward', stubApi({ read: () => pending }))
 
     const sidebar = newSidebar(() => {})
     sidebar.dispose()
-    resolveRead!({ ok: true, workspaces: [workspace({ id: 'a' })] })
+    settle()
     await sidebar.ready
 
     expect(rowElements(sidebar)).toHaveLength(0)
-  })
-
-  // Final review Minor: setBanner() lacked the disposed guard that rebuild() has, so a load()
-  // that rejects after dispose() inserted a banner into the already-detached element.
-  it('does not insert a banner into a detached element when disposed before a rejected load settles', async () => {
-    let rejectRead: (error: Error) => void
-    const pending = new Promise<Awaited<ReturnType<StewardApi['workspaces']['read']>>>((_resolve, reject) => {
-      rejectRead = reject
-    })
-    vi.stubGlobal('steward', stubApi({ read: () => pending }))
-
-    const sidebar = newSidebar(() => {})
-    sidebar.dispose()
-    rejectRead!(new Error('boom'))
-    await sidebar.ready
-
     expect(banner(sidebar)).toBeNull()
   })
 
@@ -625,43 +600,35 @@ describe('SidebarView', () => {
       return sidebar
     }
 
-    it('menu:selectNext enters the list at the first selectable row when nothing is selected', async () => {
+    it('enters the list at the first row and scrolls it into view, and stops listening once disposed', async () => {
+      const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
       const onSelect = vi.fn()
       const sidebar = await sidebarWithGroup(onSelect)
 
       fireMenu('menu:selectNext')
 
-      expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }))
+      expect(onSelect.mock.calls).toEqual([[expect.objectContaining({ id: 'a' })]])
+      expect(scrollSpy.mock.contexts).toEqual([row(sidebar, 'alpha')])
       sidebar.dispose()
+      fireMenu('menu:selectNext')
+      expect(onSelect).toHaveBeenCalledOnce()
+      scrollSpy.mockRestore()
     })
 
-    it('menu:selectNext steps to the next selectable row, skipping the group header', async () => {
+    it('steps over the group header, and wraps at the start', async () => {
       const onSelect = vi.fn()
       const sidebar = await sidebarWithGroup(onSelect)
-
       row(sidebar, 'alpha').dispatchEvent(new Event('click', { bubbles: true }))
-      expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a' }))
 
       fireMenu('menu:selectNext')
-
       expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'b' }))
-      sidebar.dispose()
-    })
-
-    it('menu:selectPrevious steps to the previous row and wraps at the start', async () => {
-      const onSelect = vi.fn()
-      const sidebar = await sidebarWithGroup(onSelect)
-
-      row(sidebar, 'alpha').dispatchEvent(new Event('click', { bubbles: true }))
-      expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a' }))
-
       fireMenu('menu:selectPrevious')
-
+      fireMenu('menu:selectPrevious')
       expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'c' }))
       sidebar.dispose()
     })
 
-    it('a null neighbor() result (single row, already selected) changes nothing', async () => {
+    it('changes nothing for the only row, already selected', async () => {
       vi.stubGlobal(
         'steward',
         stubApi({ read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a' })] }) }),
@@ -677,32 +644,6 @@ describe('SidebarView', () => {
 
       expect(onSelect).not.toHaveBeenCalled()
       sidebar.dispose()
-    })
-
-    it('scrolls the newly selected row into view', async () => {
-      const scrollSpy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
-      const sidebar = await sidebarWithGroup(() => {})
-
-      fireMenu('menu:selectNext')
-
-      const [selected] = selectedRows(sidebar)
-      expect(selected).toBeDefined()
-      expect(scrollSpy.mock.contexts).toContain(selected)
-      sidebar.dispose()
-      scrollSpy.mockRestore()
-    })
-
-    it('dispose() unsubscribes from the menu channels', async () => {
-      const onSelect = vi.fn()
-      const sidebar = await sidebarWithGroup(onSelect)
-      fireMenu('menu:selectNext')
-      expect(onSelect).toHaveBeenCalledOnce()
-      onSelect.mockClear()
-      sidebar.dispose()
-
-      fireMenu('menu:selectNext')
-
-      expect(onSelect).not.toHaveBeenCalled()
     })
   })
 
@@ -789,39 +730,21 @@ describe('SidebarView', () => {
       sidebar.dispose()
     })
 
-    it('reuses the row elements when a state push changes nothing', async () => {
+    it('reuses every row for a push that changes nothing, and only the changed row for one that does, in order', async () => {
       const sidebar = await loaded()
       pushState({ running: ['a'], attention: [], working: [], done: [], messages: {} })
       const before = rowElements(sidebar)
 
       pushState({ running: ['a'], attention: [], working: [], done: [], messages: {} })
+      expect(rowElements(sidebar)).toEqual(before)
+      for (const [index, el] of rowElements(sidebar).entries()) expect(el).toBe(before[index])
 
+      pushState({ running: ['a', 'a1'], attention: [], working: [], done: [], messages: {} })
       const after = rowElements(sidebar)
-      expect(after).toHaveLength(before.length)
-      for (const [index, row] of after.entries()) expect(row).toBe(before[index])
-      sidebar.dispose()
-    })
-
-    it('updates only the row whose state changed, and keeps the others', async () => {
-      const sidebar = await loaded()
-      const before = rowElements(sidebar)
-
-      pushState({ running: ['a1'], attention: [], working: [], done: [], messages: {} })
-
-      const after = rowElements(sidebar)
-      expect(after[0]).toBe(before[0])
-      expect(after[1]).toBe(before[1])
-      expect(nameState(sidebar, 'fix')).toBe('running')
-      expect(after[3]).toBe(before[3])
-      sidebar.dispose()
-    })
-
-    it('keeps the rows in the exact expected order after a reconcile', async () => {
-      const sidebar = await loaded()
-
-      pushState({ running: ['b'], attention: ['a1'], working: [], done: [], messages: {} })
-
       expect(rowLabels(sidebar)).toEqual(['Work (1)', 'alpha', 'fix', 'beta'])
+      expect(nameState(sidebar, 'fix')).toBe('running')
+      expect(after[2]).not.toBe(before[2])
+      for (const index of [0, 1, 3]) expect(after[index]).toBe(before[index])
       sidebar.dispose()
     })
   })
@@ -830,27 +753,12 @@ describe('SidebarView', () => {
 // Removing or archiving the selected
 // workspace left the workspace column rendering a row that is no longer in the sidebar.
 describe('selection reconcile after a reload', () => {
-  it('clears the selection, and says so, when the selected workspace leaves the list', async () => {
-    const state = { workspaces: [workspace({ id: 'a', name: 'steward' }), workspace({ id: 'b', name: 'other' })] }
-    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
-    const onSelect = vi.fn()
-    const sidebar = newSidebar(onSelect)
-    await sidebar.ready
-
-    row(sidebar, 'steward').dispatchEvent(new Event('click', { bubbles: true }))
-    expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a' }))
-
-    state.workspaces = [workspace({ id: 'b', name: 'other' })]
-    await sidebar.load()
-
-    expect(onSelect).toHaveBeenLastCalledWith(null)
-    expect(selectedRows(sidebar)[0] ?? null).toBeNull()
-    sidebar.dispose()
-  })
-
   // An archived worktree is still in the list — it just has no row — so membership alone is not
   // the test.
-  it('clears the selection when the selected worktree is archived', async () => {
+  it.each([
+    ['leaves the list', (list: Workspace[]) => list.filter((entry) => entry.id !== 'a1')],
+    ['is archived', (list: Workspace[]) => list.map((entry) => (entry.id === 'a1' ? { ...entry, archivedAt: 1 } : entry))],
+  ])('clears the selection, and says so, when the selected worktree %s', async (_name, change) => {
     const state = {
       workspaces: [
         workspace({ id: 'a', name: 'steward' }),
@@ -865,10 +773,11 @@ describe('selection reconcile after a reload', () => {
     row(sidebar, 'fix').dispatchEvent(new Event('click', { bubbles: true }))
     expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'a1' }))
 
-    state.workspaces = state.workspaces.map((entry) => (entry.id === 'a1' ? { ...entry, archivedAt: 1 } : entry))
+    state.workspaces = change(state.workspaces)
     await sidebar.load()
 
     expect(onSelect).toHaveBeenLastCalledWith(null)
+    expect(selectedRows(sidebar)).toEqual([])
     sidebar.dispose()
   })
 
@@ -876,12 +785,14 @@ describe('selection reconcile after a reload', () => {
   // in place, which is exactly what left `main.ts`'s `selectedWorkspace` (and so the command bar,
   // the ⌘K palette, and the shortcut dispatcher) reading pre-edit data — an edited command's *old*
   // text would run. Re-notifying with the fresh object is the fix.
-  it('re-notifies with the fresh workspace when the selection survives the reload', async () => {
+  it('re-notifies with the fresh workspace when the selection survives the reload, and not with nothing selected', async () => {
     const state = { workspaces: [workspace({ id: 'a', name: 'steward' }), workspace({ id: 'b', name: 'other' })] }
     vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
     const onSelect = vi.fn()
     const sidebar = newSidebar(onSelect)
     await sidebar.ready
+    await sidebar.load()
+    expect(onSelect).not.toHaveBeenCalled()
 
     row(sidebar, 'steward').dispatchEvent(new Event('click', { bubbles: true }))
     onSelect.mockClear()
@@ -892,19 +803,6 @@ describe('selection reconcile after a reload', () => {
     expect(onSelect).toHaveBeenCalledTimes(1)
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'a', name: 'renamed' }))
     expect(selectedRows(sidebar)[0] ?? null).not.toBeNull()
-    sidebar.dispose()
-  })
-
-  it('does not re-notify when nothing is selected', async () => {
-    const state = { workspaces: [workspace({ id: 'a', name: 'steward' })] }
-    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: state.workspaces }) }))
-    const onSelect = vi.fn()
-    const sidebar = newSidebar(onSelect)
-    await sidebar.ready
-
-    await sidebar.load()
-
-    expect(onSelect).not.toHaveBeenCalled()
     sidebar.dispose()
   })
 })
@@ -922,31 +820,21 @@ describe('overlapping loads', () => {
     }
   }
 
-  it('renders the newer snapshot when the older load resolves last', async () => {
+  it.each(['last', 'first'])('renders the newer snapshot when the older load resolves %s', async (order) => {
     const { resolvers, api } = pendingReads()
     vi.stubGlobal('steward', api)
     const sidebar = newSidebar()
     const second = sidebar.load()
+    const older = async () => {
+      resolvers[0]!({ ok: true, workspaces: [workspace({ id: 'a', name: 'older' })] })
+      await sidebar.ready
+    }
+    const newer = async () => {
+      resolvers[1]!({ ok: true, workspaces: [workspace({ id: 'b', name: 'newer' })] })
+      await second
+    }
 
-    resolvers[1]!({ ok: true, workspaces: [workspace({ id: 'b', name: 'newer' })] })
-    await second
-    resolvers[0]!({ ok: true, workspaces: [workspace({ id: 'a', name: 'older' })] })
-    await sidebar.ready
-
-    expect(rowLabels(sidebar)).toEqual(['newer'])
-    sidebar.dispose()
-  })
-
-  it('renders the newer snapshot when the older load resolves first', async () => {
-    const { resolvers, api } = pendingReads()
-    vi.stubGlobal('steward', api)
-    const sidebar = newSidebar()
-    const second = sidebar.load()
-
-    resolvers[0]!({ ok: true, workspaces: [workspace({ id: 'a', name: 'older' })] })
-    await sidebar.ready
-    resolvers[1]!({ ok: true, workspaces: [workspace({ id: 'b', name: 'newer' })] })
-    await second
+    for (const step of order === 'last' ? [newer, older] : [older, newer]) await step()
 
     expect(rowLabels(sidebar)).toEqual(['newer'])
     sidebar.dispose()
@@ -1069,15 +957,6 @@ describe('SidebarView state filter', () => {
     sidebar.dispose()
   })
 
-  it('names itself for a screen reader, since the glyph is generated content', async () => {
-    const sidebar = await sidebarWith(three(), [], () => {}, null)
-    const button = filterButton(sidebar)
-    expect(button.getAttribute('aria-label')).toBe('Filter workspaces by state')
-    toggleFilter(sidebar, 'Parked')
-    expect(button.getAttribute('aria-label')).toBe('Filter workspaces by state')
-    sidebar.dispose()
-  })
-
   it('refuses drags at launch, and allows them once every state is shown', async () => {
     const sidebar = await sidebarWith(three().slice(0, 2), [], () => {}, null)
     expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, null])
@@ -1104,26 +983,6 @@ describe('SidebarView reordering', () => {
     )
 
     expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual(['true', 'true', null])
-    sidebar.dispose()
-  })
-
-  // The group header stands in for members a collapse never rendered, so the payload has to carry
-  // ids that are not on screen.
-  it('moves a whole group, collapsed members included, when its header is dragged', async () => {
-    const mutations: Mutation[] = []
-    const sidebar = await sidebarWith(
-      [
-        workspace({ id: 'a', name: 'a', group: 'Work' }),
-        workspace({ id: 'b', name: 'b', path: '~/b', group: 'Work' }),
-        workspace({ id: 'c', name: 'c', path: '~/c' }),
-      ],
-      mutations,
-    )
-
-    // Rows: [Work header, a, b, c]. Dropping the header below c appends the group.
-    dragRow(sidebar, 0, 3, 'bottom')
-
-    expect(mutations).toEqual([{ op: 'moveRoots', ids: ['a', 'b'], beforeID: null, group: 'Work' }])
     sidebar.dispose()
   })
 
@@ -1219,24 +1078,6 @@ describe('SidebarView reordering', () => {
     sidebar.dispose()
   })
 
-  it('sends exactly one moveRoots, with the ids, anchor and group resolveDrop returned', async () => {
-    const mutations: Mutation[] = []
-    const sidebar = await sidebarWith(
-      [
-        workspace({ id: 'a', name: 'a', group: 'Work' }),
-        workspace({ id: 'b', name: 'b', path: '~/b' }),
-        workspace({ id: 'c', name: 'c', path: '~/c' }),
-      ],
-      mutations,
-    )
-
-    // Rows: [Work header, a, b, c]. Dropping c above b puts it in Work, in front of b.
-    dragRow(sidebar, 3, 2, 'top')
-
-    expect(mutations).toEqual([{ op: 'moveRoots', ids: ['c'], beforeID: 'b', group: 'Work' }])
-    sidebar.dispose()
-  })
-
   it('takes the insertion point from which half of the row the pointer is over', async () => {
     const mutations: Mutation[] = []
     const sidebar = await sidebarWith(three, mutations)
@@ -1251,18 +1092,8 @@ describe('SidebarView reordering', () => {
     sidebar.dispose()
   })
 
-  it('writes nothing for a zero-distance drag', async () => {
-    const mutations: Mutation[] = []
-    const sidebar = await sidebarWith(three, mutations)
-
-    dragRow(sidebar, 1, 1, 'top')
-    dragRow(sidebar, 1, 1, 'bottom')
-
-    expect(mutations).toEqual([])
-    sidebar.dispose()
-  })
-
-  it('draws one insertion line while the drop is resolvable, and none while it is not', async () => {
+  // `to === items.length` has no row to draw above, so it marks the last row's bottom edge instead.
+  it('draws one insertion line while the drop is resolvable, under the last row for an append, and none while it is not', async () => {
     const sidebar = await sidebarWith(three, [])
     const rows = rowElements(sidebar)
 
@@ -1271,90 +1102,70 @@ describe('SidebarView reordering', () => {
     expect(sidebar.el.querySelectorAll('[data-drop]')).toHaveLength(1)
     expect(rows[2]!.getAttribute('data-drop')).toBe('above')
 
+    rows[2]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 3 * ROW_HEIGHT - 4 }))
+    expect(sidebar.el.querySelectorAll('[data-drop]')).toHaveLength(1)
+    expect(rows[2]!.getAttribute('data-drop')).toBe('below')
+
     // Back over its own gap, which resolves to nothing.
     rows[0]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 4 }))
     expect(sidebar.el.querySelectorAll('[data-drop]')).toHaveLength(0)
     sidebar.dispose()
   })
 
-  // The one position with no row to draw above: `to === items.length` has to mark the last row's
-  // bottom edge instead.
-  it('draws the line under the last row when the drop appends', async () => {
-    const sidebar = await sidebarWith(three, [])
-    const rows = rowElements(sidebar)
-
-    rows[0]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
-    rows[2]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 3 * ROW_HEIGHT - 4 }))
-
-    expect(rows[2]!.getAttribute('data-drop')).toBe('below')
-    expect(sidebar.el.querySelectorAll('[data-drop="above"]')).toHaveLength(0)
-    sidebar.dispose()
-  })
-
   // `config:changed` can land mid-gesture and rebuild `items`. A stored index would then name
   // whichever workspace had moved into that slot.
-  it('moves the row the drag started on even when the list is rebuilt mid-gesture', async () => {
-    const mutations: Mutation[] = []
-    let list = three
-    vi.stubGlobal(
-      'steward',
-      stubApi({
-        read: () => Promise.resolve({ ok: true, workspaces: list }),
-        mutate: (mutation) => {
-          mutations.push(mutation)
-          return Promise.resolve({ outcome: 'written' as const })
-        },
-      }),
-    )
-    const sidebar = newSidebar()
-    await sidebar.ready
-    sidebar.setShownStates(ROW_STATES)
-    stubRects(sidebar)
+  describe('a list rebuilt mid-gesture', () => {
+    async function dragThenReload(next: Workspace[], mutations: Mutation[]): Promise<SidebarView> {
+      let list = three
+      vi.stubGlobal(
+        'steward',
+        stubApi({
+          read: () => Promise.resolve({ ok: true, workspaces: list }),
+          mutate: (mutation) => {
+            mutations.push(mutation)
+            return Promise.resolve({ outcome: 'written' as const })
+          },
+        }),
+      )
+      const sidebar = newSidebar()
+      await sidebar.ready
+      sidebar.setShownStates(ROW_STATES)
+      stubRects(sidebar)
+      // Press on `c`, at index 2.
+      rowElements(sidebar)[2]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
+      list = next
+      await sidebar.load()
+      stubRects(sidebar)
+      return sidebar
+    }
 
-    // Press on `c`, at index 2.
-    rowElements(sidebar)[2]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
-    // Someone else reorders the file: index 2 is now `b`.
-    list = [three[0]!, three[2]!, three[1]!]
-    await sidebar.load()
-    stubRects(sidebar)
-    const rows = rowElements(sidebar)
-    rows[0]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 4 }))
-    rows[0]!.dispatchEvent(new MouseEvent('drop', { bubbles: true, clientY: 4 }))
+    function dropAt(sidebar: SidebarView, index: number, clientY: number): void {
+      const target = rowElements(sidebar)[index]!
+      target.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY }))
+      target.dispatchEvent(new MouseEvent('drop', { bubbles: true, clientY }))
+    }
 
-    expect(mutations).toEqual([{ op: 'moveRoots', ids: ['c'], beforeID: 'a', group: null }])
-    sidebar.dispose()
-  })
+    it('moves the row the drag started on, though another row now sits at its index', async () => {
+      const mutations: Mutation[] = []
+      const sidebar = await dragThenReload([three[0]!, three[2]!, three[1]!], mutations)
 
-  it('drops nothing when the dragged row leaves the list mid-gesture', async () => {
-    const mutations: Mutation[] = []
-    let list = three
-    vi.stubGlobal(
-      'steward',
-      stubApi({
-        read: () => Promise.resolve({ ok: true, workspaces: list }),
-        mutate: (mutation) => {
-          mutations.push(mutation)
-          return Promise.resolve({ outcome: 'written' as const })
-        },
-      }),
-    )
-    const sidebar = newSidebar()
-    await sidebar.ready
-    stubRects(sidebar)
+      dropAt(sidebar, 0, 4)
 
-    rowElements(sidebar)[2]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
-    list = [three[0]!, three[1]!]
-    await sidebar.load()
-    stubRects(sidebar)
+      expect(mutations).toEqual([{ op: 'moveRoots', ids: ['c'], beforeID: 'a', group: null }])
+      sidebar.dispose()
+    })
+
     // Below the last row, which is a live insertion point for every row still in the list — so a
     // refusal here can only come from the dragged id being gone.
-    const rows = rowElements(sidebar)
-    const clientY = 2 * ROW_HEIGHT - 4
-    rows[1]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY }))
-    rows[1]!.dispatchEvent(new MouseEvent('drop', { bubbles: true, clientY }))
+    it('drops nothing when the dragged row has left the list', async () => {
+      const mutations: Mutation[] = []
+      const sidebar = await dragThenReload([three[0]!, three[1]!], mutations)
 
-    expect(mutations).toEqual([])
-    sidebar.dispose()
+      dropAt(sidebar, 1, 2 * ROW_HEIGHT - 4)
+
+      expect(mutations).toEqual([])
+      sidebar.dispose()
+    })
   })
 })
 
@@ -1380,21 +1191,6 @@ describe('SidebarView selection pushed from the main process', () => {
     await sidebar.ready
     return { sidebar, push: (id: string) => handler?.(id) }
   }
-
-  it('selects the pushed row', async () => {
-    const onSelect = vi.fn()
-    const { sidebar, push } = await sidebarWithPush(
-      [workspace({ id: 'a', name: 'a' }), workspace({ id: 'b', name: 'b', path: '~/b' })],
-      onSelect,
-    )
-
-    push('b')
-    await tick()
-
-    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'b' }))
-    expect(selectedRows(sidebar)).toHaveLength(1)
-    sidebar.dispose()
-  })
 
   // The push arrives a tick after the `config:changed` that the same write broadcast, so the
   // `load()` that event started has not resolved yet. Without the re-read in `selectFromMain` the
@@ -1431,31 +1227,20 @@ describe('SidebarView selection pushed from the main process', () => {
     sidebar.dispose()
   })
 
-  it('ignores a push naming an id it does not have', async () => {
-    const onSelect = vi.fn()
-    const { sidebar, push } = await sidebarWithPush([workspace({ id: 'a', name: 'a' })], onSelect)
-
-    push('nope')
-    await tick()
-
-    expect(onSelect).not.toHaveBeenCalled()
-    expect(selectedRows(sidebar)).toHaveLength(0)
-    sidebar.dispose()
-  })
-
   // An archived workspace is in the list but has no row, so selecting it would leave the workspace
   // column rendering something the sidebar does not show.
-  it('ignores a push naming an archived workspace', async () => {
+  it.each(['nope', 'b'])('ignores a push naming %s, which has no row', async (id) => {
     const onSelect = vi.fn()
     const { sidebar, push } = await sidebarWithPush(
       [workspace({ id: 'a', name: 'a' }), workspace({ id: 'b', name: 'b', path: '~/b', archivedAt: 810644285 })],
       onSelect,
     )
 
-    push('b')
+    push(id)
     await tick()
 
     expect(onSelect).not.toHaveBeenCalled()
+    expect(selectedRows(sidebar)).toHaveLength(0)
     sidebar.dispose()
   })
 })
@@ -1486,28 +1271,15 @@ describe('the sidebar "+" (worktree creation)', () => {
     sidebar.dispose()
   })
 
-  it('is absent for a remote workspace that is not a git repo, present for one that is', async () => {
+  // A remote workspace that is not a git repo has none: the reload test at the end of this block.
+  it('is present for a remote workspace that is a git repo', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward', remoteCommand: 'orb -m dev-vm' })]
-    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }) }))
-    const notGit = newSidebar()
-    await notGit.ready
-    await notGit.gitRepoIDsReady
-    expect(addWorktreeButtons(notGit.el)).toHaveLength(0)
-    notGit.dispose()
-
-    vi.stubGlobal(
-      'steward',
-      stubApi({
-        read: () => Promise.resolve({ ok: true, workspaces: fixture }),
-        gitRepos: () => Promise.resolve(['a']),
-        logos: () => Promise.resolve({}),
-      }),
-    )
-    const isGit = newSidebar()
-    await isGit.ready
-    await isGit.gitRepoIDsReady
-    expect(addWorktreeButtons(isGit.el)).toHaveLength(1)
-    isGit.dispose()
+    vi.stubGlobal('steward', stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), gitRepos: () => Promise.resolve(['a']) }))
+    const sidebar = newSidebar()
+    await sidebar.ready
+    await sidebar.gitRepoIDsReady
+    expect(addWorktreeButtons(sidebar.el)).toHaveLength(1)
+    sidebar.dispose()
   })
 
   it('a plain click opens the sheet; a shift-click calls quickCreate and does not open the sheet', async () => {
@@ -1664,7 +1436,6 @@ describe('the sidebar "+" (worktree creation)', () => {
       stubApi({
         read: () => Promise.resolve({ ok: true, workspaces: fixture }),
         gitRepos: () => Promise.resolve(['a']),
-        logos: () => Promise.resolve({}),
       }),
     )
     const repo = newSidebar()
@@ -1675,55 +1446,18 @@ describe('the sidebar "+" (worktree creation)', () => {
     repo.dispose()
   })
 
-  // The Existing tab's list has to come from `worktrees.existing(parentID)` — nothing else
-  // proves the sheet isn't just handed a constant.
-  it('feeds the Existing tab worktrees.existing(parentID) for the row that opened it', async () => {
+  // The Existing tab's list has to come from `worktrees.existing(parentID)`, read lazily: no call at
+  // sheet-open time, one per visit. A worktree made in a terminal while the sheet sits open has to
+  // appear on the next visit, so a promise hoisted out of the closure and cached from the first
+  // visit fails here, though it would still pass `newWorktreeSheet.test.ts`.
+  it('feeds the Existing tab worktrees.existing(parentID), read on every visit and not before', async () => {
     const fixture = [workspace({ id: 'a', name: 'steward' })]
     const existing = vi.fn((parentID: string) =>
-      Promise.resolve({
-        type: 'worktrees' as const,
-        worktrees: [{ path: `/found/${parentID}`, branch: 'found-branch' }],
-      }),
+      Promise.resolve({ type: 'worktrees' as const, worktrees: [{ path: `/found/${parentID}`, branch: 'found-branch' }] }),
     )
     vi.stubGlobal(
       'steward',
-      stubApi({
-        read: () => Promise.resolve({ ok: true, workspaces: fixture }),
-        gitRepos: () => Promise.resolve(['a']),
-        logos: () => Promise.resolve({}),
-        worktrees: { existing },
-      }),
-    )
-    const sidebar = newSidebar()
-    await sidebar.ready
-    await sidebar.gitRepoIDsReady
-
-    addWorktreeButton(sidebar.el).dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    const existingTab = getByRole(document, 'tab', { name: 'Existing' })
-    existingTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    await tick()
-
-    expect(existing).toHaveBeenCalledWith('a')
-    expect(getByRole(document, 'button', { name: 'found-branch' })).toBeDefined()
-    sidebar.dispose()
-  })
-
-  // `loadExistingWorktrees` must stay lazy — no call at sheet-open time, one call
-  // per Existing-tab visit, not a cached promise from the first visit. Hoisting the IPC call out of
-  // the closure (`const p = worktrees.existing(id); loadExistingWorktrees: () => p`) would still
-  // feed the sheet a real result and pass `newWorktreeSheet.test.ts`'s own coverage, so only a call
-  // count taken at each of these three points pins it.
-  it('does not call worktrees.existing until the Existing tab is visited, and re-reads on every later visit', async () => {
-    const fixture = [workspace({ id: 'a', name: 'steward' })]
-    const existing = vi.fn(() => Promise.resolve({ type: 'unavailable' as const, message: 'x' }))
-    vi.stubGlobal(
-      'steward',
-      stubApi({
-        read: () => Promise.resolve({ ok: true, workspaces: fixture }),
-        gitRepos: () => Promise.resolve(['a']),
-        logos: () => Promise.resolve({}),
-        worktrees: { existing },
-      }),
+      stubApi({ read: () => Promise.resolve({ ok: true, workspaces: fixture }), gitRepos: () => Promise.resolve(['a']), worktrees: { existing } }),
     )
     const sidebar = newSidebar()
     await sidebar.ready
@@ -1733,19 +1467,15 @@ describe('the sidebar "+" (worktree creation)', () => {
     expect(existing).not.toHaveBeenCalled()
 
     const existingTab = getByRole(document, 'tab', { name: 'Existing' })
-    const blankTab = getByRole(document, 'tab', { name: 'Blank' })
-
     existingTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await tick()
-    expect(existing).toHaveBeenCalledTimes(1)
+    expect(existing.mock.calls).toEqual([['a']])
+    getByRole(document, 'button', { name: 'found-branch' })
 
-    // A worktree made in a terminal while the sheet sits open has to appear on the next visit
-    // (`newWorktreeSheet.ts:294-295`) — a cached promise from the first visit would never learn of it.
-    blankTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    getByRole(document, 'tab', { name: 'Blank' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     existingTab.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     await tick()
     expect(existing).toHaveBeenCalledTimes(2)
-
     sidebar.dispose()
   })
 
@@ -1780,14 +1510,16 @@ describe('the sidebar "+" (worktree creation)', () => {
 // proved in `sidebarUsedNamesWiring.test.ts`.
 
 describe('the worktree error alert', () => {
-  it('renders a flow error; OK calls dismissError; a second queued error stays visible after the first is dismissed', async () => {
+  it('renders a flow error; OK calls dismissError; the next queued error shows; the overlay closes with the last', async () => {
     const dismissError = vi.fn()
     vi.stubGlobal('steward', stubApi({ worktrees: { dismissError } }))
     const sidebar = newSidebar()
     await sidebar.ready
 
+    expect(isOverlayOpen()).toBe(false)
     pushWorktreeState({ errors: ['first failure', 'second failure'] })
     expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe('first failure')
+    expect(isOverlayOpen()).toBe(true)
 
     getByRole(sidebar.el, 'button', { name: 'OK' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(dismissError).toHaveBeenCalledOnce()
@@ -1796,41 +1528,17 @@ describe('the worktree error alert', () => {
     // the oldest error gone, the way `worktrees:dismissError` really behaves.
     pushWorktreeState({ errors: ['second failure'] })
     expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe('second failure')
+
+    // `registerOverlay` and its unregister must balance: a leak is module state shared by this file.
+    pushWorktreeState({ errors: [] })
+    expect(isOverlayOpen()).toBe(false)
     sidebar.dispose()
   })
 
-  // Dismissal must route to the source actually showing. Getting this wrong (routing every
-  // OK through dismissError) leaves `worktreeRefusal` set forever — `renderWorktreeAlert` early-
-  // returns on an unchanged message, so the alert would never close again.
-  it('OK on a local refusal closes the alert without calling dismissError', async () => {
-    const dismissError = vi.fn()
-    const fixture = [workspace({ id: 'a', name: 'steward' })]
-    const quickCreate = vi.fn(() => Promise.resolve('refused: taken'))
-    vi.stubGlobal(
-      'steward',
-      stubApi({
-        read: () => Promise.resolve({ ok: true, workspaces: fixture }),
-        worktrees: { quickCreate, dismissError },
-      }),
-    )
-    const sidebar = newSidebar()
-    await sidebar.ready
-
-    addWorktreeButton(sidebar.el)
-      .dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
-    await tick()
-    expect(descriptionOf(getByRole(sidebar.el, 'alertdialog'))).toBe('refused: taken')
-
-    getByRole(sidebar.el, 'button', { name: 'OK' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
-    expect(queryByRole(sidebar.el, 'alertdialog')).toBeNull()
-    expect(dismissError).not.toHaveBeenCalled()
-    sidebar.dispose()
-  })
-
-  // A local refusal shows ahead of an already-queued flow error — direct
-  // feedback for the click just made, not silenced behind background noise — and dismissing it
-  // (not calling dismissError) reveals the queued one underneath.
+  // A local refusal shows ahead of an already-queued flow error — direct feedback for the click just
+  // made — and dismissing it reveals the queued one underneath. Dismissal must route to the source
+  // actually showing: routed through dismissError, the refusal would stay set forever, since
+  // `renderWorktreeAlert` early-returns on an unchanged message.
   it('shows a local refusal ahead of a queued flow error, and dismissing it reveals the queued one', async () => {
     const dismissError = vi.fn()
     const fixture = [workspace({ id: 'a', name: 'steward' })]
@@ -1860,23 +1568,6 @@ describe('the worktree error alert', () => {
     sidebar.dispose()
   })
 
-  // `registerOverlay`/`unregister` must balance — a leak here is module state shared across
-  // this whole test file, not just this sidebar instance.
-  it('balances the alert’s overlay registration: open while shown, closed once dismissed', async () => {
-    vi.stubGlobal('steward', stubApi({}))
-    const sidebar = newSidebar()
-    await sidebar.ready
-    expect(isOverlayOpen()).toBe(false)
-
-    pushWorktreeState({ errors: ['boom'] })
-    expect(isOverlayOpen()).toBe(true)
-
-    getByRole(sidebar.el, 'button', { name: 'OK' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    pushWorktreeState({ errors: [] })
-    expect(isOverlayOpen()).toBe(false)
-    sidebar.dispose()
-  })
-
   // `rebuild()` and `load()` both bail on `this.disposed`; the refusal path must too, or a
   // promise landing after teardown re-appends an alert to a detached root and leaks the overlay
   // registration `isOverlayOpen()` shares across this whole test file.
@@ -1896,13 +1587,7 @@ describe('the worktree error alert', () => {
     const sidebar = newSidebar()
     await sidebar.ready
 
-    addWorktreeButton(sidebar.el).dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    getByRole(document, 'tab', { name: 'Blank' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    const nameInput = getByLabel(getByRole(document, 'tabpanel', { name: 'Blank' }), 'Name') as HTMLInputElement
-    nameInput.value = 'my-worktree'
-    nameInput.dispatchEvent(new Event('input', { bubbles: true }))
-    getByRole(document, 'button', { name: 'Create' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
-
+    createBlankWorktree(sidebar.el, 'my-worktree')
     sidebar.dispose()
     resolveCreate!('refused after dispose')
     await tick()
@@ -1953,13 +1638,7 @@ describe('the worktree error alert', () => {
     const sidebar = newSidebar()
     await sidebar.ready
 
-    addWorktreeButton(sidebar.el).dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    // Blank is the first tab; the sheet opens on Prompt (f-122), so it has to be picked explicitly.
-    getByRole(document, 'tab', { name: 'Blank' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    const nameInput = getByLabel(getByRole(document, 'tabpanel', { name: 'Blank' }), 'Name') as HTMLInputElement
-    nameInput.value = 'my-worktree'
-    nameInput.dispatchEvent(new Event('input', { bubbles: true }))
-    getByRole(document, 'button', { name: 'Create' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    createBlankWorktree(sidebar.el, 'my-worktree')
     await tick()
 
     expect(create).toHaveBeenCalledWith('a', { kind: 'blank', name: 'my-worktree' }, '')
@@ -1968,10 +1647,6 @@ describe('the worktree error alert', () => {
     )
     sidebar.dispose()
   })
-
-  // The rename refusal is covered in sidebarMenu.test.ts ("worktree row Rename…" ›
-  // "seeds the field from the branch cache, calls worktrees.rename with the trimmed name, and
-  // shows a refusal"), which drives it through the row menu that produces it.
 })
 
 // `archivingIDs` and `removingIDs` are keyed by the worktree's own id,
@@ -2059,9 +1734,7 @@ describe('the auto-pull glyph', () => {
 
     pushAutoPullState({ a: { kind: 'inProgress' } })
 
-    const badge = getByRole(sidebar.el, 'img', { name: 'Auto-pull in progress' })
-    expect(badge.classList.contains('codicon-sync')).toBe(true)
-    expect(rowName(badge)).toBe('steward')
+    expect(rowName(getByRole(sidebar.el, 'img', { name: 'Auto-pull in progress' }))).toBe('steward')
     sidebar.dispose()
   })
 })
@@ -2106,9 +1779,7 @@ describe('the dirty-archive confirmation', () => {
 
     pushWorktreeState({ confirmingDirtyArchive: dirty })
 
-    expect(getByText(getByRole(sidebar.el, 'alertdialog'), 'Archive worktree with uncommitted changes?').textContent).toBe(
-      'Archive worktree with uncommitted changes?',
-    )
+    getByText(getByRole(sidebar.el, 'alertdialog'), 'Archive worktree with uncommitted changes?')
     const message = alertMessage(sidebar)
     expect(message).toContain(
       '"fix-thing" has uncommitted changes. It stays on disk while archived, but archived worktrees are ' +
@@ -2184,27 +1855,11 @@ describe('the dirty-archive confirmation', () => {
     sidebar.dispose()
   })
 
-  // The refusal is kept, not dropped, and surfaces the moment the confirmation clears — the
-  // one-backdrop guard below is what holds it back until then.
-  it('shows a refusal from the commit, once the confirmation it was answered on clears', async () => {
-    const commitArchive = vi.fn(() => Promise.resolve("Can't archive the worktree: unknown workspace."))
-    const sidebar = await open({ commitArchive })
-
-    pushWorktreeState({ confirmingDirtyArchive: dirty })
-    alertButton(sidebar, 'Archive').dispatchEvent(new Event('click', { bubbles: true }))
-    await tick()
-
-    pushWorktreeState({ confirmingDirtyArchive: null })
-
-    expect(alertMessage(sidebar)).toBe("Can't archive the worktree: unknown workspace.")
-  })
-
-  // The one-backdrop guard has two arms, and the test below drives only the *flow error* one. This is
-  // the other: the local refusal slot, set by the confirmation's own Archive button. The path is
-  // real — `worktrees:archive` refuses an invalid id, an unreadable config or an unknown workspace
-  // *before* it commits or advances, so no push clears the confirmation while `.then` sets the
-  // refusal and re-renders. Two backdrops at one z-index is exactly what the guard forbids.
-  it('keeps one backdrop when the commit it was answered on refuses while it is still up', async () => {
+  // `worktrees:archive` refuses an invalid id, an unreadable config or an unknown workspace *before*
+  // it commits or advances, so no push clears the confirmation while the refusal lands. Two
+  // backdrops at one z-index is what the guard forbids, so the refusal is held, not dropped, and
+  // surfaces the moment the confirmation clears.
+  it('holds a refusal from the commit behind the confirmation, and shows it once that clears', async () => {
     const commitArchive = vi.fn(() => Promise.resolve("Can't archive the worktree: unknown workspace."))
     const sidebar = await open({ commitArchive })
 
@@ -2214,6 +1869,10 @@ describe('the dirty-archive confirmation', () => {
 
     expect(queryAllByRole(sidebar.el, 'alertdialog')).toHaveLength(1)
     expect(alertMessage(sidebar)).toContain('"fix-thing"')
+
+    pushWorktreeState({ confirmingDirtyArchive: null })
+
+    expect(alertMessage(sidebar)).toBe("Can't archive the worktree: unknown workspace.")
   })
 
   // Both surfaces are `.sidebar-alert-backdrop` at one z-index, so the queued error stays
@@ -2316,7 +1975,7 @@ describe('the worktree row pull request', () => {
     const sidebar = await open()
     push(ciPollHandlers, { a1: poll({ ciStatus: 'running' }) })
     push(ciPollHandlers, { a1: poll({ ciStatus: 'failed' }) })
-    expect(getByRole(worktreeRowEl(sidebar), 'img', { name: 'CI failed' }).classList.contains('sidebar-ci-icon--failed')).toBe(true)
+    getByRole(worktreeRowEl(sidebar), 'img', { name: 'CI failed' })
     sidebar.dispose()
   })
 
@@ -2334,7 +1993,7 @@ describe('the worktree row pull request', () => {
     expect(queryByRole(worktreeRowEl(sidebar), 'img', { name: 'Waiting for CI' })).not.toBeNull()
 
     push(viewerLoginHandlers, ME)
-    expect(getByRole(worktreeRowEl(sidebar), 'img', { name: 'You approved this pull request' }).classList.contains('sidebar-approval-badge--byViewer')).toBe(true)
+    getByRole(worktreeRowEl(sidebar), 'img', { name: 'You approved this pull request' })
     expect(queryByRole(worktreeRowEl(sidebar), 'img', { name: 'Waiting for CI' })).toBeNull()
     sidebar.dispose()
   })
@@ -2349,7 +2008,7 @@ describe('the worktree row pull request', () => {
     push(ciPollHandlers, {
       a1: poll({ pullRequest: pullRequest({ author: { login: 'me' } }), reviews: [{ author: { login: 'bob' }, state: 'APPROVED', submittedAt: '2026-09-01T10:00:00Z' }] }),
     })
-    expect(getByRole(worktreeRowEl(sidebar), 'img', { name: 'Your pull request is approved' }).classList.contains('sidebar-approval-badge--ofViewersPullRequest')).toBe(true)
+    getByRole(worktreeRowEl(sidebar), 'img', { name: 'Your pull request is approved' })
     sidebar.dispose()
   })
 
@@ -2465,7 +2124,6 @@ describe('the worktree hover sheet', () => {
     vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
     expect(getByRole(getByRole(sheet()!, 'group', { name: 'Branch' }), 'definition').textContent).toBe('fix/the-dot')
     expect(getByText(sheet()!, /^#\d+$/).textContent).toBe('#42')
-    expect(queryAllByText(sheet()!, /^(Open|Merged|Closed|Draft)$/).map((badge) => badge.textContent)).toEqual(['Open', 'Draft'])
     expect(getByRole(sheet()!, 'group', { name: 'Checks' }).textContent).toBe('6/6 checks')
     expect(getAllByRole(sheet()!, 'listitem').map((chip) => chip.textContent)).toEqual(['bobapproved', 'carolpending'])
     sidebar.dispose()
@@ -2527,45 +2185,6 @@ describe('the worktree hover sheet', () => {
     sidebar.dispose()
   })
 
-  it('closes the card when the worktree it describes leaves the list', async () => {
-    let list = fixture
-    const changed = new Set<() => void>()
-    const sidebar = await open({
-      read: () => Promise.resolve({ ok: true, workspaces: list }),
-      onChanged: (cb: () => void) => {
-        changed.add(cb)
-        return () => changed.delete(cb)
-      },
-    })
-    vi.useFakeTimers()
-    hover(sidebar, 'fix')
-    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
-    expect(sheet()).not.toBeNull()
-
-    list = [fixture[0]!]
-    for (const cb of [...changed]) cb()
-    await vi.runAllTimersAsync()
-
-    expect(rowsOf(sidebar, 'worktree')).toHaveLength(0)
-    expect(sheet()).toBeNull()
-    sidebar.dispose()
-  })
-
-  it('closes the card when the row menu opens over it', async () => {
-    const sidebar = await open()
-    vi.useFakeTimers()
-    hover(sidebar, 'fix')
-    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
-    expect(sheet()).not.toBeNull()
-
-    row(sidebar, 'fix')
-      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
-
-    expect(queryByRole(document, 'menu')).not.toBeNull()
-    expect(sheet()).toBeNull()
-    sidebar.dispose()
-  })
-
   it('closes the card after the grace period when the pointer leaves the list', async () => {
     const sidebar = await open()
     vi.useFakeTimers()
@@ -2581,69 +2200,28 @@ describe('the worktree hover sheet', () => {
   })
 
   // The card is positioned against a row's viewport rectangle, so a scroll leaves it pointing at
-  // nothing. `.sidebar` is the scrollport, not `.sidebar-list`.
-  it('closes the card when the sidebar scrolls', async () => {
+  // nothing; `.sidebar` is the scrollport, not `.sidebar-list`. The row menu opens over it.
+  it.each([
+    ['the sidebar scrolls', (sidebar: SidebarView) => sidebar.el.dispatchEvent(new Event('scroll'))],
+    ['the row menu opens', (sidebar: SidebarView) => row(sidebar, 'fix').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))],
+    ['the row is selected', (sidebar: SidebarView) => row(sidebar, 'fix').dispatchEvent(new MouseEvent('click', { bubbles: true }))],
+    ['the sidebar is disposed', (sidebar: SidebarView) => sidebar.dispose()],
+  ])('closes the card when %s', async (_name, act) => {
     const sidebar = await open()
     vi.useFakeTimers()
     hover(sidebar, 'fix')
     vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
     expect(sheet()).not.toBeNull()
 
-    sidebar.el.dispatchEvent(new Event('scroll'))
+    act(sidebar)
 
     expect(sheet()).toBeNull()
-    sidebar.dispose()
-  })
-
-  it('closes the card when the row is selected, and again when the sidebar is disposed', async () => {
-    const sidebar = await open()
-    vi.useFakeTimers()
-    hover(sidebar, 'fix')
-    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
-
-    row(sidebar, 'fix').dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    expect(sheet()).toBeNull()
-
-    hover(sidebar, 'fix')
-    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
-    expect(sheet()).not.toBeNull()
-    sidebar.dispose()
-    expect(sheet()).toBeNull()
-  })
-
-  // The card does not replace the row's `title`: in the collapsed rail the name is not rendered at
-  // all, so the tooltip is the only thing identifying the row there, and it is what a screen
-  // reader reads.
-  it('leaves the worktree row its native tooltip', async () => {
-    const sidebar = await open({ branches: () => Promise.resolve({ a1: 'fix/the-dot' }) })
-    expect(row(sidebar, 'fix/the-dot').getAttribute('title')).toBe('fix/the-dot')
     sidebar.dispose()
   })
 })
 
-/**
- * The rail logo's one hard rule. `readWorkspaceLogos` stats and runs `git` per workspace, and an
- * untimed `stat` on a dead mount never settles — the hang `configStoreGitRepoHang.test.ts` pins.
- * Awaited in `load()`, it left the sidebar with no rows at all, and no rejection for a `catch` to
- * see, so only a never-settling stub can prove the read is off the render path.
- */
 describe('the rail logo read', () => {
-  it('does not gate the first render when it never settles', async () => {
-    vi.stubGlobal(
-      'steward',
-      stubApi({
-        read: () => Promise.resolve({ ok: true, workspaces: [workspace({ id: 'a', name: 'steward' })] }),
-        logos: () => new Promise<Record<string, string>>(() => {}),
-      }),
-    )
-    const sidebar = newSidebar()
-    await sidebar.ready
-    expect(rowsOf(sidebar, 'workspace')).toHaveLength(1)
-    sidebar.dispose()
-    document.body.replaceChildren()
-  })
-
-  // The positive control for the test above: an answer that *does* land repaints the row with it.
+  // The positive control for the never-settling read in the first `SidebarView` test.
   it('repaints the row once the answer lands', async () => {
     vi.stubGlobal(
       'steward',

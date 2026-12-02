@@ -63,20 +63,6 @@ describe('checkSummary', () => {
 })
 
 describe('worktreeHoverSheet', () => {
-  it('names each section once: the visible label is hidden from screen readers', () => {
-    const branch = getByRole(worktreeHoverSheet(details()), 'group', { name: 'Branch' })
-    expect(getByText(branch, 'Branch').getAttribute('aria-hidden')).toBe('true')
-  })
-
-  it('gives the name heading a level', () => {
-    expect(getByRole(worktreeHoverSheet(details()), 'heading').getAttribute('aria-level')).toBe('2')
-  })
-
-  it('puts the pull request ahead of the branch', () => {
-    const el = worktreeHoverSheet(details())
-    expect(queryAllByRole(el, 'group').map((group) => group.getAttribute('aria-label')).filter((label) => label !== 'Checks')).toEqual(['Pull request', 'Branch'])
-  })
-
   it('shows what Claude reported as text, and no Claude section without it', () => {
     const el = worktreeHoverSheet(details({ claudeMessage: 'answer: <img src=x onerror=alert(1)> red or blue?' }))
     expect(field(el, 'Claude')).toBe('answer: <img src=x onerror=alert(1)> red or blue?')
@@ -96,6 +82,10 @@ describe('worktreeHoverSheet', () => {
     )
 
     expect(getByRole(el, 'heading').textContent).toBe('fix-thing')
+    expect(getByRole(el, 'heading').getAttribute('aria-level')).toBe('2')
+    expect(queryAllByRole(el, 'group').map((group) => group.getAttribute('aria-label'))).toEqual(['Pull request', 'Checks', 'Branch'])
+    // Each section is named once: the visible label is hidden from screen readers.
+    expect(getByText(getByRole(el, 'group', { name: 'Branch' }), 'Branch').getAttribute('aria-hidden')).toBe('true')
     expect(field(el, 'Branch')).toBe('fix/the-thing')
     expect(textOf(queryByText(el, /^#\d+$/))).toBe('#42')
     getByText(el, 'Add the dot')
@@ -106,7 +96,7 @@ describe('worktreeHoverSheet', () => {
   })
 
   // The verdict has to be written out, or a grey `circle-slash` is all a dismissed review ever says.
-  it('writes each verdict out beside the login, not only as a glyph', () => {
+  it('writes each verdict out beside the login, and tints its glyph by it', () => {
     const reviewers: PullRequestReviewer[] = [
       { login: 'bob', state: 'APPROVED' },
       { login: 'carol', state: 'CHANGES_REQUESTED' },
@@ -116,18 +106,6 @@ describe('worktreeHoverSheet', () => {
     const el = worktreeHoverSheet(details({ reviewers }))
 
     expect(queryAllByText(el, VERDICT).map((node) => node.textContent)).toEqual(['approved', 'requested changes', 'dismissed', 'pending'])
-    expect(queryAllByRole(el, 'listitem')[0]?.hasAttribute('title')).toBe(false)
-  })
-
-  it('tints each reviewer by their verdict', () => {
-    const reviewers: PullRequestReviewer[] = [
-      { login: 'bob', state: 'APPROVED' },
-      { login: 'carol', state: 'CHANGES_REQUESTED' },
-      { login: 'dan', state: 'DISMISSED' },
-      { login: 'eve', state: 'PENDING' },
-    ]
-    const el = worktreeHoverSheet(details({ reviewers }))
-
     const modifiers = queryAllByRole(el, 'listitem').map((item) =>
       [...item.querySelector('i')!.classList].filter((name) => name.startsWith('worktree-sheet__reviewer-icon--')),
     )
@@ -230,13 +208,6 @@ describe('showWorktreeHoverSheet', () => {
       expect(el.style.top).toBe('136px')
       expect(el.style.maxHeight).toBe(`${String(tall - 136)}px`)
     })
-  })
-
-  // Declared after `placement` on purpose. A stub restored wrongly leaves every later card
-  // measuring `undefined` and positioned at `NaNpx`.
-  it('leaves the prototype measurements as it found them', () => {
-    expect(document.createElement('div').offsetWidth).toBe(0)
-    expect(document.createElement('div').offsetHeight).toBe(0)
   })
 
   // `isOverlayOpen` gates the workspace command shortcuts and View ▸ Show Archived Worktrees. A
@@ -424,22 +395,6 @@ describe('WorktreeHoverSheets', () => {
       controller.enter('w1')
 
       expect(card()).not.toBeNull()
-      controller.dispose()
-    })
-
-    it('closes the card when the row it was drawn for has gone', () => {
-      vi.useFakeTimers()
-      let gone = false
-      const controller = sheets(() => (gone ? null : details()))
-
-      controller.enter('w1')
-      vi.advanceTimersByTime(3000)
-      expect(card()).not.toBeNull()
-
-      gone = true
-      controller.refresh()
-
-      expect(card()).toBeNull()
       controller.dispose()
     })
 

@@ -2,118 +2,43 @@ import { describe, expect, it } from 'vitest'
 import { worktreeLabels } from '../../../src/shared/worktreeLabels.ts'
 
 describe('worktreeLabels', () => {
-  it('shows a single line when branch equals directory', () => {
-    const labels = worktreeLabels({ branch: 'happy-otter', directory: 'happy-otter' })
-    expect(labels.primary).toBe('happy-otter')
-    expect(labels.secondary).toBeNull()
+  it.each([
+    ['one line when branch equals directory', 'happy-otter', 'happy-otter', null],
+    ['the directory as the caption when the branch differs', 'fix-login-123', 'fix-login-123', 'happy-otter'],
+    ['the directory when the branch is unknown', null, 'happy-otter', null],
+  ] as const)('shows %s', (_name, branch, primary, secondary) => {
+    expect(worktreeLabels({ branch, directory: 'happy-otter' })).toMatchObject({ primary, secondary })
   })
 
-  it('shows both when branch differs from directory', () => {
-    const labels = worktreeLabels({ branch: 'fix-login-123', directory: 'happy-otter' })
-    expect(labels.primary).toBe('fix-login-123')
-    expect(labels.secondary).toBe('happy-otter')
-  })
-
-  it('falls back to directory when the branch is unknown', () => {
-    const labels = worktreeLabels({ branch: null, directory: 'happy-otter' })
-    expect(labels.primary).toBe('happy-otter')
-    expect(labels.secondary).toBeNull()
-  })
-
-  it('shows all three lines for a PR with a differing branch and directory', () => {
-    const labels = worktreeLabels({
-      pullRequestNumber: 116,
+  it('shows the PR number and title for a PR', () => {
+    expect(worktreeLabels({ pullRequestNumber: 116, pullRequestTitle: 'Add PR to worktrees', branch: 'b', directory: 'd' })).toMatchObject({
+      pullRequest: '#116',
       pullRequestTitle: 'Add PR to worktrees',
-      branch: 'add-pr-to-worktrees',
-      directory: 'pr-116',
     })
-    expect(labels.pullRequest).toBe('#116')
-    expect(labels.pullRequestTitle).toBe('Add PR to worktrees')
-    expect(labels.primary).toBe('add-pr-to-worktrees')
-    expect(labels.secondary).toBe('pr-116')
   })
 
-  it('drops a blank or whitespace-only PR title', () => {
-    for (const blank of ['', '   ', '\n']) {
-      const labels = worktreeLabels({
-        pullRequestNumber: 42,
-        pullRequestTitle: blank,
-        branch: 'b',
-        directory: 'd',
-      })
-      expect(labels.pullRequest).toBe('#42')
-      expect(labels.pullRequestTitle).toBeNull()
-    }
+  it.each([
+    ['', null],
+    ['   ', null],
+    ['\n', null],
+    ['  Fix the otter\n', 'Fix the otter'],
+  ])('trims the PR title and author %j to %j', (raw, cleaned) => {
+    const labels = worktreeLabels({ pullRequestNumber: 42, pullRequestTitle: raw, pullRequestAuthor: raw, branch: 'b', directory: 'd' })
+    expect(labels).toMatchObject({ pullRequest: '#42', pullRequestTitle: cleaned, pullRequestAuthor: cleaned })
   })
 
-  it('trims the PR title', () => {
-    const labels = worktreeLabels({
-      pullRequestNumber: 42,
-      pullRequestTitle: '  Fix the otter\n',
-      branch: 'b',
-      directory: 'd',
+  it('shows the author whether or not the directory caption collapses', () => {
+    const labels = (branch: string) => worktreeLabels({ pullRequestNumber: 237, pullRequestAuthor: 'octocat', branch, directory: 'pr-237' })
+    expect(labels('add-pr-author')).toMatchObject({ secondary: 'pr-237', pullRequestAuthor: 'octocat' })
+    expect(labels('pr-237')).toMatchObject({ secondary: null, pullRequestAuthor: 'octocat' })
+  })
+
+  it('ignores a title and an author without a PR number', () => {
+    expect(worktreeLabels({ pullRequestTitle: 'Orphan', pullRequestAuthor: 'octocat', branch: 'b', directory: 'd' })).toMatchObject({
+      pullRequest: null,
+      pullRequestTitle: null,
+      pullRequestAuthor: null,
+      secondary: 'd',
     })
-    expect(labels.pullRequestTitle).toBe('Fix the otter')
-  })
-
-  it('ignores a title without a PR number', () => {
-    const labels = worktreeLabels({ pullRequestTitle: 'Orphan', branch: 'b', directory: 'd' })
-    expect(labels.pullRequest).toBeNull()
-    expect(labels.pullRequestTitle).toBeNull()
-  })
-
-  it('shows the author alongside the directory caption', () => {
-    const labels = worktreeLabels({
-      pullRequestNumber: 237,
-      pullRequestTitle: 'Add the PR author',
-      pullRequestAuthor: 'octocat',
-      branch: 'add-pr-author',
-      directory: 'pr-237',
-    })
-    expect(labels.secondary).toBe('pr-237')
-    expect(labels.pullRequestAuthor).toBe('octocat')
-  })
-
-  it('shows the author even when the directory line collapses', () => {
-    const labels = worktreeLabels({
-      pullRequestNumber: 237,
-      pullRequestAuthor: 'octocat',
-      branch: 'happy-otter',
-      directory: 'happy-otter',
-    })
-    expect(labels.secondary).toBeNull()
-    expect(labels.pullRequestAuthor).toBe('octocat')
-  })
-
-  it('drops a blank author', () => {
-    for (const blank of ['', '   ', '\n']) {
-      const labels = worktreeLabels({
-        pullRequestNumber: 237,
-        pullRequestAuthor: blank,
-        branch: 'b',
-        directory: 'd',
-      })
-      expect(labels.pullRequestAuthor).toBeNull()
-    }
-  })
-
-  it('trims the author', () => {
-    const labels = worktreeLabels({
-      pullRequestNumber: 237,
-      pullRequestAuthor: '  octocat\n',
-      branch: 'b',
-      directory: 'd',
-    })
-    expect(labels.pullRequestAuthor).toBe('octocat')
-  })
-
-  it('ignores an author without a PR number', () => {
-    const labels = worktreeLabels({
-      pullRequestAuthor: 'octocat',
-      branch: 'b',
-      directory: 'd',
-    })
-    expect(labels.pullRequestAuthor).toBeNull()
-    expect(labels.secondary).toBe('d')
   })
 })

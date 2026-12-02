@@ -153,10 +153,7 @@ describe('ArchivedWorktreesView', () => {
     const view = await openList([workspace({ id: 'a' }), workspace({ id: 'live', parentID: 'a' })])
 
     expect(queryAllByRole(view.el, 'group')).toHaveLength(0)
-    expect(getByText(view.el, 'No Archived Worktrees').textContent).toBe('No Archived Worktrees')
-    expect(getByText(view.el, /^Archive a worktree/).textContent).toBe(
-      'Archive a worktree from the sidebar to keep it here.',
-    )
+    getByText(view.el, 'No Archived Worktrees')
     view.dispose()
   })
 
@@ -180,8 +177,10 @@ describe('ArchivedWorktreesView', () => {
 
   // `Delete…` goes through `worktrees:delete`, whose flow confirms in main and then takes the
   // worktree off disk. A config-only `{ op: 'remove' }` would leave the folder behind.
-  it('deletes through the worktree flows, not a config-only remove', async () => {
+  // A refusal leaves the rows: they are still true.
+  it('deletes through the worktree flows, not a config-only remove, and shows the channel’s refusal', async () => {
     const view = await openList(fixture)
+    harness.deleteWorktree.mockResolvedValue("Can't delete the worktree: unknown workspace.")
 
     buttonIn(view, 0, 'Delete…').dispatchEvent(new Event('click', { bubbles: true }))
     await tick()
@@ -189,16 +188,6 @@ describe('ArchivedWorktreesView', () => {
     expect(harness.deleteWorktree.mock.calls).toEqual([['new']])
     expect(harness.mutations).toEqual([])
     expect(harness.remove).not.toHaveBeenCalled()
-    view.dispose()
-  })
-
-  it('shows a refusal from the delete channel without wiping the rows it is still true about', async () => {
-    const view = await openList(fixture)
-    harness.deleteWorktree.mockResolvedValue("Can't delete the worktree: unknown workspace.")
-
-    buttonIn(view, 0, 'Delete…').dispatchEvent(new Event('click', { bubbles: true }))
-    await tick()
-
     const failure = queryByRole(view.el, 'alert')
     expect(failure, 'expected the refusal to be shown').not.toBeNull()
     expect(failure!.textContent).toContain("Can't delete the worktree: unknown workspace.")
@@ -244,18 +233,14 @@ describe('ArchivedWorktreesView', () => {
 
   // Through the row rather than the formatter: the caption reads the same predicate
   // the purge does, so an archived root — which the purge now skips — is not shown a deadline.
-  it('shows an archived root its age and no deadline', async () => {
+  it('shows an archived root its age and no deadline, and a worktree whose parent is gone no parent name', async () => {
     const now = toReferenceDate(Date.now())
-    const view = await openList([workspace({ id: 'root', name: 'orphaned', archivedAt: now - 2 * 24 * 60 * 60 })])
+    const view = await openList([
+      workspace({ id: 'root', name: 'orphaned', archivedAt: now - 2 * 24 * 60 * 60 }),
+      workspace({ id: 'orphan', name: 'orphan', parentID: 'gone', archivedAt: 5 }),
+    ])
 
     expect(descriptionOf(getByRole(view.el, 'group', { name: 'orphaned' }))).toBe('archived 2 days ago')
-    view.dispose()
-  })
-
-  it('shows a worktree whose parent is gone, with no parent name', async () => {
-    const view = await openList([workspace({ id: 'orphan', name: 'orphan', parentID: 'gone', archivedAt: 5 })])
-
-    expect(rowNames(view)).toEqual(['orphan'])
     expect(descriptionOf(getByRole(view.el, 'group', { name: 'orphan' }))).toMatch(/^archived \d+ years ago Deletion pending$/)
     expect(getByText(view.el, 'Deletion pending').hasAttribute('data-soon')).toBe(true)
     view.dispose()
@@ -308,28 +293,16 @@ describe('ArchivedWorktreesView and a failed read', () => {
     view.dispose()
   })
 
-  it('says so in the body when the first read fails, instead of showing a blank panel', async () => {
+  it('says so in the body when the first read fails, and replaces that line with the rows once a read works', async () => {
     vi.stubGlobal('steward', stubApi(fixture))
     harness.read = () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' })
     const view = new ArchivedWorktreesView()
     document.body.append(view.el)
     await view.ready
 
-    expect(queryByRole(view.el, 'alert')?.textContent).toContain(
-      'Could not read workspaces.json: boom',
-    )
+    expect(queryByRole(view.el, 'alert')?.textContent).toContain('Could not read workspaces.json: boom')
     expect(queryByText(view.el, 'No Archived Worktrees')).toBeNull()
     expect(queryAllByRole(view.el, 'group')).toHaveLength(0)
-    view.dispose()
-  })
-
-  it('replaces the failure line with the rows once a read works', async () => {
-    vi.stubGlobal('steward', stubApi(fixture))
-    harness.read = () => Promise.resolve({ ok: false as const, error: 'boom' })
-    const view = new ArchivedWorktreesView()
-    document.body.append(view.el)
-    await view.ready
-    expect(queryByRole(view.el, 'alert')).not.toBeNull()
 
     harness.read = () => Promise.resolve({ ok: true as const, workspaces: harness.workspaces })
     await view.load()

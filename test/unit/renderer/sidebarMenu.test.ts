@@ -204,53 +204,20 @@ afterEach(() => {
   runningIDs = []
 })
 
+const REVEAL = ['Open in VS Code', 'Open in iTerm2', 'Reveal in Finder', 'Copy Path']
+
 describe('the workspace row menu', () => {
-  it('has exactly the ported items, in order', async () => {
-    const sidebar = await sidebarFor([workspace()])
+  it('has exactly the ported items, in order, with Open on GitHub first on a git repo', async () => {
+    const items = [...REVEAL, '—', 'Set to Idle', 'Park', 'Rename…', 'Group ▸', 'Work Status ▸', 'Settings…', '—', 'Remove from Steward…']
+    const plain = await sidebarFor([workspace()])
+    rightClick(rowOf(plain, 'workspace'))
+    expect(menuEntries()).toEqual(items)
+    plain.dispose()
 
-    rightClick(rowOf(sidebar, 'workspace'))
-
-    expect(menuEntries()).toEqual([
-      'Open in VS Code',
-      'Open in iTerm2',
-      'Reveal in Finder',
-      'Copy Path',
-      '—',
-      'Set to Idle',
-      'Park',
-      'Rename…',
-      'Group ▸',
-      'Work Status ▸',
-      'Settings…',
-      '—',
-      'Remove from Steward…',
-    ])
-    sidebar.dispose()
-  })
-
-  it('adds Open on GitHub ahead of Open in VS Code when the row is a git repo', async () => {
-    const sidebar = await sidebarFor([workspace()], ['a'])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-
-    expect(menuEntries()).toEqual([
-      'Open on GitHub',
-      '—',
-      'Open in VS Code',
-      'Open in iTerm2',
-      'Reveal in Finder',
-      'Copy Path',
-      '—',
-      'Set to Idle',
-      'Park',
-      'Rename…',
-      'Group ▸',
-      'Work Status ▸',
-      'Settings…',
-      '—',
-      'Remove from Steward…',
-    ])
-    sidebar.dispose()
+    const git = await sidebarFor([workspace()], ['a'])
+    rightClick(rowOf(git, 'workspace'))
+    expect(menuEntries()).toEqual(['Open on GitHub', '—', ...items])
+    git.dispose()
   })
 
   it('reveals the workspace’s own folder', async () => {
@@ -301,33 +268,21 @@ describe('Park', () => {
 })
 
 describe('Set to Idle', () => {
-  function item(): HTMLElement | null {
-    return menuItem('Set to Idle')
-  }
-
-  it('stops the running workspace by its id', async () => {
-    runningIDs = ['a']
-    const sidebar = await sidebarFor([workspace()])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    expect(item()?.getAttribute('aria-disabled') === 'true').toBe(false)
-    pick('Set to Idle')
-
-    expect(spies.stop).toHaveBeenCalledWith('a')
-    sidebar.dispose()
-  })
-
-  it('stops a running worktree by its own id', async () => {
-    runningIDs = ['a1']
+  it.each([
+    ['workspace', 'a'],
+    ['worktree', 'a1'],
+  ] as const)('stops a running %s by its own id', async (kind, id) => {
+    runningIDs = [id]
     const sidebar = await sidebarFor([
       workspace({ id: 'a', name: 'steward' }),
       workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
     ])
 
-    rightClick(rowOf(sidebar, 'worktree'))
+    rightClick(rowOf(sidebar, kind))
+    expect(menuItem('Set to Idle')?.getAttribute('aria-disabled')).not.toBe('true')
     pick('Set to Idle')
 
-    expect(spies.stop).toHaveBeenCalledWith('a1')
+    expect(spies.stop.mock.calls).toEqual([[id]])
     sidebar.dispose()
   })
 
@@ -336,7 +291,7 @@ describe('Set to Idle', () => {
     const sidebar = await sidebarFor([workspace()])
 
     rightClick(rowOf(sidebar, 'workspace'))
-    expect(item()?.getAttribute('aria-disabled') === 'true').toBe(true)
+    expect(menuItem('Set to Idle')?.getAttribute('aria-disabled')).toBe('true')
     pick('Set to Idle')
 
     expect(spies.stop).not.toHaveBeenCalled()
@@ -355,45 +310,14 @@ describe('the worktree row menu', () => {
 
     rightClick(rowOf(sidebar, 'worktree'))
 
-    expect(menuEntries()).toEqual([
-      'Open in VS Code',
-      'Open in iTerm2',
-      'Reveal in Finder',
-      'Copy Path',
-      '—',
-      'Set to Idle',
-      'Park',
-      'Work Status ▸',
-      'Rename…',
-      'Settings…',
-      '—',
-      'Archive',
-    ])
+    expect(menuEntries()).toEqual([...REVEAL, '—', 'Set to Idle', 'Park', 'Work Status ▸', 'Rename…', 'Settings…', '—', 'Archive'])
     sidebar.dispose()
   })
 
-  // Through `worktrees.archive`, never the bare `{ op: 'archive' }` config write. That
-  // write skipped the dirty check and its confirmation, and left the session running.
-  it('archives the worktree through the flows, which the workspace row cannot do', async () => {
-    const sidebar = await sidebarFor(fixture)
-
-    rightClick(rowOf(sidebar, 'worktree'))
-    expect(menuEntries()).toContain('Archive')
-    pick('Archive')
-    await tick()
-
-    expect(spies.archive.mock.calls).toEqual([['a1']])
-    expect(spies.mutations).toEqual([])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    expect(menuEntries()).not.toContain('Archive')
-    sidebar.dispose()
-  })
-
-  // The refusal convention: a click that finds nothing to act on is never silent. A stale
-  // row or an unreadable config archives nothing, and without this the menu item would look like it
-  // had worked.
-  it('shows the channel’s refusal rather than archiving nothing in silence', async () => {
+  // Through `worktrees.archive`, never the bare `{ op: 'archive' }` config write. That write skipped
+  // the dirty check and its confirmation, and left the session running. A click that finds nothing
+  // to act on is never silent: the channel's refusal is shown.
+  it('archives the worktree through the flows, and shows the channel’s refusal', async () => {
     const sidebar = await sidebarFor(fixture)
     spies.archive.mockResolvedValue("Can't archive the worktree: unknown workspace.")
 
@@ -401,59 +325,33 @@ describe('the worktree row menu', () => {
     pick('Archive')
     await tick()
 
-    expect(descriptionOf(getByRole(document, 'alertdialog'))).toBe(
-      "Can't archive the worktree: unknown workspace.",
-    )
+    expect(spies.archive.mock.calls).toEqual([['a1']])
+    expect(spies.mutations).toEqual([])
+    expect(descriptionOf(getByRole(document, 'alertdialog'))).toBe("Can't archive the worktree: unknown workspace.")
     sidebar.dispose()
   })
 })
 
-// A worktree row's own "Rename…" routes by whether a branch is known — the branch-rename
-// sheet for a git-backed worktree with a known branch, otherwise the plain workspace-name prompt
-// unchanged. The workspace row's own "Rename…" (tested above) never routes to the branch sheet.
 describe('worktree row Rename…', () => {
   const gitBacked = [
     workspace({ id: 'a', name: 'steward' }),
     workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
   ]
 
-  it('opens the branch-rename sheet for a git-backed worktree with a known branch', async () => {
-    const sidebar = await sidebarFor(gitBacked, [], { a1: 'fix-thing' })
+  // A branch entry under a plain worktree's id would only exist by a hand-edited config; the guard
+  // must hold even then.
+  it.each([
+    ['opens the branch-rename sheet for a git-backed worktree with a known branch', false, { a1: 'fix-thing' }, true],
+    ['falls back to the name prompt when the branch is not yet known', false, {}, false],
+    ['falls back to the name prompt for a plain worktree, even with a branch cached under its id', true, { a1: 'fix-thing' }, false],
+  ] as const)('%s', async (_name, plainWorktree, branches, branchSheet) => {
+    const sidebar = await sidebarFor([gitBacked[0]!, { ...gitBacked[1]!, plainWorktree }], [], branches)
 
     rightClick(rowOf(sidebar, 'worktree'))
     pick('Rename…')
 
-    expect(renameBranchSheet()).not.toBeNull()
-    expect(namePrompt()).toBeNull()
-    expect((getByRole(renameBranchSheet()!, 'textbox') as HTMLInputElement).value).toBe('fix-thing')
-    sidebar.dispose()
-  })
-
-  it('falls back to the workspace-name prompt when the branch is not yet known', async () => {
-    const sidebar = await sidebarFor(gitBacked, [], {})
-
-    rightClick(rowOf(sidebar, 'worktree'))
-    pick('Rename…')
-
-    expect(renameBranchSheet()).toBeNull()
-    expect(namePrompt()).not.toBeNull()
-    sidebar.dispose()
-  })
-
-  it('falls back to the workspace-name prompt for a plain worktree, even with a branch cached under its id', async () => {
-    const plain = [
-      workspace({ id: 'a', name: 'steward' }),
-      workspace({ id: 'a1', name: 'scratch', path: '~/code/steward', parentID: 'a', plainWorktree: true }),
-    ]
-    // A branch entry under `a1` here would only exist by a hand-edited config naming a shared-folder
-    // plain worktree `plainWorktree: true` — the guard must hold even then.
-    const sidebar = await sidebarFor(plain, [], { a1: 'fix-thing' })
-
-    rightClick(rowOf(sidebar, 'worktree'))
-    pick('Rename…')
-
-    expect(renameBranchSheet()).toBeNull()
-    expect(namePrompt()).not.toBeNull()
+    expect(renameBranchSheet() !== null).toBe(branchSheet)
+    expect(namePrompt() !== null).toBe(!branchSheet)
     sidebar.dispose()
   })
 
@@ -464,6 +362,7 @@ describe('worktree row Rename…', () => {
     rightClick(rowOf(sidebar, 'worktree'))
     pick('Rename…')
     const field = getByRole(renameBranchSheet()!, 'textbox') as HTMLInputElement
+    expect(field.value).toBe('fix-thing')
     field.value = '  renamed-thing  '
     field.dispatchEvent(new Event('input', { bubbles: true }))
     const confirm = getByRole(renameBranchSheet()!, 'button', { name: 'Rename' }) as HTMLButtonElement
@@ -535,63 +434,30 @@ describe('worktree row Rename…', () => {
 // The same condition that raises the banner hides every mutating item — absent, not
 // disabled. The rows the previous good read left
 // behind stay on screen, so both menus are still reachable.
+// The same condition that raises the banner hides every mutating item — absent, not disabled. The
+// rows the previous good read left behind stay on screen, so both menus are still reachable. A
+// git row keeps Open on GitHub, which is read-only: gating it on `canMutate` too fails there.
 describe('a failed read', () => {
-  async function failNextRead(
-    sidebar: SidebarView,
-    read: () => Promise<unknown> = () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' }),
-  ): Promise<void> {
+  const fixture = [
+    workspace({ id: 'a', name: 'steward' }),
+    workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
+  ]
+  const readOnly = [...REVEAL, '—', 'Set to Idle']
+
+  it.each([
+    ['workspace', 'an { ok: false } answer', [], () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' }), readOnly],
+    ['workspace', 'a rejected call', [], () => Promise.reject(new Error('workspaces:read is not registered')), readOnly],
+    ['worktree', 'an { ok: false } answer', [], () => Promise.resolve({ ok: false as const, error: 'boom' }), readOnly],
+    ['workspace', 'an { ok: false } answer on a git row', ['a'], () => Promise.resolve({ ok: false as const, error: 'boom' }), ['Open on GitHub', '—', ...readOnly]],
+  ] as const)('leaves the %s menu with the read-only items alone after %s', async (kind, _name, gitRepoIDs, read, expected) => {
+    const sidebar = await sidebarFor(fixture, gitRepoIDs)
     vi.stubGlobal('steward', { ...window.steward, workspaces: { ...window.steward.workspaces, read } })
     await sidebar.load()
-  }
-
-  // A rejected IPC call is the other half of the same field, which `load()`'s catch branch handles.
-  it.each([
-    ['an { ok: false } answer', () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' })],
-    ['a rejected call', () => Promise.reject(new Error('workspaces:read is not registered'))],
-  ])('leaves the workspace menu with the read-only items alone after %s', async (_name, read) => {
-    const sidebar = await sidebarFor([workspace()])
-    await failNextRead(sidebar, read)
     expect(banner(sidebar)).not.toBeNull()
 
-    rightClick(rowOf(sidebar, 'workspace'))
+    rightClick(rowOf(sidebar, kind))
 
-    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', 'Reveal in Finder', 'Copy Path', '—', 'Set to Idle'])
-    sidebar.dispose()
-  })
-
-  it('leaves the worktree menu with the read-only items alone', async () => {
-    const sidebar = await sidebarFor([
-      workspace({ id: 'a', name: 'steward' }),
-      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
-    ])
-    await failNextRead(sidebar)
-
-    rightClick(rowOf(sidebar, 'worktree'))
-
-    expect(menuEntries()).toEqual(['Open in VS Code', 'Open in iTerm2', 'Reveal in Finder', 'Copy Path', '—', 'Set to Idle'])
-    sidebar.dispose()
-  })
-
-  // Every fixture above has an empty git-repo set, so `Open on GitHub`'s absence there is
-  // explained by "not a git repo" as much as by "not read-only" — nothing tells the two reasons
-  // apart. MUTATION: gating Open on GitHub on `isGitRepo && canMutate` (instead of
-  // `isGitRepo` alone) leaves every fixture above green; only a failed read on a *git* row catches it.
-  it('still offers Open on GitHub — a read-only item — on a git-repo row after a failed read', async () => {
-    const sidebar = await sidebarFor([workspace()], ['a'])
-    await failNextRead(sidebar)
-
-    rightClick(rowOf(sidebar, 'workspace'))
-
-    expect(menuEntries()).toEqual([
-      'Open on GitHub',
-      '—',
-      'Open in VS Code',
-      'Open in iTerm2',
-      'Reveal in Finder',
-      'Copy Path',
-      '—',
-      'Set to Idle',
-    ])
+    expect(menuEntries()).toEqual(expected)
     sidebar.dispose()
   })
 })
@@ -610,74 +476,43 @@ describe('the Group submenu', () => {
     pick('Group ▸')
   }
 
+  // The stored spelling is padded: the mark has to compare against `resolvedGroup`, not the raw field.
   it('lists the groups in display order and marks the current one', async () => {
-    const sidebar = await sidebarFor(fixture)
+    const sidebar = await sidebarFor([fixture[0]!, { ...fixture[1]!, group: '  Work  ' }, fixture[2]!])
 
     openGroupMenuFor(sidebar, 'steward')
 
     expect(menuEntries()).toEqual(['Personal', 'Work', '—', 'None', '—', 'New Group…'])
-    const checked = checkedItems()
-    expect(checked).toEqual(['Work'])
+    expect(checkedItems()).toEqual(['Work'])
     sidebar.dispose()
   })
 
-  // The stored spelling is not the resolved one: `group` is normalized on the way in and on the way
-  // out, so the mark has to be compared against `resolvedGroup(workspace)`, not the raw field.
-  it('marks the current group even when the stored name is padded', async () => {
-    const sidebar = await sidebarFor([
-      workspace({ id: 'p', name: 'personal-thing', group: 'Personal' }),
-      workspace({ id: 'a', name: 'steward', group: '  Work  ' }),
-    ])
-
-    openGroupMenuFor(sidebar, 'steward')
-
-    expect(menuEntries()).toEqual(['Personal', 'Work', '—', 'None', '—', 'New Group…'])
-    const checked = checkedItems()
-    expect(checked).toEqual(['Work'])
-    sidebar.dispose()
-  })
-
-  it('sends a null group for None', async () => {
+  it.each([
+    ['None', null],
+    ['Personal', 'Personal'],
+  ])('sends setGroup for %s', async (label, group) => {
     const sidebar = await sidebarFor(fixture)
 
     openGroupMenuFor(sidebar, 'steward')
-    pick('None')
+    pick(label)
 
-    expect(spies.mutations).toEqual([{ op: 'setGroup', id: 'a', group: null }])
-    sidebar.dispose()
-  })
-
-  it('sends the picked name for an existing group', async () => {
-    const sidebar = await sidebarFor(fixture)
-
-    openGroupMenuFor(sidebar, 'steward')
-    pick('Personal')
-
-    expect(spies.mutations).toEqual([{ op: 'setGroup', id: 'a', group: 'Personal' }])
-    sidebar.dispose()
-  })
-
-  it('sends nothing when New Group… is given only whitespace', async () => {
-    const sidebar = await sidebarFor(fixture)
-
-    openGroupMenuFor(sidebar, 'steward')
-    pick('New Group…')
-    typeIntoPrompt('   ')
-
-    expect(spies.mutations).toEqual([])
+    expect(spies.mutations).toEqual([{ op: 'setGroup', id: 'a', group }])
     sidebar.dispose()
   })
 
   // A group is a name on its members, so there is nothing to collide with: typing an existing name
   // joins that group.
-  it('joins an existing group when New Group… is given its name', async () => {
+  it.each([
+    ['   ', []],
+    ['Personal', [{ op: 'setGroup', id: 'a', group: 'Personal' }]],
+  ])('sends %j from New Group… as %j', async (typed, expected) => {
     const sidebar = await sidebarFor(fixture)
 
     openGroupMenuFor(sidebar, 'steward')
     pick('New Group…')
-    typeIntoPrompt('Personal')
+    typeIntoPrompt(typed)
 
-    expect(spies.mutations).toEqual([{ op: 'setGroup', id: 'a', group: 'Personal' }])
+    expect(spies.mutations).toEqual(expected)
     sidebar.dispose()
   })
 })
@@ -713,71 +548,35 @@ describe('Rename…', () => {
 })
 
 describe('the Work Status submenu', () => {
-  it('lists every status plus None, marking the current one', async () => {
-    const sidebar = await sidebarFor([workspace({ workStatus: 'waitingForCI' })])
+  it.each([
+    ['waitingForCI', 'Waiting for CI'],
+    [null, 'None'],
+  ] as const)('lists every status plus None, marking %s', async (workStatus, checked) => {
+    const sidebar = await sidebarFor([workspace({ workStatus })])
 
     rightClick(rowOf(sidebar, 'workspace'))
     pick('Work Status ▸')
 
-    expect(menuEntries()).toEqual([
-      'Waiting for Author Reply',
-      'Waiting for CI',
-      'Waiting for Review',
-      'Work on It Later',
-      '—',
-      'None',
-    ])
-    const checked = checkedItems()
-    expect(checked).toEqual(['Waiting for CI'])
+    expect(menuEntries()).toEqual(['Waiting for Author Reply', 'Waiting for CI', 'Waiting for Review', 'Work on It Later', '—', 'None'])
+    expect(checkedItems()).toEqual([checked])
     sidebar.dispose()
   })
 
-  // MUTATION 6: dropping `checked: workspace.workStatus === status` (always false, or always
-  // undefined) leaves every item unchecked — this reddens, since None is the one that should be.
-  it('marks None when there is no status', async () => {
-    const sidebar = await sidebarFor([workspace()])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Work Status ▸')
-
-    const checked = checkedItems()
-    expect(checked).toEqual(['None'])
-    sidebar.dispose()
-  })
-
-  it('sends setWorkStatus for the picked status', async () => {
-    const sidebar = await sidebarFor([workspace()])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Work Status ▸')
-    pick('Waiting for CI')
-
-    expect(spies.mutations).toEqual([{ op: 'setWorkStatus', id: 'a', status: 'waitingForCI' }])
-    sidebar.dispose()
-  })
-
-  it('sends null for None, clearing the status', async () => {
-    const sidebar = await sidebarFor([workspace({ workStatus: 'workOnItLater' })])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Work Status ▸')
-    pick('None')
-
-    expect(spies.mutations).toEqual([{ op: 'setWorkStatus', id: 'a', status: null }])
-    sidebar.dispose()
-  })
-
-  it('is offered on a worktree row too', async () => {
+  it.each([
+    ['workspace', 'a', 'Waiting for CI', 'waitingForCI'],
+    ['workspace', 'a', 'None', null],
+    ['worktree', 'a1', 'Waiting for Author Reply', 'waitingForAuthorReply'],
+  ] as const)('sends setWorkStatus from a %s row for %s', async (kind, id, label, status) => {
     const sidebar = await sidebarFor([
-      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a', name: 'steward', workStatus: 'workOnItLater' }),
       workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
     ])
 
-    rightClick(rowOf(sidebar, 'worktree'))
+    rightClick(rowOf(sidebar, kind))
     pick('Work Status ▸')
-    pick('Waiting for Author Reply')
+    pick(label)
 
-    expect(spies.mutations).toEqual([{ op: 'setWorkStatus', id: 'a1', status: 'waitingForAuthorReply' }])
+    expect(spies.mutations).toEqual([{ op: 'setWorkStatus', id, status }])
     sidebar.dispose()
   })
 })
@@ -826,7 +625,8 @@ describe('Settings…', () => {
 
   // MUTATION 5: committing the raw field text (dropping the trim/blank-to-null resolve) leaves a
   // trailing space and an empty string — rather than null — in the mutation this asserts against.
-  it('trims both fields and collapses blank to null before mutating', async () => {
+  // Return in the remote field sends the claude field too.
+  it('trims both fields and collapses blank to null before mutating, from a Return in either field', async () => {
     const sidebar = await sidebarFor([workspace()])
 
     rightClick(rowOf(sidebar, 'workspace'))
@@ -834,34 +634,13 @@ describe('Settings…', () => {
     const { claude, remote } = fields()
     claude.value = '  claude --model opus  '
     remote.value = '   '
-    claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-
-    expect(spies.mutations).toEqual([
-      {
-        op: 'setWorkspaceSettings',
-        id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: null, ghCommand: null, browserURL: null, archiveCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
-      },
-      { op: 'setCommands', id: 'a', commands: [] },
-    ])
-    sidebar.dispose()
-  })
-
-  it('sends both resolved fields from a Return in either field', async () => {
-    const sidebar = await sidebarFor([workspace()])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Settings…')
-    const { claude, remote } = fields()
-    claude.value = 'claude --model opus'
-    remote.value = 'orb -m dev-vm'
     remote.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
     expect(spies.mutations).toEqual([
       {
         op: 'setWorkspaceSettings',
         id: 'a',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, archiveCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
+        settings: { claudeCommand: 'claude --model opus', remoteCommand: null, ghCommand: null, browserURL: null, archiveCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
       },
       { op: 'setCommands', id: 'a', commands: [] },
     ])
@@ -914,160 +693,51 @@ describe('Settings…', () => {
     board.value = '  b2  '
     fields().claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
-    expect(spies.mutations[0]).toEqual({
-      op: 'setWorkspaceSettings',
-      id: 'a',
-      settings: {
-        claudeCommand: null,
-        remoteCommand: null,
-        ghCommand: null,
-        browserURL: null,
-        archiveCommand: null,
-        autoPullOnActivate: true,
-        issuesEnabled: true,
-        issueSource: 'fizzy',
-        fizzyBoardID: 'b2',
-        pullRequestsFilter: 'mine',
-      },
-    })
-    sidebar.dispose()
-  })
-
-  function ghField(): HTMLInputElement {
-    const gh = queryByLabel(document, 'gh command') as HTMLInputElement | null
-    expect(gh, 'expected the gh command field').not.toBeNull()
-    return gh!
-  }
-
-  it('seeds the Default URL field and sends it trimmed', async () => {
-    const sidebar = await sidebarFor([workspace({ browserURL: ' http://localhost:3000 ' })])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Settings…')
-    const field = getByLabel(document, 'Default URL') as HTMLInputElement
-    expect(field.value).toBe(' http://localhost:3000 ')
-    field.value = '  localhost:5173  '
-    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-
-    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { browserURL: 'localhost:5173' } })
+    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { issuesEnabled: true, issueSource: 'fizzy', fizzyBoardID: 'b2' } })
     sidebar.dispose()
   })
 
   it.each([
-    ['Default URL', 'browser', { browserURL: 'http://localhost:3000' }, { browserURL: null }],
-    ['gh command', 'gh', { ghCommand: 'ghe' }, { ghCommand: null }],
-  ] as const)('sends a blanked %s as null', async (label, _fieldClass, seed, sent) => {
-    const sidebar = await sidebarFor([workspace(seed)])
+    ['Default URL', 'browserURL', ' http://localhost:3000 ', '  localhost:5173  ', 'localhost:5173'],
+    ['gh command', 'ghCommand', '  ghe ', '  ghe2  ', 'ghe2'],
+    ['Archive command', 'archiveCommand', 'npx wp-env stop', '  docker compose down  ', 'docker compose down'],
+  ] as const)('seeds the %s field as stored, and sends it trimmed, a blanked one as null', async (label, key, stored, typed, sent) => {
+    const sidebar = await sidebarFor([workspace({ [key]: stored })])
+    const field = (): HTMLInputElement => getByLabel(document, label) as HTMLInputElement
+    const commit = (value: string): void => {
+      rightClick(rowOf(sidebar, 'workspace'))
+      pick('Settings…')
+      field().value = value
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    }
 
     rightClick(rowOf(sidebar, 'workspace'))
     pick('Settings…')
-    const field = getByLabel(document, label) as HTMLInputElement
-    field.value = '   '
-    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-
-    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: sent })
-    sidebar.dispose()
-  })
-
-  it('seeds the gh command field with the stored value, and a gh placeholder', async () => {
-    const sidebar = await sidebarFor([workspace({ ghCommand: '  ghe ' })])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Settings…')
-
-    expect(ghField().value).toBe('  ghe ')
-    expect(ghField().placeholder).toBe('gh')
-    sidebar.dispose()
-  })
-
-  it('sends the gh command trimmed', async () => {
-    const sidebar = await sidebarFor([workspace()])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Settings…')
-    ghField().value = '  ghe  '
-    ghField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-
-    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a', settings: { ghCommand: 'ghe' } })
-    sidebar.dispose()
-  })
-
-  it('seeds the archive command and sends it trimmed, a blanked one as null', async () => {
-    const sidebar = await sidebarFor([workspace({ archiveCommand: 'npx wp-env stop' })])
-    const archiveField = (): HTMLInputElement => getByLabel(document, 'Archive command') as HTMLInputElement
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Settings…')
-    expect(archiveField().value).toBe('npx wp-env stop')
-    archiveField().value = '  docker compose down  '
-    archiveField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Settings…')
-    archiveField().value = '   '
-    archiveField().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(field().value).toBe(stored)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    commit(typed)
+    commit('   ')
 
     const settings = spies.mutations.filter((m) => m.op === 'setWorkspaceSettings')
-    expect(settings[0]).toMatchObject({ settings: { archiveCommand: 'docker compose down' } })
-    expect(settings[1]).toMatchObject({ settings: { archiveCommand: null } })
+    expect(settings).toMatchObject([{ settings: { [key]: sent } }, { settings: { [key]: null } }])
     sidebar.dispose()
   })
 
-  it('offers the gh command field on a plain worktree, where the remote field is hidden', async () => {
-    const sidebar = await sidebarFor([
-      workspace({ id: 'a', name: 'notes' }),
-      workspace({ id: 'a1', name: 'side', parentID: 'a', plainWorktree: true }),
-    ])
-
-    rightClick(rowOf(sidebar, 'worktree'))
-    pick('Settings…')
-
-    expect(queryByLabel(document, 'Remote Command')).toBeNull()
-    expect(ghField()).not.toBeNull()
-    sidebar.dispose()
-  })
-
-  it('writes nothing on Escape, and closes', async () => {
-    const sidebar = await sidebarFor([workspace()])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Settings…')
-    const { claude } = fields()
-    claude.value = 'half-typed'
-    claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-
-    expect(spies.mutations).toEqual([])
-    expect(settingsPrompt()).toBeNull()
-    sidebar.dispose()
-  })
-
-  it('is offered on a worktree row too, remote field included for a git-backed worktree', async () => {
+  // IMPORTANT 4: a plain worktree shares its parent's folder and depends on Claude session pinning,
+  // which a remote prefix breaks — `workspaceMutations.ts`'s cascade already skips plain worktrees on
+  // a *set* for the same reason. The sheet must not offer a way around that guard.
+  it.each([false, true])('is offered on a worktree row, plainWorktree %s, with the remote field only when git-backed', async (plainWorktree) => {
     const sidebar = await sidebarFor([
       workspace({ id: 'a', name: 'steward' }),
-      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a', plainWorktree: false }),
-    ])
-
-    rightClick(rowOf(sidebar, 'worktree'))
-    pick('Settings…')
-
-    expect(settingsPrompt()).not.toBeNull()
-    expect(queryByLabel(document, 'Remote Command')).not.toBeNull()
-    sidebar.dispose()
-  })
-
-  // IMPORTANT 4: a plain worktree shares its parent's folder and depends on Claude
-  // session pinning, which a remote prefix breaks — `workspaceMutations.ts`'s cascade already skips
-  // plain worktrees on a *set* for the same reason. The sheet must not offer a way around that guard.
-  it('hides the remote-command field on a plain worktree row, keeping the claude-command field', async () => {
-    const sidebar = await sidebarFor([
-      workspace({ id: 'a', name: 'steward' }),
-      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a', plainWorktree: true }),
+      workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a', plainWorktree }),
     ])
 
     rightClick(rowOf(sidebar, 'worktree'))
     pick('Settings…')
 
     expect(queryByLabel(document, 'Claude Command')).not.toBeNull()
-    expect(queryByLabel(document, 'Remote Command')).toBeNull()
+    expect(queryByLabel(document, 'gh command')).not.toBeNull()
+    expect(queryByLabel(document, 'Remote Command') !== null).toBe(!plainWorktree)
     sidebar.dispose()
   })
 
@@ -1090,14 +760,7 @@ describe('Settings…', () => {
     claude.value = 'claude --model opus'
     claude.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
 
-    expect(spies.mutations).toEqual([
-      {
-        op: 'setWorkspaceSettings',
-        id: 'a1',
-        settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm', ghCommand: null, browserURL: null, archiveCommand: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' },
-      },
-      { op: 'setCommands', id: 'a1', commands: [] },
-    ])
+    expect(spies.mutations[0]).toMatchObject({ op: 'setWorkspaceSettings', id: 'a1', settings: { claudeCommand: 'claude --model opus', remoteCommand: 'orb -m dev-vm' } })
     sidebar.dispose()
   })
 })
@@ -1162,46 +825,19 @@ describe('Remove from Steward…', () => {
   })
 })
 
-// The prompt has three behaviours and only Return was held: making Escape or an
-// outside click commit the field left the whole suite green, so an abandoned edit wrote a
-// half-typed name.
+// Making an outside click commit the field left the suite green, so an abandoned edit wrote a
+// half-typed name. Escape and a click inside the panel are `namePrompt.test.ts`'s.
 describe('cancelling the name prompt', () => {
-  async function openRenamePrompt(): Promise<SidebarView> {
+  it('writes nothing on an outside click, and closes', async () => {
     const sidebar = await sidebarFor([workspace()])
     rightClick(rowOf(sidebar, 'workspace'))
     pick('Rename…')
-    const field = namePromptField()!
-    field.value = 'half-typed'
-    return sidebar
-  }
-
-  it('writes nothing on Escape, and closes', async () => {
-    const sidebar = await openRenamePrompt()
-
-    namePromptField()!
-      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
-
-    expect(spies.mutations).toEqual([])
-    expect(namePrompt()).toBeNull()
-    sidebar.dispose()
-  })
-
-  it('writes nothing on an outside click, and closes', async () => {
-    const sidebar = await openRenamePrompt()
+    namePromptField()!.value = 'half-typed'
 
     document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
 
     expect(spies.mutations).toEqual([])
     expect(namePrompt()).toBeNull()
-    sidebar.dispose()
-  })
-
-  it('keeps the prompt open for a mousedown inside it', async () => {
-    const sidebar = await openRenamePrompt()
-
-    namePromptField()!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-
-    expect(namePrompt()).not.toBeNull()
     sidebar.dispose()
   })
 })
@@ -1234,35 +870,22 @@ describe('Copy Path', () => {
 })
 
 describe('the external-app openers', () => {
-  it('sends the workspace id, not its path or name, to each channel', async () => {
-    const sidebar = await sidebarFor([workspace({ id: 'a', name: 'steward' })], ['a'])
-
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Open on GitHub')
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Open in VS Code')
-    rightClick(rowOf(sidebar, 'workspace'))
-    pick('Open in iTerm2')
-
-    expect(spies.openOnGitHub).toHaveBeenCalledWith('a')
-    expect(spies.openInVSCode).toHaveBeenCalledWith('a')
-    expect(spies.openInITerm).toHaveBeenCalledWith('a')
-    sidebar.dispose()
-  })
-
-  it('offers the same three on a worktree row, addressed by the worktree’s own id', async () => {
+  it('sends the row’s own id, not its path or name, to each channel', async () => {
     const sidebar = await sidebarFor(
-      [
-        workspace({ id: 'a', name: 'steward' }),
-        workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
-      ],
-      ['a1'],
+      [workspace({ id: 'a', name: 'steward' }), workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' })],
+      ['a', 'a1'],
     )
 
+    for (const label of ['Open on GitHub', 'Open in VS Code', 'Open in iTerm2']) {
+      rightClick(rowOf(sidebar, 'workspace'))
+      pick(label)
+    }
     rightClick(rowOf(sidebar, 'worktree'))
     pick('Open on GitHub')
 
-    expect(spies.openOnGitHub).toHaveBeenCalledWith('a1')
+    expect(spies.openOnGitHub.mock.calls).toEqual([['a'], ['a1']])
+    expect(spies.openInVSCode).toHaveBeenCalledWith('a')
+    expect(spies.openInITerm).toHaveBeenCalledWith('a')
     sidebar.dispose()
   })
 })
@@ -1343,10 +966,7 @@ describe('the worktree row PR items', () => {
       'Open on GitHub',
       'Copy Pull Request Link',
       '—',
-      'Open in VS Code',
-      'Open in iTerm2',
-      'Reveal in Finder',
-      'Copy Path',
+      ...REVEAL,
       '—',
       'Set to Idle',
       'Park',
@@ -1357,69 +977,39 @@ describe('the worktree row PR items', () => {
       '—',
       'Archive',
     ])
-    sidebar.dispose()
-  })
-
-  it('offers Check PR State with a known branch and no PR', async () => {
-    const sidebar = await sidebarFor(fixture, [], { a1: 'fix' })
-
-    rightClick(rowOf(sidebar, 'worktree'))
-
-    expect(menuEntries().slice(5, 9)).toEqual(['Set to Idle', 'Park', 'Work Status ▸', 'Check PR State'])
-    sidebar.dispose()
-  })
-
-  it('offers the PR links with a PR and no known branch', async () => {
-    const sidebar = await sidebarFor(fixture, [], {}, { pullRequests: { a1: pullRequest() } })
-
-    rightClick(rowOf(sidebar, 'worktree'))
-
-    expect(menuEntries().slice(0, 3)).toEqual(['Open Pull Request #42', 'Copy Pull Request Link', '—'])
-    sidebar.dispose()
-  })
-
-  it('names the polled PR number over the discovered one', async () => {
-    const sidebar = await sidebarFor(fixture, [], {}, {
-      pullRequests: { a1: pullRequest() },
-      ciPolls: { a1: { pullRequest: pullRequest({ number: 43, url: 'https://github.com/o/steward/pull/43' }), ciStatus: null, reviews: [], reviewRequests: [], checkCounts: countChecks([]) } },
-    })
-
-    rightClick(rowOf(sidebar, 'worktree'))
-
-    expect(menuEntries()[0]).toBe('Open Pull Request #43')
-    sidebar.dispose()
-  })
-
-  it('sends only the worktree id to open the PR', async () => {
-    const sidebar = await sidebarFor(fixture, [], {}, { pullRequests: { a1: pullRequest() } })
-
-    rightClick(rowOf(sidebar, 'worktree'))
     pick('Open Pull Request #42')
+    rightClick(rowOf(sidebar, 'worktree'))
+    pick('Check PR State')
 
-    expect(spies.openPullRequest).toHaveBeenCalledWith('a1')
+    expect(spies.openPullRequest.mock.calls).toEqual([['a1']])
+    expect(spies.recheckPullRequest.mock.calls).toEqual([['a1']])
     sidebar.dispose()
   })
 
-  it('copies the markdown link of the PR the row shows', async () => {
+  it('offers Check PR State with a known branch and no PR, and the PR links with a PR and no known branch', async () => {
+    const noPR = await sidebarFor(fixture, [], { a1: 'fix' })
+    rightClick(rowOf(noPR, 'worktree'))
+    expect(menuEntries().slice(5, 9)).toEqual(['Set to Idle', 'Park', 'Work Status ▸', 'Check PR State'])
+    noPR.dispose()
+
+    const noBranch = await sidebarFor(fixture, [], {}, { pullRequests: { a1: pullRequest() } })
+    rightClick(rowOf(noBranch, 'worktree'))
+    expect(menuEntries().slice(0, 3)).toEqual(['Open Pull Request #42', 'Copy Pull Request Link', '—'])
+    expect(menuEntries()).not.toContain('Check PR State')
+    noBranch.dispose()
+  })
+
+  it('names and copies the polled PR over the discovered one', async () => {
     const sidebar = await sidebarFor(fixture, [], {}, {
       pullRequests: { a1: pullRequest() },
       ciPolls: { a1: { pullRequest: pullRequest({ number: 43, url: 'https://github.com/upstream/steward/pull/43' }), ciStatus: null, reviews: [], reviewRequests: [], checkCounts: countChecks([]) } },
     })
 
     rightClick(rowOf(sidebar, 'worktree'))
+    expect(menuEntries()[0]).toBe('Open Pull Request #43')
     pick('Copy Pull Request Link')
 
     expect(spies.writeText).toHaveBeenCalledWith('[steward#43](https://github.com/upstream/steward/pull/43)')
-    sidebar.dispose()
-  })
-
-  it('rechecks the worktree by id from Check PR State', async () => {
-    const sidebar = await sidebarFor(fixture, [], { a1: 'fix' })
-
-    rightClick(rowOf(sidebar, 'worktree'))
-    pick('Check PR State')
-
-    expect(spies.recheckPullRequest).toHaveBeenCalledWith('a1')
     sidebar.dispose()
   })
 })

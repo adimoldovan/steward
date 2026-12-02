@@ -13,7 +13,7 @@ import type { StewardApi } from '../../../src/preload/preload.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import { stubStewardApi } from '../helpers/stewardApi.ts'
-import { descriptionOf, getByRole } from '../helpers/query.ts'
+import { getByRole } from '../helpers/query.ts'
 
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return makeWorkspace({ id: 'a', name: 'steward', path: '~/code/steward', ...overrides })
@@ -23,7 +23,6 @@ interface Extra {
   readonly workspace?: Partial<Workspace>
   readonly gitRepos?: string[]
   readonly create?: StewardApi['worktrees']['create']
-  readonly onStateChanged?: StewardApi['worktrees']['onStateChanged']
   readonly remoteLists?: Partial<StewardApi['remoteLists']>
   readonly linear?: Partial<StewardApi['linear']>
 }
@@ -37,7 +36,6 @@ function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): 
     worktrees: {
       usedNames,
       ...(extra.create && { create: extra.create }),
-      ...(extra.onStateChanged && { onStateChanged: extra.onStateChanged }),
     },
     remoteLists: extra.remoteLists ?? {},
     linear: extra.linear ?? {},
@@ -45,7 +43,6 @@ function stubApi(usedNames: () => Promise<string[] | null>, extra: Extra = {}): 
 }
 
 const stores: GitRepoIDStore[] = []
-let lastSidebar: SidebarView | null = null
 
 afterEach(() => {
   openSpy.mockClear()
@@ -58,7 +55,6 @@ async function openSheetWith(usedNames: () => Promise<string[] | null>, extra: E
   const store = new GitRepoIDStore()
   stores.push(store)
   const sidebar = new SidebarView(() => {}, store)
-  lastSidebar = sidebar
   await sidebar.ready
   await new Promise((resolve) => setTimeout(resolve, 0))
   getByRole(sidebar.el, 'button', { name: 'Add worktree' }).dispatchEvent(new MouseEvent('click', { bubbles: true }))
@@ -67,14 +63,12 @@ async function openSheetWith(usedNames: () => Promise<string[] | null>, extra: E
 }
 
 describe('the New Worktree sheet’s loadUsedNames wiring', () => {
-  it('resolves null when worktrees.usedNames resolves null — "could not tell" reaches the sheet unmodified', async () => {
-    const options = await openSheetWith(() => Promise.resolve(null))
-    await expect(options.loadUsedNames()).resolves.toBeNull()
-  })
-
-  it('resolves the real set when worktrees.usedNames resolves an array', async () => {
-    const options = await openSheetWith(() => Promise.resolve(['main', 'dev']))
-    await expect(options.loadUsedNames()).resolves.toEqual(new Set(['main', 'dev']))
+  it.each([
+    [null, null],
+    [['main', 'dev'], new Set(['main', 'dev'])],
+  ])('resolves %j from worktrees.usedNames as %j', async (answer, expected) => {
+    const options = await openSheetWith(() => Promise.resolve(answer))
+    await expect(options.loadUsedNames()).resolves.toEqual(expected)
   })
 })
 
@@ -122,20 +116,11 @@ describe('the New Worktree sheet’s source tabs wiring', () => {
     expect(lookUp).toHaveBeenCalledWith('ENG-1')
   })
 
-  it("sends a Pull Request tab's Create to worktrees.create and shows the checkout failure the flows push back", async () => {
-    let push: Parameters<StewardApi['worktrees']['onStateChanged']>[0] = () => {}
-    const onStateChanged = (cb: typeof push) => {
-      push = cb
-      return () => {}
-    }
+  // A failed checkout comes back through the flows' error queue, which sidebar.test.ts renders.
+  it("sends a Pull Request tab's Create to worktrees.create", async () => {
     const create = vi.fn((_parentID: string, _source: unknown, _folder: string) => Promise.resolve<string | null>(null))
-    const options = await openSheetWith(noNames, { gitRepos: ['a'], create, onStateChanged })
+    const options = await openSheetWith(noNames, { gitRepos: ['a'], create })
     options.onCreate({ kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '')
-    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(create).toHaveBeenCalledWith('a', { kind: 'pullRequest', pullRequest: { number: 76, worktreeName: 'pr-76' } }, '')
-    // `openPullRequestInWorktree` reports a failed checkout through the flows' error queue, not the create's return.
-    const refusal = 'Could not check out PR #76:\nno pull requests found for branch'
-    push({ creatingParentIDs: [], renamingIDs: [], archivingIDs: [], removingIDs: [], errors: [refusal], confirmingDirtyArchive: null })
-    expect(descriptionOf(getByRole(lastSidebar!.el, 'alertdialog'))).toBe(refusal)
   })
 })
