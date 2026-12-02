@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, expect } from '@playwright/test'
-import { launchApp, paneText, runInPane } from './launchApp.ts'
+import { expectPaneText, launchApp, paneText, runInPane } from './launchApp.ts'
 
 /**
  * A worktree made outside the app — here by `git worktree add`, as the `handover` skill does — gets
@@ -72,7 +72,7 @@ test('a worktree made outside the app gets a row, and a handover in it is picked
     await expect(repoRow).toHaveAttribute('aria-current', 'true')
 
     await handed.click()
-    await expect.poll(() => paneText(handle.window, 'claude')).toContain(pickup)
+    await expectPaneText(handle.window, 'claude', pickup)
 
     // A worktree with no handover.md is not sent it, and neither is one whose handover.md git
     // tracks. Each pane is first proved live and its own: the stand-in is up, it echoes a probe
@@ -83,10 +83,10 @@ test('a worktree made outside the app gets a row, and a handover in it is picked
     for (const [row, name] of [[plain, 'plain'], [tracked, 'tracked']] as const) {
       await row.click()
       await expect(row).toHaveAttribute('aria-current', 'true')
-      await expect.poll(() => paneText(handle.window, 'claude')).toContain('stand-in-up')
+      await expectPaneText(handle.window, 'claude', 'stand-in-up')
       await handle.window.waitForTimeout(1000)
       await runInPane(handle.window, 'claude', `${name}-probe`)
-      await expect.poll(() => paneText(handle.window, 'claude')).toContain(`${name}-probe`)
+      await expectPaneText(handle.window, 'claude', `${name}-probe`)
       const text = await paneText(handle.window, 'claude')
       expect(text).not.toContain(previous)
       expect(text).not.toContain(pickup)
