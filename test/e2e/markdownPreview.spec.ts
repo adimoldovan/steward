@@ -794,7 +794,7 @@ test('the preview renders a document that can do nothing but be looked at', asyn
     await setFrameScrollTop(window, 300)
     expect(await frameScrollTop(window), 'the frame is too short to scroll, so the scroll check would prove nothing').toBe(300)
     await window.locator('.editor-pane .view-lines').click()
-    await window.keyboard.press('ControlOrMeta+End')
+    await window.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
     await window.keyboard.type(' EDIT-MARKER')
     await expectFrameShows(window, 'EDIT-MARKER', 'typing in the editor')
     expect(await frameScrollTop(window), 'the render after an edit moved the frame').toBe(300)
@@ -860,7 +860,7 @@ test('the preview frame never navigates to content on its own, not by a meta ref
 
     // An edit re-renders into the same document: the stamps survive and the new text shows.
     await window.locator('.editor-pane .view-lines').click()
-    await window.keyboard.press('ControlOrMeta+End')
+    await window.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End')
     await window.keyboard.type(' EDITED-REFRESH')
     await expectFrameShows(window, 'EDITED-REFRESH', 'editing a document with meta refresh')
     await expectFrameStays(window, 'EDITED-REFRESH', 'after an edit past the debounce', 'refresh', 1, { note: () => navigations(app) })
@@ -1340,7 +1340,7 @@ test('a URL pasted over a word in a markdown file makes a link, and one undo res
 
       // Select LINKWORD with the keyboard: the start of the document, past "Visit ", then eight characters.
       await window.locator('.editor-pane .view-lines').click()
-      await window.keyboard.press('ControlOrMeta+Home')
+      await window.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home')
       for (let i = 0; i < 'Visit '.length; i++) await window.keyboard.press('ArrowRight')
       for (let i = 0; i < 'LINKWORD'.length; i++) await window.keyboard.press('Shift+ArrowRight')
       await setClipboardText(app, url)
