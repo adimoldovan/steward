@@ -130,11 +130,10 @@ function reasonRow(pullRequest: MyPullRequest, section: MyPullRequestsSection): 
   return reason === null ? null : h('div', { class: 'my-pulls-row__meta my-pulls-row__reason', title: reason }, reason)
 }
 
-/** The workspace pull requests pane's menu. The worktree items need an open pull request and a workspace that holds its repository. */
-function createWorktree(pullRequest: MyPullRequest, workspaceID: string | null, onRefusal: (message: string) => void, background: boolean, start: boolean): void {
-  if (workspaceID === null) return
+/** Resolves once the worktree is made or refused. */
+function createWorktree(pullRequest: MyPullRequest, workspaceID: string, onRefusal: (message: string) => void, background: boolean, start: boolean): Promise<void> {
   const source = { kind: 'pullRequest', pullRequest: { number: pullRequest.number, worktreeName: pullRequestWorktreeName(pullRequest) } } as const
-  void window.steward.worktrees.create(workspaceID, source, '', background, start).then((refusal) => {
+  return window.steward.worktrees.create(workspaceID, source, '', background, start).then((refusal) => {
     if (refusal !== null) onRefusal(refusal)
   })
 }
@@ -144,9 +143,10 @@ function canMakeWorktree(pullRequest: MyPullRequest, workspaceID: string | null)
   return workspaceID !== null && pullRequest.state === 'OPEN'
 }
 
-function showMenu(event: MouseEvent, pullRequest: MyPullRequest, workspaceID: string | null, onRefusal: (message: string) => void): void {
-  const create = (background: boolean, start: boolean): void => createWorktree(pullRequest, workspaceID, onRefusal, background, start)
-  const noWorktree = !canMakeWorktree(pullRequest, workspaceID)
+/** The worktree items need an open pull request and a workspace that holds its repository. */
+function showMenu(event: MouseEvent, pullRequest: MyPullRequest, context: RowContext): void {
+  const create = (background: boolean, start: boolean): void => context.onCreate(background, start)
+  const noWorktree = !canMakeWorktree(pullRequest, context.workspaceID) || context.creating
   openContextMenu(event, [
     { label: 'Open in Browser', run: () => window.steward.external.openURL(pullRequest.url) },
     'separator',
@@ -164,7 +164,9 @@ interface RowContext {
   readonly workspaceID: string | null
   /** The live worktree that already has this pull request's branch, if any. */
   readonly worktreeID: string | null
-  readonly onRefusal: (message: string) => void
+  /** A worktree for this pull request is being made. */
+  readonly creating: boolean
+  readonly onCreate: (background: boolean, start: boolean) => void
   readonly onOpenWorktree: (worktreeID: string) => void
 }
 
@@ -187,7 +189,15 @@ function worktreeCell(pullRequest: MyPullRequest, context: RowContext): HTMLElem
   const { worktreeID } = context
   if (worktreeID !== null) return button('Open worktree', () => context.onOpenWorktree(worktreeID))
   if (!canMakeWorktree(pullRequest, context.workspaceID)) return null
-  return button('Review in worktree', () => createWorktree(pullRequest, context.workspaceID, context.onRefusal, true, true))
+  if (context.creating) {
+    return h(
+      'button',
+      { type: 'button', class: 'my-pulls-row__action', disabled: true, 'aria-busy': 'true' },
+      h('i', { class: 'codicon codicon-loading codicon-modifier-spin', 'aria-hidden': 'true' }),
+      ' Creating…',
+    )
+  }
+  return button('Review in worktree', () => context.onCreate(true, true))
 }
 
 function row(pullRequest: MyPullRequest, context: RowContext, now: number): HTMLElement {
@@ -199,11 +209,11 @@ function row(pullRequest: MyPullRequest, context: RowContext, now: number): HTML
   const checkIcon = checks === null ? null : checks.state === 'success' ? 'check' : checks.state === 'failure' ? 'close' : 'circle-filled'
   return h(
     'div',
-    { class: 'my-pulls-row', role: 'link', tabindex: 0, title: pullRequest.url,
+    { class: 'my-pulls-row', role: 'link', tabindex: 0, title: pullRequest.url, 'data-url': pullRequest.url,
       onClick: open,
       onKeydown: onEnterOrSpace(open),
       onContextmenu: (event: Event) => {
-        if (event instanceof MouseEvent) showMenu(event, pullRequest, context.workspaceID, context.onRefusal)
+        if (event instanceof MouseEvent) showMenu(event, pullRequest, context)
       },
     },
     h(
@@ -280,6 +290,8 @@ export class MyPullRequestsView implements View {
   /** Per section, so a sort change that reloads one section does not throw away another's answer. */
   private readonly sequences: Record<MyPullRequestsSection, number> = { created: 0, review: 0, team: 0, closed: 0 }
   private mapSequence = 0
+  /** URLs of the pull requests whose worktree is being made. */
+  private readonly creating = new Set<string>()
   private readonly disposeOnRefresh: () => void
 
   private readonly disposeOnWorktrees: () => void
@@ -315,7 +327,7 @@ export class MyPullRequestsView implements View {
     this.disposeOnRefresh = window.steward.remoteLists.onRefresh(() => {
       if (!this.el.hidden) this.show()
     })
-    // The map changes with any detected pull request's title or state; a redraw drops keyboard focus.
+    // The map changes with any detected pull request's title or state; a redraw drops focus on the sort picker.
     this.disposeOnWorktrees =
       worktrees?.subscribe(() => {
         if (JSON.stringify([...this.worktreeIDs()]) !== this.shownWorktrees) this.render()
@@ -395,6 +407,18 @@ export class MyPullRequestsView implements View {
 
   private anyShown(): boolean {
     return MY_PULL_REQUESTS_SECTIONS.some((section) => this.shown[section] !== undefined)
+  }
+
+  private createWorktree(pullRequest: MyPullRequest, workspaceID: string, background: boolean, start: boolean): void {
+    if (this.creating.has(pullRequest.url)) return
+    this.creating.add(pullRequest.url)
+    this.render()
+    void createWorktree(pullRequest, workspaceID, this.onWorktreeRefusal, background, start)
+      .catch(() => this.onWorktreeRefusal("Couldn't create the worktree."))
+      .finally(() => {
+        this.creating.delete(pullRequest.url)
+        this.render()
+      })
   }
 
   /** The first worktree per pull request URL, by URL because the map spans every repository. */
@@ -477,12 +501,22 @@ export class MyPullRequestsView implements View {
     this.renderTabs()
     const worktreeIDs = this.worktreeIDs()
     this.shownWorktrees = JSON.stringify([...worktreeIDs])
+    // A redraw drops focus; a row, or anything in it, gets it back on its row.
+    const focusedRow = document.activeElement instanceof HTMLElement && this.body.contains(document.activeElement)
+      ? document.activeElement.closest<HTMLElement>('.my-pulls-row')
+      : null
+    const focusedSection = focusedRow?.closest<HTMLElement>('[data-section]')?.dataset['section']
+    const focusedURL = focusedRow?.dataset['url']
     this.body.replaceChildren(
       ...MY_PULL_REQUESTS_SECTIONS.flatMap((section) => {
         const shown = this.shown[section]
         return shown === undefined ? [] : [this.section(section, shown.read, shown.query, worktreeIDs)]
       }),
     )
+    if (focusedURL !== undefined) {
+      const rows = this.body.querySelectorAll<HTMLElement>(`[data-section="${focusedSection}"] .my-pulls-row`)
+      Array.from(rows).find((candidate) => candidate.dataset['url'] === focusedURL)?.focus({ preventScroll: true })
+    }
   }
 
   private section(
@@ -540,15 +574,19 @@ export class MyPullRequestsView implements View {
         ? h('p', { class: 'my-pulls-section__empty' }, EMPTY[section])
         : items.length === 0
         ? h('p', { class: 'my-pulls-section__empty' }, 'No pull request matches the search.')
-        : h('div', { class: 'my-pulls-section__rows' }, columns, ...items.map((pullRequest) =>
-              row(pullRequest, {
+        : h('div', { class: 'my-pulls-section__rows' }, columns, ...items.map((pullRequest) => {
+              const workspaceID = this.repoWorkspaces[pullRequest.repository.toLowerCase()] ?? null
+              return row(pullRequest, {
                 section,
-                workspaceID: this.repoWorkspaces[pullRequest.repository.toLowerCase()] ?? null,
+                workspaceID,
                 worktreeID: worktreeIDs.get(pullRequest.url) ?? null,
-                onRefusal: this.onWorktreeRefusal,
+                creating: this.creating.has(pullRequest.url),
+                onCreate: (background, start) => {
+                  if (workspaceID !== null) this.createWorktree(pullRequest, workspaceID, background, start)
+                },
                 onOpenWorktree: this.onOpenWorktree,
-              }, now),
-            )),
+              }, now)
+            })),
       more,
     )
   }

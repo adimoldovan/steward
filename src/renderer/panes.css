@@ -884,7 +884,11 @@
   cursor: pointer;
 }
 
-.my-pulls-row__action:hover {
+.my-pulls-row__action:disabled {
+  cursor: default;
+}
+
+.my-pulls-row__action:hover:not(:disabled) {
   color: var(--fg);
   background: var(--fill-hover);
 }
@@ -1260,6 +1264,10 @@
   .command-bar__command[data-status='running'] > .command-bar__status {
     animation: none;
     border-color: var(--accent);
+  }
+
+  .my-pulls-row__action .codicon-modifier-spin {
+    animation: none;
   }
 }
 

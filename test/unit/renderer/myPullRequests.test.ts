@@ -456,6 +456,10 @@ describe('MyPullRequestsView', () => {
     expect(disabled('mapped')).toEqual([false, false, false])
     expect(disabled('elsewhere')).toEqual([true, true, true])
     expect(disabled('merged')).toEqual([true, true, true])
+
+    ;(window.steward.worktrees as { create: unknown }).create = () => new Promise(() => {})
+    ;(getByRole(view.el, 'button', { name: 'Review in worktree' }) as HTMLButtonElement).click()
+    expect(disabled('mapped')).toEqual([true, true, true])
   })
 })
 
@@ -628,5 +632,50 @@ describe('the header and row buttons', () => {
     buttons[0]!.click()
     expect(creates).toEqual([['ws-1', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: expect.any(String) } }, '', true, true]])
     expect(opened).toEqual([])
+  })
+
+  it('shows Creating… and blocks a second click until the worktree is made', async () => {
+    let finish!: (refusal: string | null) => void
+    ;(window.steward.worktrees as { create: unknown }).create = (...args: unknown[]) => {
+      creates.push(args)
+      return new Promise<string | null>((resolve) => (finish = resolve))
+    }
+    const view = new MyPullRequestsView()
+    view.show()
+    reads[0]!.resolve({ review: list([pullRequest()]), created: list([]), team: list([]), closed: list([]) })
+    await settle()
+    ;(getByRole(sectionOf(view, 'review'), 'button', { name: 'Review in worktree' }) as HTMLButtonElement).click()
+
+    const busy = getByRole(sectionOf(view, 'review'), 'button', { name: 'Creating…' }) as HTMLButtonElement
+    expect(busy.disabled).toBe(true)
+    busy.click()
+    expect(creates).toHaveLength(1)
+
+    finish(null)
+    await settle()
+    expect(queryByRole(sectionOf(view, 'review'), 'button', { name: 'Creating…' })).toBeNull()
+    expect(queryByRole(sectionOf(view, 'review'), 'button', { name: 'Review in worktree' })).not.toBeNull()
+  })
+
+  it('passes a refusal on, ends the busy state, and keeps focus on the row', async () => {
+    let finish!: (refusal: string | null) => void
+    ;(window.steward.worktrees as { create: unknown }).create = () => new Promise<string | null>((resolve) => (finish = resolve))
+    const refusals: string[] = []
+    const view = new MyPullRequestsView((message) => refusals.push(message))
+    document.body.append(view.el)
+    view.el.hidden = false
+    view.show()
+    reads[0]!.resolve({ review: list([pullRequest()]), created: list([]), team: list([]), closed: list([]) })
+    await settle()
+    const button = getByRole(sectionOf(view, 'review'), 'button', { name: 'Review in worktree' }) as HTMLButtonElement
+    button.focus()
+    button.click()
+    expect(document.activeElement).toBe(rows(view).find((row) => sectionOf(view, 'review').contains(row)))
+
+    finish('No branch.')
+    await settle()
+    expect(refusals).toEqual(['No branch.'])
+    expect(queryByRole(sectionOf(view, 'review'), 'button', { name: 'Review in worktree' })).not.toBeNull()
+    expect(document.activeElement).toBe(rows(view).find((row) => sectionOf(view, 'review').contains(row)))
   })
 })
