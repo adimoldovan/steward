@@ -6,7 +6,7 @@ Steward is an Electron + TypeScript app, and this repo holds nothing else. Build
 `./run.sh`. `./watch.sh` rebuilds and reloads on every edit, for UI work only: a reload throws the
 terminals' scrollback away.
 
-The Swift app this replaced is tagged `steward-native-final`, on branch `steward-native`. Source
+The Swift app this replaced is on branch `steward-native`. Source
 comments that cite `Steward/…swift` paths resolve there.
 
 `docs/implementation-notes.md` explains the designs that span many files: the markdown preview's
