@@ -49,8 +49,10 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
 
   const selectRow = (index: number): void => {
     rowEls[selection]?.classList.remove(SELECTED_ROW_CLASS)
+    rowEls[selection]?.setAttribute('aria-selected', 'false')
     selection = index
     rowEls[index]?.classList.add(SELECTED_ROW_CLASS)
+    rowEls[index]?.setAttribute('aria-selected', 'true')
   }
 
   /** Arrow keys only: a hover that scrolled would put the pointer on the next row, and select that one. */
@@ -66,11 +68,16 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
       resultsEl.replaceChildren(h('div', { class: 'command-palette__empty' }, message))
       return
     }
-    rowEls = list.map((row, index) =>
-      h(
+    rowEls = list.map((row, index) => {
+      const id = crypto.randomUUID()
+      return h(
         'div',
         {
           class: `command-palette__row${index === selection ? ' ' + SELECTED_ROW_CLASS : ''}`,
+          role: 'option',
+          'aria-labelledby': `${id}-title`,
+          'aria-describedby': row.parked ? `${id}-subtitle ${id}-parked` : `${id}-subtitle`,
+          'aria-selected': String(index === selection),
           onMouseenter: () => selectRow(index),
           onClick: () => activate(row),
         },
@@ -78,12 +85,12 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
         h(
           'div',
           { class: 'command-palette__row-text' },
-          h('div', { class: 'command-palette__row-title' }, row.name),
-          h('div', { class: 'command-palette__row-subtitle' }, row.detail),
+          h('div', { class: 'command-palette__row-title', id: `${id}-title` }, row.name),
+          h('div', { class: 'command-palette__row-subtitle', id: `${id}-subtitle` }, row.detail),
         ),
-        row.parked ? h('div', { class: 'command-palette__row-shortcut' }, 'Parked') : null,
-      ),
-    )
+        row.parked ? h('div', { class: 'command-palette__row-shortcut', id: `${id}-parked` }, 'Parked') : null,
+      )
+    })
     resultsEl.replaceChildren(...rowEls)
   }
 
@@ -91,6 +98,7 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
     class: 'command-palette__field',
     type: 'text',
     placeholder: 'Open workspace',
+    'aria-label': 'Open workspace',
     onInput: () => {
       list = workspaceResults(fieldEl.value, all)
       selection = 0
@@ -105,7 +113,7 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
       event.preventDefault()
     },
   })
-  const resultsEl = h('div', { class: 'command-palette__results', style: `max-height: ${MAX_RESULTS_HEIGHT_PX}px` })
+  const resultsEl = h('div', { class: 'command-palette__results', role: 'listbox', 'aria-label': 'Workspaces', style: `max-height: ${MAX_RESULTS_HEIGHT_PX}px` })
   const panelEl = h(
     'div',
     { class: 'command-palette__panel' },

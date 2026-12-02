@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Locator } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchApp, pane, workspaceRow } from './launchApp.ts'
@@ -8,6 +8,12 @@ function isParked(configDir: string, id: string): boolean {
     workspaces: Array<{ id: string; parked?: boolean }>
   }
   return workspaces.find((workspace) => workspace.id === id)?.parked === true
+}
+
+async function expectOptions(switcher: Locator, names: readonly string[]): Promise<void> {
+  const options = switcher.getByRole('listbox').getByRole('option')
+  await expect(options).toHaveCount(names.length)
+  for (const [index, name] of names.entries()) await expect(options.nth(index)).toHaveAccessibleName(name)
 }
 
 test('Cmd+O opens a parked workspace the filter hides, from Home, and leaves it parked', async () => {
@@ -24,12 +30,14 @@ test('Cmd+O opens a parked workspace the filter hides, from Home, and leaves it 
     await window.keyboard.press('Meta+O')
     const switcher = window.getByRole('dialog', { name: 'Open Workspace' })
     await expect(switcher).toBeVisible()
-    await switcher.getByRole('textbox').fill('nomatch-xyz')
+    const field = switcher.getByRole('textbox', { name: 'Open workspace' })
+    await field.fill('nomatch-xyz')
     await expect(switcher.getByText('No matching workspaces.', { exact: true })).toBeVisible()
-    await switcher.getByRole('textbox').fill('front')
-    await expect(switcher.locator('.command-palette__row-title')).toHaveText(['frontend'])
-    await expect(switcher.locator('.command-palette__row-shortcut')).toHaveText(['Parked'])
-    await switcher.getByRole('textbox').press('Enter')
+    await field.fill('front')
+    await expectOptions(switcher, ['frontend'])
+    await expect(switcher.getByRole('option')).toHaveAccessibleDescription(/ Parked$/)
+    await expect(switcher.getByRole('option')).toHaveAttribute('aria-selected', 'true')
+    await field.press('Enter')
 
     await expect(switcher).toBeHidden()
     await expect(workspaceRow(window, 'frontend')).toHaveAttribute('aria-current', 'true')
@@ -54,25 +62,27 @@ test('the title-bar button opens the switcher: worktrees match on their parent, 
 
     await window.getByRole('button', { name: 'Open Workspace' }).click()
     const switcher = window.getByRole('dialog', { name: 'Open Workspace' })
-    const field = switcher.getByRole('textbox')
+    const field = switcher.getByRole('textbox', { name: 'Open workspace' })
     await expect(field).toBeFocused()
     await field.fill('docs-site')
     // The name match first, then its worktrees through their parent's name. The archived one is absent.
-    await expect(switcher.locator('.command-palette__row-title')).toHaveText(['docs-site', 'fix-nav', 'redesign'])
+    await expectOptions(switcher, ['docs-site', 'fix-nav', 'redesign'])
     // A worktree of a parked workspace is marked too.
-    await expect(switcher.locator('.command-palette__row-shortcut')).toHaveText(['Parked', 'Parked', 'Parked'])
+    const options = switcher.getByRole('option')
+    for (let index = 0; index < 3; index++) await expect(options.nth(index)).toHaveAccessibleDescription(/ Parked$/)
 
     await field.press('ArrowDown')
     await field.press('ArrowDown')
     await field.press('ArrowUp')
+    await expect(switcher.getByRole('option', { selected: true })).toHaveAccessibleName('fix-nav')
     await field.press('Enter')
     await expect(switcher).toBeHidden()
     await expect(window.locator('[data-kind="worktree"][aria-current="true"]')).toContainText('fix-nav')
     await expect(pane(window, 'claude').locator('.xterm-helper-textarea')).toBeFocused()
 
     await window.keyboard.press('Meta+O')
-    await expect(switcher.locator('.command-palette__row-title')).toHaveCount(7)
-    await switcher.locator('.command-palette__row', { hasText: 'scratch' }).click()
+    await expect(switcher.getByRole('option')).toHaveCount(7)
+    await switcher.getByRole('option', { name: 'scratch', exact: true }).click()
     await expect(switcher).toBeHidden()
     await expect(workspaceRow(window, 'scratch')).toHaveAttribute('aria-current', 'true')
 
