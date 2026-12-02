@@ -764,7 +764,7 @@ test('the preview renders a document that can do nothing but be looked at', asyn
     await setFrameScrollTop(window, 300)
     expect(await frameScrollTop(window), 'the frame is too short to scroll, so the scroll check would prove nothing').toBe(300)
     await window.locator('.editor-pane .view-lines').click()
-    await window.keyboard.press('Meta+ArrowDown')
+    await window.keyboard.press('ControlOrMeta+End')
     await window.keyboard.type(' EDIT-MARKER')
     await expectFrameShows(window, 'EDIT-MARKER', 'typing in the editor')
     expect(await frameScrollTop(window), 'the render after an edit moved the frame').toBe(300)
@@ -830,7 +830,7 @@ test('the preview frame never navigates to content on its own, not by a meta ref
 
     // An edit re-renders into the same document: the stamps survive and the new text shows.
     await window.locator('.editor-pane .view-lines').click()
-    await window.keyboard.press('Meta+ArrowDown')
+    await window.keyboard.press('ControlOrMeta+End')
     await window.keyboard.type(' EDITED-REFRESH')
     await expectFrameShows(window, 'EDITED-REFRESH', 'editing a document with meta refresh')
     await expectFrameStays(window, 'EDITED-REFRESH', 'after an edit past the debounce', 'refresh', 1, { note: () => navigations(app) })
@@ -1260,10 +1260,10 @@ test('the preview copies its rendered HTML through the Edit menu roles, ⌘A and
       await clearFrameSelection()
       await setClipboardText(app, CLIPBOARD_SENTINEL)
       await window.mouse.click(empty.x, empty.y)
-      await window.keyboard.press('Meta+A')
+      await window.keyboard.press('ControlOrMeta+A')
       const selectedByKey = await eventually(() => frameSelection(window), selectsDocument, 5_000)
       expect.soft(selectsDocument(selectedByKey), `⌘A did not select the rendered document in the frame: ${JSON.stringify(selectedByKey)}`).toBe(true)
-      await window.keyboard.press('Meta+C')
+      await window.keyboard.press('ControlOrMeta+C')
       const byKey = await eventually(() => clipboardContents(app), copiedDocument, 5_000)
       expect.soft(copiedDocument(byKey), `⌘C did not put the rendered document on the clipboard; clipboard ${JSON.stringify(byKey)}`).toBe(true)
       expect.soft(copiedSource(byKey), `⌘C copied the markdown source, not the rendered text; clipboard ${JSON.stringify(byKey)}`).toBe(false)
@@ -1338,17 +1338,17 @@ test('a URL pasted over a word in a markdown file makes a link, and one undo res
 
       // Select LINKWORD with the keyboard: the start of the document, past "Visit ", then eight characters.
       await window.locator('.editor-pane .view-lines').click()
-      await window.keyboard.press('Meta+ArrowUp')
+      await window.keyboard.press('ControlOrMeta+Home')
       for (let i = 0; i < 'Visit '.length; i++) await window.keyboard.press('ArrowRight')
       for (let i = 0; i < 'LINKWORD'.length; i++) await window.keyboard.press('Shift+ArrowRight')
       await setClipboardText(app, url)
-      await window.keyboard.press('Meta+V')
+      await window.keyboard.press('ControlOrMeta+V')
 
       const linked = `Visit [LINKWORD](${url}) today`
       const pasted = await eventually(() => editorText(window), (text) => text.includes(linked), 5_000)
       expect(pasted, `pasting a URL over the selected word left the editor showing ${JSON.stringify(pasted)}`).toContain(linked)
 
-      await window.keyboard.press('Meta+Z')
+      await window.keyboard.press('ControlOrMeta+Z')
       const undone = await eventually(() => editorText(window), (text) => text.includes('Visit LINKWORD today'), 5_000)
       expect(undone, `one undo after the link paste left the editor showing ${JSON.stringify(undone)}`).toContain('Visit LINKWORD today')
       expect(undone, `one undo left part of the link behind: ${JSON.stringify(undone)}`).not.toContain('](')

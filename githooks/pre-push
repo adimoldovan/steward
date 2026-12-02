@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the Steward check suite (install, lint, typecheck, build, unit tests, live-watch,
 # verify:pty, e2e) before every push.
-# The e2e run launches the real app window, so a push is not a background operation.
+# The e2e run builds and runs a Docker container, so it needs Docker running.
 # Skip with `git push --no-verify`, or `SKIP_CI=1 git push`.
 set -e
 

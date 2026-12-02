@@ -7,7 +7,7 @@ import { clickMenuItem, launchApp, workspaceRow } from './launchApp.ts'
 
 const MARKER = 'STEWARD-BROWSER-PAGE'
 /** Pure blue, so a pixel read over the guest can tell the page from anything the embedder draws. */
-const PAGE = `<!doctype html><html><body style="margin:0;background:rgb(0,0,255);height:100vh"><p style="color:rgb(0,0,255)">${MARKER}</p><script>window.keys = []; addEventListener('keydown', (event) => window.keys.push(event.key))</script></body></html>`
+const PAGE = `<!doctype html><html><body style="margin:0;background:rgb(0,0,255);height:100vh;overflow:hidden"><p style="color:rgb(0,0,255)">${MARKER}</p><script>window.keys = []; addEventListener('keydown', (event) => window.keys.push(event.key))</script></body></html>`
 
 function listen(server: Server): Promise<number> {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)))

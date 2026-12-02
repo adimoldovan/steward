@@ -36,8 +36,12 @@ code — in that order.** Build and test tooling is not rationed.
 - `npm run test:live` (`test/integration/`) watches real directories through FSEvents. Under an
   agent sandbox every `fs.watch` fails `EMFILE`, so it reddens there. Do not mock it: it is the only
   check of the batch shape the kernel really sends.
-- `npm run test:e2e` (Playwright, `test/e2e/`) launches the real app. **Run the full e2e suite after
-  every task, and again before you call anything done**, then fix what it catches.
+- `npm run test:e2e` (Playwright, `test/e2e/`) launches the real app on its Linux build, in a
+  Docker container that it starts, and stops when the run ends. Arguments go to `playwright test`.
+  **Agents always use this one. Run the full e2e suite after every task, and again before you call
+  anything done**, then fix what it catches.
+- `npm run test:e2e:host` runs the same suite outside Docker, on the machine you run it on. It
+  does not work in an agent sandbox on macOS: the window never opens.
 - `npm run verify:pty` proves node-pty was rebuilt for Electron's ABI. `npm run verify:monaco` proves
   Monaco works under the app's renderer sandbox and CSP. Run `verify:monaco` after a Monaco or Electron
   upgrade.
@@ -45,7 +49,7 @@ code — in that order.** Build and test tooling is not rationed.
   push; each clone needs `git config core.hooksPath githooks` once. Skip with
   `git push --no-verify` or `SKIP_CI=1`.
 
-**Under an agent sandbox, set `STEWARD_E2E_NO_SANDBOX=1`** for e2e. Without it Chromium cannot start
+`STEWARD_E2E_NO_SANDBOX=1` is for `test:e2e:host` only. Without it Chromium cannot start
 its own sandbox, and all specs fail waiting for a navigation. **CI must never set it**;
 `launchApp.ts` throws if `CI` is also set. The flag skips one thing: the two `pwd` lines in
 `terminals.spec.ts` (`UNSANDBOXED`), because the sandbox shell's profile `cd`s on startup. Every
@@ -66,8 +70,13 @@ A test proves nothing until you have watched it fail. `until` in `test/unit/help
 when its condition never comes true. A test that waits and then asserts that something did **not**
 happen needs a positive control after it.
 
-`.github/workflows/ci.yml` runs only lint, typecheck, build and unit tests, on Linux. `test:live`,
-`verify:pty` and `test:e2e` need a Mac and run only from the pre-push hook. **A green CI is not a
+The Linux run is `test/e2e/linux/` (a Dockerfile and `run.sh`). It needs Docker; in sandvault
+that is Colima. `launchApp` gives each worker its own Xvfb display: windows that share
+one take focus from each other. Keys that Monaco binds differently on Linux use `ControlOrMeta`, or
+pick the key by platform. A spec must pass on both platforms; do not add one for macOS-only behaviour.
+
+`.github/workflows/ci.yml` runs lint, typecheck, build, unit tests and the Linux e2e suite.
+`test:live` and `verify:pty` need a Mac and run only from the pre-push hook. **A green CI is not a
 green suite**, and CI cannot block a merge: the hook is the gate. Unit tests must pass on Linux
 too, so do not hard-code macOS paths or Apple git defaults. The CI install is
 `npm ci --ignore-scripts`, so nothing on the runner may load Electron or node-pty.

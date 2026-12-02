@@ -101,7 +101,7 @@ test('removing a workspace with an edited buffer asks to save: Cancel keeps it, 
     await expect(window.locator('.editor-pane .monaco-editor')).toBeVisible()
     await expect.poll(() => window.locator('.editor-pane .view-line').first().textContent()).toContain('original')
     await window.locator('.editor-pane .view-line').first().click()
-    await window.keyboard.press('Meta+ArrowRight')
+    await window.keyboard.press('End')
     await window.keyboard.type('-EDITED')
     await expect(window.getByRole('tab').getByRole('img', { name: 'Unsaved changes' })).toHaveCount(1)
     await expectRunning(window, ['alpha1'])
@@ -140,7 +140,7 @@ test('Don’t Save drops the removed workspace’s buffer, and the quit that fol
     await expect(window.locator('.editor-pane .monaco-editor')).toBeVisible()
     await expect.poll(() => window.locator('.editor-pane .view-line').first().textContent()).toContain('original')
     await window.locator('.editor-pane .view-line').first().click()
-    await window.keyboard.press('Meta+ArrowRight')
+    await window.keyboard.press('End')
     await window.keyboard.type('-EDITED')
     await expect(window.getByRole('tab').getByRole('img', { name: 'Unsaved changes' })).toHaveCount(1)
 

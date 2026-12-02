@@ -55,7 +55,7 @@ migrateUserData(app.getPath('userData'))
  * its Dock icon and its menu bar. The menu is still built and still clickable: `clickMenuItem`
  * calls `MenuItem.click` in main rather than going through the menu bar.
  */
-if (process.env.STEWARD_HIDE_WINDOW === '1') app.setActivationPolicy('accessory')
+if (process.env.STEWARD_HIDE_WINDOW === '1') app.setActivationPolicy?.('accessory')
 
 function createWindow(): BrowserWindow {
   // The e2e suite drives the app through CDP, which needs the window to exist and lay out, not to
@@ -215,6 +215,5 @@ void app.whenReady().then(async () => {
   // pair, on the same 60s throttle.
 })
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
-})
+// The app outlives its window, as a Mac app does. The listener stops Electron's default quit.
+app.on('window-all-closed', () => {})

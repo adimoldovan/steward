@@ -59,14 +59,14 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
 
     // ⌘M, then ⌃⌘]. A minimised window keeps the app's menu bar, so the accelerator still fires,
     // and Electron hands the handler no window because none is focused. That is the case
-    // `main.ts` used to drop on the floor, and minimising is what makes it reproducible here
-    // rather than dependent on which app macOS happens to have activated — so the item is driven with no
-    // window argument, exactly as Electron drives it.
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.minimize())
+    // `main.ts` used to drop on the floor. Hiding the window stands in for minimising it, because
+    // Xvfb has no window manager to minimise to, and it takes focus away just the same — so the
+    // item is driven with no window argument, exactly as Electron drives it.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.hide())
     await expect
       .poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow() === null), {
         timeout: 10_000,
-        message: 'the window stayed focused after minimize()',
+        message: 'the window stayed focused after hide()',
       })
       .toBe(true)
 
@@ -77,7 +77,7 @@ test('the sidebar renders fixture order and nesting, hides archived rows, and re
       ;(next.click as () => void)()
       return next.accelerator ?? null
     })
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.restore())
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.show())
     expect(accelerator).toBe('Ctrl+Cmd+]')
 
     // The native leg stays out of reach: an accelerator is consumed by the NSMenu from an event

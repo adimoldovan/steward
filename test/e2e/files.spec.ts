@@ -141,7 +141,7 @@ test('a 500-character line scrolls sideways to its last character with word wrap
 
     // ⌘→ is Monaco's cursorEnd on macOS: the caret goes to column 501 and the editor scrolls to it.
     await viewLines(window).click()
-    await window.keyboard.press('Meta+ArrowRight')
+    await window.keyboard.press('End')
 
     await expect
       .poll(async () => tailIsVisible(await measureTail(window, TAIL)), {
@@ -229,7 +229,7 @@ test('the caret beside a brace highlights its match, and the block folds its lin
     // The caret lands just after the `{` at the end of line 1, whose partner is the `}` on line 4.
     const opener = viewLines(window).filter({ hasText: 'function outer' })
     await opener.click()
-    await window.keyboard.press('Meta+ArrowRight')
+    await window.keyboard.press('End')
     await expect(brackets, 'no matching-bracket decoration was drawn').toHaveCount(2)
     const widths = await brackets.evaluateAll((elements) =>
       elements.map((element) => element.getBoundingClientRect().width),
@@ -237,7 +237,7 @@ test('the caret beside a brace highlights its match, and the block folds its lin
     for (const width of widths) expect(width, 'a matching-bracket decoration was drawn with no width').toBeGreaterThan(0)
 
     // ⌥⌘[ is Monaco's Fold. The two indented lines go; the header and the closing brace stay.
-    await window.keyboard.press('Meta+Alt+BracketLeft')
+    await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+BracketLeft' : 'Control+Shift+BracketLeft')
     await expect
       .poll(() => editorText(window), { message: 'the block never folded' })
       .not.toContain('FOLD-ME-ALPHA')
@@ -262,18 +262,18 @@ test('⌘F opens the find widget, and ⌥⌘F replaces every match', async () =>
     await openFile(window, path)
 
     await viewLines(window).first().click()
-    await window.keyboard.press('Meta+F')
+    await window.keyboard.press('ControlOrMeta+F')
     await expect(widget).toHaveClass(/\bvisible\b/)
     await window.keyboard.press('Escape')
     await expect(widget).not.toHaveClass(/\bvisible\b/)
 
     await viewLines(window).first().click()
-    await window.keyboard.press('Meta+Alt+F')
+    await window.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+F' : 'Control+H')
     await expect(widget).toHaveClass(/\bvisible\b/)
     await window.keyboard.type('old')
     await widget.locator('.replace-part .input').click()
     await window.keyboard.type('new')
-    await window.keyboard.press('Meta+Alt+Enter')
+    await window.keyboard.press('ControlOrMeta+Alt+Enter')
 
     await expect
       .poll(() => editorText(window), { message: 'replace all never changed the text' })
@@ -377,7 +377,7 @@ test('an edit raises the dirty dot, and ⌘S clears it and writes the bytes', as
     await expect(dot, 'the tab was dirty before anything was typed').toHaveCount(0)
 
     await viewLines(window).click()
-    await window.keyboard.press('Meta+ArrowRight')
+    await window.keyboard.press('End')
     await window.keyboard.type('-EDITED')
     await expect(dot, 'no dirty dot after an edit').toHaveCount(1)
     expect(readFileSync(path, 'utf8'), 'the edit reached the disk before ⌘S').toBe('original')

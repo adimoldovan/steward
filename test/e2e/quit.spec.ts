@@ -36,7 +36,7 @@ async function editFile(launched: LaunchedApp): Promise<string> {
   await expect(window.locator('.editor-pane .monaco-editor')).toBeVisible()
   await expect.poll(() => window.locator('.editor-pane .view-line').first().textContent()).toContain('original')
   await window.locator('.editor-pane .view-line').first().click()
-  await window.keyboard.press('Meta+ArrowRight')
+  await window.keyboard.press('End')
   await window.keyboard.type('-EDITED')
   await expect(window.getByRole('tab').getByRole('img', { name: 'Unsaved changes' })).toHaveCount(1)
   return path

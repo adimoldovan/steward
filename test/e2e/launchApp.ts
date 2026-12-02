@@ -1,5 +1,5 @@
 import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test'
-import { type ChildProcess, execFileSync } from 'node:child_process'
+import { type ChildProcess, execFileSync, spawn } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
@@ -177,6 +177,28 @@ if (UNSANDBOXED && process.env.CI) {
 
 const SANDBOX_ARGS: readonly string[] = UNSANDBOXED ? ['--no-sandbox'] : []
 
+// Xvfb has no GPU. Chromium no longer falls back to SwiftShader for WebGL without this flag.
+const GL_ARGS: readonly string[] = process.platform === 'linux' ? ['--enable-unsafe-swiftshader'] : []
+
+let display: Promise<string> | undefined
+
+/**
+ * One Xvfb display per worker on Linux. Windows that share a display take focus from each other,
+ * and a window that loses focus drops its hover card and its pointer capture.
+ */
+function workerDisplay(): Promise<string> {
+  display ??= new Promise((resolve, reject) => {
+    const xvfb = spawn('Xvfb', ['-displayfd', '1', '-screen', '0', '1920x1200x24', '-nolisten', 'tcp'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    xvfb.once('error', reject)
+    xvfb.stdout.once('data', (data) => resolve(`:${String(data).trim()}`))
+    xvfb.unref()
+    process.once('exit', () => xvfb.kill())
+  })
+  return display
+}
+
 /** One launch, killed rather than left behind if no window arrives inside `timeout`. */
 async function launchOnce(
   root: string,
@@ -190,11 +212,12 @@ async function launchOnce(
     // `-ApplePersistenceIgnoreState YES` lands in NSUserDefaults' argument domain for this process only:
     // it suppresses the crash-history "reopen windows?" alert described at `openApp`, without writing
     // the developer's defaults. It must follow the app path, or Electron would take `YES` as the app.
-    args: [...SANDBOX_ARGS, `--user-data-dir=${join(root, 'chromium')}`, '.', '-ApplePersistenceIgnoreState', 'YES'],
+    args: [...SANDBOX_ARGS, ...GL_ARGS, `--user-data-dir=${join(root, 'chromium')}`, '.', '-ApplePersistenceIgnoreState', 'YES'],
     env: {
       ...process.env,
+      ...(process.platform === 'linux' ? { DISPLAY: await workerDisplay() } : {}),
       STEWARD_CONFIG_DIR: configDir,
-      STEWARD_HIDE_WINDOW: '1',
+      STEWARD_HIDE_WINDOW: process.platform === 'darwin' ? '1' : '',
       // `paneText` reads `.xterm-rows`, which only the DOM renderer draws. `webglTerminal` turns
       // this off for the spec that proves a real launch gets the WebGL renderer.
       STEWARD_TERMINAL_RENDERER: 'dom',

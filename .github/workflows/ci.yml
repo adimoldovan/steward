@@ -1,6 +1,6 @@
-# The part of `npm run ci` a Linux runner can do. The three steps it leaves out — `test:live`,
-# `verify:pty` and `test:e2e` — need a real Mac (FSEvents, node-pty built for Electron's ABI, an Electron window and the
-# pasteboard) and run from `githooks/pre-push` instead.
+# The part of `npm run ci` a Linux runner can do. `test:live` and `verify:pty` need a real Mac
+# (FSEvents, node-pty built for Electron's ABI) and run from `githooks/pre-push` instead. The e2e
+# suite runs on the Linux build, in the container `test/e2e/linux/run.sh` builds.
 name: CI
 
 on:
@@ -49,3 +49,10 @@ jobs:
       - name: Unit tests
         if: "!cancelled() && steps.install.outcome == 'success'"
         run: npm test
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: ./test/e2e/linux/run.sh
