@@ -22,46 +22,19 @@ describe('scanTargets', () => {
 })
 
 describe('mergeBranchReads', () => {
-  const found = (branch: string): BranchRead => ({ type: 'found', branch })
-  const absent: BranchRead = { type: 'absent' }
-  const failed: BranchRead = { type: 'failed' }
-
-  it('found: sets the entry to the read branch', () => {
-    const next = mergeBranchReads({}, new Map([['w1', found('main')]]), new Set(['w1']))
-    expect(next).toEqual({ w1: 'main' })
-  })
-
-  it('failed: produces no entry when there was never one to keep', () => {
-    const next = mergeBranchReads({}, new Map([['w1', failed]]), new Set(['w1']))
-    expect(next).toStrictEqual({})
-  })
-
   // `found` overwrites, `absent` clears (git answered: no branch), `failed` keeps the last-known
-  // branch (stale beats gone). One tick, so clearing and keeping show as different rules.
-  it('folds found, absent and failed correctly in the same tick', () => {
-    const current = { w1: 'old-main', w2: 'feature', w3: 'stale' }
+  // branch (stale beats gone). A live id with no read was out of scope and keeps its entry; an id
+  // that is no longer live is dropped even by a scoped run.
+  it('folds each read kind, keeps out-of-scope entries and prunes ids no longer live', () => {
+    const current = { w1: 'old-main', w2: 'feature', w3: 'stale', out: 'kept', gone: 'orphaned' }
     const reads = new Map<string, BranchRead>([
-      ['w1', found('new-main')],
-      ['w2', absent],
-      ['w3', failed],
+      ['w1', { type: 'found', branch: 'new-main' }],
+      ['w2', { type: 'absent' }],
+      ['w3', { type: 'failed' }],
+      ['new', { type: 'failed' }],
     ])
-    expect(mergeBranchReads(current, reads, new Set(reads.keys()))).toEqual({ w1: 'new-main', w3: 'stale' })
-  })
-
-  it('drops an id no longer live — removed or archived since the last tick', () => {
-    const current = { w1: 'main', gone: 'orphaned' }
-    const next = mergeBranchReads(current, new Map([['w1', found('main')]]), new Set(['w1']))
-    expect(next).toEqual({ w1: 'main' })
-  })
-})
-
-describe('mergeBranchReads over a scoped run', () => {
-  const found = (branch: string): BranchRead => ({ type: 'found', branch })
-
-  it('keeps a live, out-of-scope entry exactly as it stands', () => {
-    const current = { a1: 'old-a', b1: 'feature-b' }
-    const next = mergeBranchReads(current, new Map([['a1', found('new-a')]]), new Set(['a1', 'b1']))
-    expect(next).toEqual({ a1: 'new-a', b1: 'feature-b' })
+    const live = new Set(['w1', 'w2', 'w3', 'new', 'out'])
+    expect(mergeBranchReads(current, reads, live)).toStrictEqual({ w1: 'new-main', w3: 'stale', out: 'kept' })
   })
 })
 
@@ -84,16 +57,12 @@ describe('unionScopes and inScope', () => {
 })
 
 describe('branchMapsEqual', () => {
-  it('is true for two maps with the same entries', () => {
-    expect(branchMapsEqual({ w1: 'main', w2: 'feature' }, { w2: 'feature', w1: 'main' })).toBe(true)
-  })
-
-  it('is false when a value differs', () => {
-    expect(branchMapsEqual({ w1: 'main' }, { w1: 'other' })).toBe(false)
-  })
-
-  it('is false when one map has an extra id', () => {
-    expect(branchMapsEqual({ w1: 'main' }, { w1: 'main', w2: 'feature' })).toBe(false)
+  it.each([
+    [{ w1: 'main', w2: 'feature' }, { w2: 'feature', w1: 'main' }, true],
+    [{ w1: 'main' }, { w1: 'other' }, false],
+    [{ w1: 'main' }, { w1: 'main', w2: 'feature' }, false],
+  ])('compares %j and %j as %s', (a, b, equal) => {
+    expect(branchMapsEqual(a, b)).toBe(equal)
   })
 })
 

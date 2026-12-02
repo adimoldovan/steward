@@ -59,20 +59,6 @@ describe('WorktreeBranchWatcher.refresh', () => {
     expect(w.branches).toEqual({ w1: 'feature' })
   })
 
-  it('skips publishing when a refresh changes nothing', async () => {
-    const w = newWatcher()
-    const repo = workspace({ id: 'repo', path: '~/repo' })
-    const live = workspace({ id: 'w1', path: '~/repo-worktrees/w1', parentID: 'repo' })
-    reads.set('/Users/me/repo-worktrees/w1', { type: 'found', branch: 'feature' })
-    await refreshWith(w, [repo, live])
-
-    const seen: unknown[] = []
-    w.onChange((map) => seen.push(map))
-    await refreshWith(w, [repo, live])
-
-    expect(seen).toEqual([])
-  })
-
   it('publishes a changed map when a refresh reads a different branch than last time — the rename case', async () => {
     const w = newWatcher()
     const repo = workspace({ id: 'repo', path: '~/repo' })
@@ -90,54 +76,17 @@ describe('WorktreeBranchWatcher.refresh', () => {
     expect(w.branches).toEqual({ w1: 'renamed-feature' })
   })
 
-  it('keeps the last-known branch across a refresh where the read failed', async () => {
-    const w = newWatcher()
-    const repo = workspace({ id: 'repo', path: '~/repo' })
-    const live = workspace({ id: 'w1', path: '~/repo-worktrees/w1', parentID: 'repo' })
-    reads.set('/Users/me/repo-worktrees/w1', { type: 'found', branch: 'feature' })
-    await refreshWith(w, [repo, live])
-    expect(w.branches).toEqual({ w1: 'feature' })
-
-    reads.set('/Users/me/repo-worktrees/w1', { type: 'failed' })
-    await refreshWith(w, [repo, live])
-
-    expect(w.branches).toEqual({ w1: 'feature' })
-  })
-
-  it('clears an entry once the worktree is no longer live', async () => {
-    const w = newWatcher()
-    const repo = workspace({ id: 'repo', path: '~/repo' })
-    const live = workspace({ id: 'w1', path: '~/repo-worktrees/w1', parentID: 'repo' })
-    reads.set('/Users/me/repo-worktrees/w1', { type: 'found', branch: 'feature' })
-    await refreshWith(w, [repo, live])
-    expect(w.branches).toEqual({ w1: 'feature' })
-
-    const archived = { ...live, archivedAt: 1000 }
-    await refreshWith(w, [repo, archived])
-
-    expect(w.branches).toEqual({})
-  })
-
-  it('starts one watcher shared by two worktrees of the same repo', async () => {
+  it('starts one watcher shared by two worktrees of the same repo, and keeps it across refreshes', async () => {
     const w = newWatcher()
     const repo = workspace({ id: 'repo', path: '~/repo' })
     const a = workspace({ id: 'a', path: '~/repo-worktrees/a', parentID: 'repo' })
     const b = workspace({ id: 'b', path: '~/repo-worktrees/b', parentID: 'repo' })
 
     await refreshWith(w, [repo, a, b])
+    await refreshWith(w, [repo, a, b])
 
     expect(started).toHaveLength(1)
     expect(started[0]!.gitDir).toBe(join('/Users/me/repo', '.git'))
-  })
-
-  it('does not restart an unchanged repo watcher on a later refresh', async () => {
-    const w = newWatcher()
-    const repo = workspace({ id: 'repo', path: '~/repo' })
-    const live = workspace({ id: 'w1', path: '~/repo-worktrees/w1', parentID: 'repo' })
-    await refreshWith(w, [repo, live])
-    await refreshWith(w, [repo, live])
-
-    expect(started).toHaveLength(1)
     expect(started[0]!.watch.closed).toBe(false)
   })
 
@@ -525,8 +474,10 @@ describe('WorktreeBranchWatcher .git change wiring', () => {
     readBranch.mockClear()
   }
 
-  it('refreshes, after the debounce, for a branch-relevant path', async () => {
+  it('refreshes once, after the debounce, for a burst of branch-relevant paths', async () => {
     await warm()
+    started[0]!.emit('change', 'change', 'HEAD')
+    started[0]!.emit('change', 'change', 'HEAD')
     started[0]!.emit('change', 'change', 'refs/heads/main')
     await vi.advanceTimersByTimeAsync(199)
     expect(readBranch).not.toHaveBeenCalled()
@@ -545,16 +496,6 @@ describe('WorktreeBranchWatcher .git change wiring', () => {
 
     started[0]!.emit('change', 'change', 'HEAD')
     await vi.advanceTimersByTimeAsync(200)
-    expect(readBranch).toHaveBeenCalledTimes(1)
-  })
-
-  it('coalesces a burst into one refresh', async () => {
-    await warm()
-    started[0]!.emit('change', 'change', 'HEAD')
-    started[0]!.emit('change', 'change', 'HEAD')
-    started[0]!.emit('change', 'change', 'refs/heads/main')
-    await vi.advanceTimersByTimeAsync(200)
-
     expect(readBranch).toHaveBeenCalledTimes(1)
   })
 

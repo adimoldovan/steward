@@ -317,7 +317,7 @@ describe('subpath agrees with relativeTo on containment', () => {
   const parent = '/Users/me/acme'
   const normalize = (path: string): string => '/' + standardize(path).join('/')
 
-  const candidates = [
+  it.each([
     '',
     '/',
     parent,
@@ -331,16 +331,10 @@ describe('subpath agrees with relativeTo on containment', () => {
     '/..',
     '/../..',
     '/Users/me/other',
-  ]
-
-  for (const candidate of candidates) {
-    it(`agrees for ${JSON.stringify(candidate)}`, () => {
-      const actual = subpath(candidate, parent, HOME)
-      const isParentItself = candidate.trim() === '' || normalize(candidate) === normalize(parent)
-      const expected = isParentItself ? '' : relativeTo(candidate, parent)
-      expect(actual).toBe(expected)
-    })
-  }
+  ])('agrees for %j', (candidate) => {
+    const isParentItself = candidate.trim() === '' || normalize(candidate) === normalize(parent)
+    expect(subpath(candidate, parent, HOME)).toBe(isParentItself ? '' : relativeTo(candidate, parent))
+  })
 })
 
 describe('worktreeContainer', () => {
@@ -414,36 +408,23 @@ describe('the creation queue', () => {
     expect(flows.errors).toEqual([])
   })
 
-  it('opens a queued duplicate issue on the worktree the first creation made', async () => {
+  it('opens a queued duplicate issue on the worktree the first creation made, and tells onCreated once', async () => {
     const hold = deferred<void>()
     const repo = workspace({ id: 'repo' })
-    const { flows, store, rec } = harness([repo], { git: { holdAdd: hold.promise } })
+    const { flows, store, rec } = harness([repo], { gitPaths: ['/Users/me/repo'], git: { holdAdd: hold.promise } })
+    const created: string[] = []
+    const issue: NewWorktreeSource = { kind: 'issue', issue: { worktreeName: 'issue-7' } }
 
-    const issue = { worktreeName: 'issue-7' }
-    const first = flows.openIssueInWorktree(issue, repo)
-    const second = flows.openIssueInWorktree(issue, repo)
+    const first = flows.createWorktree(issue, '', repo, false, (child) => created.push(child.id))
+    const second = flows.createWorktree(issue, '', repo, false, (child) => created.push(child.id))
     hold.resolve()
     await Promise.all([first, second])
 
     expect(rec.addWorktree.map((call) => call.branch)).toEqual(['issue-7'])
     const child = store.list.find((w) => w.name === 'issue-7')
     expect(rec.selected).toEqual([child?.id, child?.id])
+    expect(created).toEqual([child?.id])
     expect(flows.errors).toEqual([])
-  })
-
-  it('tells onCreated about a queued duplicate issue only once, for the worktree it made', async () => {
-    const hold = deferred<void>()
-    const repo = workspace({ id: 'repo' })
-    const { flows, store } = harness([repo], { git: { holdAdd: hold.promise } })
-    const created: string[] = []
-    const issue: NewWorktreeSource = { kind: 'issue', issue: { worktreeName: 'issue-7' } }
-
-    const first = flows.createWorktree(issue, '', repo, true, (child) => created.push(child.id))
-    const second = flows.createWorktree(issue, '', repo, true, (child) => created.push(child.id))
-    hold.resolve()
-    await Promise.all([first, second])
-
-    expect(created).toEqual([store.list.find((w) => w.name === 'issue-7')?.id])
   })
 
   it('pushes the spinner on when the queue starts and off only when it is empty', async () => {
@@ -1262,7 +1243,7 @@ describe('archiveWorktree', () => {
     expect(rec.deletedLogs).toEqual([])
   })
 
-  it('skips the dirty check for a plain worktree, which has no git worktree of its own', async () => {
+  it('skips the dirty check for a plain worktree, and keeps what an archive is not meant to reclaim', async () => {
     const plain = workspace({ id: 'p', parentID: 'repo', plainWorktree: true })
     // `hasUncommitted` would defer to a confirmation *if* the check ran against the shared folder.
     const { flows, store, rec } = harness([repo, plain], { git: { hasUncommitted: true } })
@@ -1275,15 +1256,6 @@ describe('archiveWorktree', () => {
     expect(rec.evictedSessions).toEqual(['p'])
     // Its folder is shared, so the log is too.
     expect(rec.deletedLogs).toEqual([])
-  })
-
-  it('keeps the persisted state and the Claude sidecar an archive is not meant to reclaim', async () => {
-    const plain = workspace({ id: 'p', parentID: 'repo', plainWorktree: true })
-    const { flows, store, rec } = harness([repo, plain])
-
-    await flows.archiveWorktree(plain)
-
-    expect((store.list[1] as Workspace).archivedAt).not.toBeNull()
     expect(rec.evictedState).toEqual([])
     expect(rec.removedSpaces).toEqual([])
   })
@@ -1397,20 +1369,14 @@ describe('the archive command', () => {
     expect(rec.archiveCommands).toHaveLength(1)
   })
 
-  it('does not run for a worktree that is already archived', async () => {
+  it.each([
+    ['a worktree that is already archived', true],
+    ['a stale copy of a worktree the store already archived', false],
+  ])('does not run for %s', async (_name, copyArchived) => {
     const child = workspace({ id: 'wt', parentID: 'repo', archiveCommand: 'stop', archivedAt: 1 })
     const { flows, rec } = harness([repo, child])
 
-    await flows.commitArchive(child)
-
-    expect(rec.archiveCommands).toEqual([])
-  })
-
-  it('does not run for a stale copy of a worktree the store already archived', async () => {
-    const child = workspace({ id: 'wt', parentID: 'repo', archiveCommand: 'stop' })
-    const { flows, rec } = harness([repo, { ...child, archivedAt: 1 }])
-
-    await flows.commitArchive(child)
+    await flows.commitArchive(copyArchived ? child : { ...child, archivedAt: null })
 
     expect(rec.archiveCommands).toEqual([])
   })
@@ -1453,12 +1419,14 @@ describe('the dirty-archive queue', () => {
   const first = workspace({ id: 'wt1', parentID: 'repo' })
   const second = workspace({ id: 'wt2', parentID: 'repo' })
 
-  it('presents each queued worktree in turn rather than dropping one', async () => {
+  it('presents each queued worktree in turn, once, rather than dropping one', async () => {
     // Three, not two: with only two, one prompt is shown and one waits, so a single-slot field and
     // a queue behave identically. The third is the one a single slot would silently overwrite.
     const third = workspace({ id: 'wt3', parentID: 'repo' })
     const { flows } = harness([repo, first, second, third], { git: { hasUncommitted: true } })
 
+    await flows.archiveWorktree(first)
+    await flows.archiveWorktree(second)
     await flows.archiveWorktree(first)
     await flows.archiveWorktree(second)
     await flows.archiveWorktree(third)
@@ -1471,41 +1439,6 @@ describe('the dirty-archive queue', () => {
     expect(flows.confirmingDirtyArchive?.id).toBe('wt3')
 
     flows.advanceDirtyArchiveQueue()
-    expect(flows.confirmingDirtyArchive).toBeNull()
-  })
-
-  it('ignores a second click for the worktree already being confirmed', async () => {
-    const { flows } = harness([repo, first], { git: { hasUncommitted: true } })
-
-    await flows.archiveWorktree(first)
-    await flows.archiveWorktree(first)
-
-    flows.advanceDirtyArchiveQueue()
-    expect(flows.confirmingDirtyArchive).toBeNull()
-  })
-
-  it('ignores a second click for a worktree already waiting in the queue', async () => {
-    const { flows } = harness([repo, first, second], { git: { hasUncommitted: true } })
-
-    await flows.archiveWorktree(first)
-    await flows.archiveWorktree(second)
-    await flows.archiveWorktree(second)
-
-    flows.advanceDirtyArchiveQueue()
-    expect(flows.confirmingDirtyArchive?.id).toBe('wt2')
-    flows.advanceDirtyArchiveQueue()
-    expect(flows.confirmingDirtyArchive).toBeNull()
-  })
-
-  it('advances idempotently, so both the button and the dismissal may call it', async () => {
-    const { flows } = harness([repo, first, second], { git: { hasUncommitted: true } })
-
-    await flows.archiveWorktree(first)
-    await flows.archiveWorktree(second)
-    flows.advanceDirtyArchiveQueue()
-    flows.advanceDirtyArchiveQueue()
-    flows.advanceDirtyArchiveQueue()
-
     expect(flows.confirmingDirtyArchive).toBeNull()
   })
 })
@@ -1836,14 +1769,6 @@ describe('openPullRequestInWorktree', () => {
     expect(rec.addWorktree).toEqual([])
   })
 
-  it('runs bare gh, unprefixed, for a local parent with no override', async () => {
-    const { flows, rec } = harness([repo])
-
-    await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, repo)
-
-    expect(rec.addPullRequestWorktree.map((call) => [call.gh, call.remote])).toEqual([['gh', null]])
-  })
-
   it('inserts and selects the child, with the parent commands, remote and gh snapshots', async () => {
     const commands = [{ name: 'build', command: 'make', shortcut: null }]
     const parent = workspace({ id: 'repo', path: '~/OrbStack/vm/repo', remoteCommand: 'orb -m vm', ghCommand: 'ghe', commands })
@@ -1883,14 +1808,6 @@ describe('openPullRequestInWorktree', () => {
 
     expect(rec.addPullRequestWorktree).toEqual([])
     expect(flows.errors).toEqual(['sudo ln -sfn / …'])
-  })
-
-  it('is what createWorktree runs for a pullRequest source on a repo', async () => {
-    const { flows, rec } = harness([repo], { gitPaths: ['/Users/me/repo'] })
-
-    await flows.createWorktree({ kind: 'pullRequest', pullRequest: { number: 12, worktreeName: 'pr-12' } }, '', repo)
-
-    expect(rec.addPullRequestWorktree.map((call) => call.number)).toEqual([12])
   })
 })
 

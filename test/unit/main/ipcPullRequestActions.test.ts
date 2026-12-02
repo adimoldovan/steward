@@ -77,40 +77,21 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-it('drops the IPC event before a handle callback reaches the wiring', async () => {
+it('drops the IPC event before a handler or listener reaches its wiring', async () => {
   expect(wirings).toHaveLength(1)
-  const received: unknown[][] = []
-  wirings[0]!.handle('test:handle', (...args) => {
-    received.push(args)
-    return 'answer'
-  })
-
-  const answer = await ipcHandlers.get('test:handle')!({ sender: 'fake event' }, 'w1')
-
-  expect(received).toEqual([['w1']])
-  expect(answer).toBe('answer')
-})
-
-it('drops the IPC event before an on callback reaches the wiring', () => {
-  expect(wirings).toHaveLength(1)
-  const received: unknown[][] = []
-  wirings[0]!.on('test:on', (...args) => received.push(args))
-
-  ipcListeners.get('test:on')!({ sender: 'fake event' }, 'w1')
-
-  expect(received).toEqual([['w1']])
-})
-
-it('drops the IPC event before a remote-list handler or listener reaches its wiring', async () => {
   expect(remoteWirings).toHaveLength(1)
   const received: unknown[][] = []
+  wirings[0]!.handle('test:handle', (...args) => (received.push(args), 'answer'))
+  wirings[0]!.on('test:on', (...args) => received.push(args))
   remoteWirings[0]!.handle('test:remoteHandle', (...args) => received.push(args))
   remoteWirings[0]!.on('test:remoteOn', (...args) => received.push(args))
 
-  await ipcHandlers.get('test:remoteHandle')!({ sender: 'fake event' }, 'w1')
+  expect(await ipcHandlers.get('test:handle')!({ sender: 'fake event' }, 'w1')).toBe('answer')
+  ipcListeners.get('test:on')!({ sender: 'fake event' }, 'w2')
+  await ipcHandlers.get('test:remoteHandle')!({ sender: 'fake event' }, 'w3')
   ipcListeners.get('test:remoteOn')!({ sender: 'fake event' }, 'https://x')
 
-  expect(received).toEqual([['w1'], ['https://x']])
+  expect(received).toEqual([['w1'], ['w2'], ['w3'], ['https://x']])
 })
 
 it("binds each remote-list reader with the workspace's tool and remote prefix", async () => {

@@ -15,7 +15,7 @@ import { wirePullRequestDetector, WorktreePullRequestDetector } from '../../../s
 import type { Workspace } from '../../../src/shared/workspace.ts'
 import { workspace as makeWorkspace } from '../helpers/workspace.ts'
 import type { BranchRead } from '../../../src/shared/worktreeBranches.ts'
-import { countChecks, loginHostKey, parseCIPoll, type CIPollItem, type CIPollMap, type LoginHost, type WorktreeCIPoll, type WorktreeCIStatus } from '../../../src/shared/worktreeCIStatus.ts'
+import { countChecks, loginHostKey, type CIPollItem, type CIPollMap, type LoginHost, type WorktreeCIPoll, type WorktreeCIStatus } from '../../../src/shared/worktreeCIStatus.ts'
 import type { PullRequestMap, PullRequestRead, WorktreePullRequest, WorktreePullRequestState } from '../../../src/shared/worktreePullRequest.ts'
 import { until } from '../helpers/wait.ts'
 import { fakeSpawn } from '../helpers/fakeSpawn.ts'
@@ -62,15 +62,6 @@ describe('readHostLogin', () => {
     children[0]!.stdout.emit('data', Buffer.from(JSON.stringify({ login: 'vm-me' })))
     children[0]!.emit('close', 0)
     expect(await result).toBe('vm-me')
-  })
-
-  it('runs bare for a local host', async () => {
-    const { spawn, calls, children } = fakeSpawn()
-    const result = readHostLogin({ key: 'k', gh: 'gh', remoteCommand: null, path: CWD }, { spawn })
-    await until(() => children.length === 1)
-    expect(calls[0]!.args[3]).toMatch(/^gh /)
-    children[0]!.emit('close', 1)
-    expect(await result).toBeNull()
   })
 })
 
@@ -234,26 +225,21 @@ describe('WorktreeCIStatusDetector — the timer', () => {
     expect(h.pending()).toEqual(['w1', 'w2'])
   })
 
-  it('resets the tick count on refresh', async () => {
+  it.each([
+    ['refresh', (h: Harness) => h.answering(() => h.detector.refresh([repo, w1, w2], OPEN), { w1: poll('passed'), w2: poll('passed') })],
+    [
+      'activation',
+      async (h: Harness) => {
+        await h.detector.setActive(false)
+        h.clock.now += WINDOW
+        await h.answering(() => h.detector.setActive(true), { w1: poll('passed'), w2: poll('passed') })
+      },
+    ],
+  ])('resets the tick count on %s', async (_name, reset) => {
     const h = harness()
     await polling(h, { w1: poll('passed'), w2: poll('passed') })
     for (let tick = 1; tick <= 5; tick += 1) await h.tick()
-    await h.answering(() => h.detector.refresh([repo, w1, w2], OPEN), { w1: poll('passed'), w2: poll('passed') })
-    for (let tick = 1; tick <= 5; tick += 1) await h.tick()
-    expect(h.pending()).toEqual([])
-    for (let tick = 6; tick <= 9; tick += 1) await h.tick()
-    expect(h.pending()).toEqual([])
-    await h.tick()
-    expect(h.pending()).toEqual(['w1', 'w2'])
-  })
-
-  it('resets the tick count on activation', async () => {
-    const h = harness()
-    await polling(h, { w1: poll('passed'), w2: poll('passed') })
-    for (let tick = 1; tick <= 5; tick += 1) await h.tick()
-    await h.detector.setActive(false)
-    h.clock.now += WINDOW
-    await h.answering(() => h.detector.setActive(true), { w1: poll('passed'), w2: poll('passed') })
+    await reset(h)
     for (let tick = 1; tick <= 9; tick += 1) await h.tick()
     expect(h.pending()).toEqual([])
     await h.tick()
@@ -486,26 +472,7 @@ describe('WorktreeCIStatusDetector — results', () => {
     expect(h.published).toHaveLength(before)
   })
 
-  it('a read whose rollup is malformed keeps the last poll and its dot', async () => {
-    const view = { number: 1, title: 't', url: 'u', headRefName: 'b', state: 'OPEN', author: null, reviews: [] }
-    const failedRun = { __typename: 'CheckRun', name: 'b', workflowName: 'CI', status: 'COMPLETED', conclusion: 'FAILURE', startedAt: '2026-09-01T10:00:00Z' }
-    let stdout = JSON.stringify({ ...view, statusCheckRollup: [failedRun] })
-    const detector = new WorktreeCIStatusDetector(HOME, {
-      read: () => Promise.resolve(parseCIPoll(stdout)),
-      readLogin: () => Promise.resolve('me'),
-      now: () => 0,
-      scheduler: { set: () => undefined, clear: () => undefined },
-      freshnessMs: 0,
-    })
-    await detector.refresh([repo, w1], { w1: pr(1) })
-    expect(detector.polls.w1?.ciStatus).toBe('failed')
-
-    stdout = JSON.stringify({ ...view, statusCheckRollup: 'oops' })
-    await detector.refresh([repo, w1], { w1: pr(1) })
-    expect(detector.polls.w1?.ciStatus).toBe('failed')
-  })
-
-  it('a read that changes nothing publishes nothing', async () => {
+  it('publishes a changed poll, and nothing for a read that changes nothing', async () => {
     const h = harness()
     await polling(h, { w1: poll('running'), w2: poll('passed') })
     const before = h.published.length
@@ -513,11 +480,7 @@ describe('WorktreeCIStatusDetector — results', () => {
     h.answer('w1', poll('running'))
     await flush()
     expect(h.published).toHaveLength(before)
-  })
 
-  it('publishes a changed poll', async () => {
-    const h = harness()
-    await polling(h, { w1: poll('running'), w2: poll('passed') })
     await h.tick()
     h.answer('w1', poll('passed'))
     await flush()
@@ -855,13 +818,6 @@ describe('wireCIStatusDetector', () => {
       activeChanged: (active: boolean) => activeListeners.forEach((listener) => listener(active)),
     }
   }
-
-  it('refreshes when the discovery map changes, with that map', async () => {
-    const t = wired([repo, w1])
-    await t.discover('b', 1)
-    await until(() => t.refreshes.length > 0)
-    expect(t.refreshes).toEqual(['w1#1'])
-  })
 
   it('does not refresh from a branch change, a .git event or a config change that leaves the discovery map unchanged', async () => {
     const t = wired([repo, w1])

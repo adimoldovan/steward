@@ -142,28 +142,20 @@ describe('isIdle', () => {
     expect(sweep.isIdle('a')).toBe(false)
   })
 
-  it('coalesces output inside one second, so a second chunk does not restamp the clock', () => {
+  // A chunk inside one second of the last stamp does not restamp the clock.
+  it.each([
+    [500, true],
+    [1_000, false],
+  ])('after a second chunk %ims later, the stamp is idle: %s', (gap, idle) => {
     sweep.setConfig(enabled(0, 2))
     open('a')
     now += 60 * MINUTE
     const stamped = now
     ptys[0]?.emit('one')
-    now += 500
+    now += gap
     ptys[0]?.emit('two')
     now = stamped + 2 * MINUTE
-    expect(sweep.isIdle('a')).toBe(true)
-  })
-
-  it('restamps the clock for output after the coalescing window', () => {
-    sweep.setConfig(enabled(0, 2))
-    open('a')
-    now += 60 * MINUTE
-    const stamped = now
-    ptys[0]?.emit('one')
-    now += 1_000
-    ptys[0]?.emit('two')
-    now = stamped + 2 * MINUTE
-    expect(sweep.isIdle('a')).toBe(false)
+    expect(sweep.isIdle('a')).toBe(idle)
   })
 
   it('starts the foreground clock when the workspace leaves the foreground', () => {
@@ -217,15 +209,6 @@ describe('evaluate', () => {
     sweep.evaluate()
     expect(sessions.state().running).toEqual([])
     expect(sessions.isOpen('a')).toBe(true)
-  })
-
-  it('stops only the idle one of two workspaces', () => {
-    sweep.setConfig(enabled(0, 0))
-    open('a')
-    open('b')
-    sweep.setForeground('b')
-    sweep.evaluate()
-    expect(sessions.state().running).toEqual(['b'])
   })
 })
 

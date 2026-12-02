@@ -32,34 +32,24 @@ describe('chooseWorktreesFolder', () => {
     expect(await readWorktreesFolder()).toBe('/Users/Shared/wt')
   })
 
-  it('opens the picker at the current folder', async () => {
+  it('opens the picker at the current folder, and keeps that folder when the picker is cancelled', async () => {
     await writeWorktreesFolder('/Users/Shared/wt')
     const dialog = fakePicker(0, { canceled: true, filePaths: [] })
     await chooseWorktreesFolder(dialog, undefined)
     expect(vi.mocked(dialog.showOpenDialog as (o: unknown) => unknown)).toHaveBeenCalledWith(
       expect.objectContaining({ defaultPath: '/Users/Shared/wt' }),
     )
-  })
-
-  it('keeps the current folder when the picker is cancelled', async () => {
-    await writeWorktreesFolder('/Users/Shared/wt')
-    await chooseWorktreesFolder(fakePicker(0, { canceled: true, filePaths: [] }), undefined)
     expect(await readWorktreesFolder()).toBe('/Users/Shared/wt')
   })
 
-  it('goes back to the default on Use Default, without opening the picker', async () => {
+  it.each([
+    ['Use Default goes back to the default', 1, null],
+    ['Cancel changes nothing', 2, '/Users/Shared/wt'],
+  ])('%s, without opening the picker', async (_name, response, expected) => {
     await writeWorktreesFolder('/Users/Shared/wt')
-    const dialog = fakePicker(1, { canceled: false, filePaths: ['/elsewhere'] })
+    const dialog = fakePicker(response, { canceled: false, filePaths: ['/elsewhere'] })
     await chooseWorktreesFolder(dialog, undefined)
-    expect(await readWorktreesFolder()).toBeNull()
-    expect(dialog.showOpenDialog).not.toHaveBeenCalled()
-  })
-
-  it('changes nothing on Cancel', async () => {
-    await writeWorktreesFolder('/Users/Shared/wt')
-    const dialog = fakePicker(2, { canceled: false, filePaths: ['/elsewhere'] })
-    await chooseWorktreesFolder(dialog, undefined)
-    expect(await readWorktreesFolder()).toBe('/Users/Shared/wt')
+    expect(await readWorktreesFolder()).toBe(expected)
     expect(dialog.showOpenDialog).not.toHaveBeenCalled()
   })
 })

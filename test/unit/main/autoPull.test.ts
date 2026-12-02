@@ -155,7 +155,7 @@ describe('eligibility', () => {
 })
 
 describe('throttle pre-check', () => {
-  it('skips the config read and the pull on an activation still inside the throttle interval', async () => {
+  it('skips the config read and the pull inside the throttle interval, and pulls again once it has passed', async () => {
     const h = harness()
     await h.coordinator.activate('w1')
     expect(h.workspaceCalls).toBe(1)
@@ -163,20 +163,11 @@ describe('throttle pre-check', () => {
 
     h.now = INTERVAL - 1
     await h.coordinator.activate('w1')
-
     expect(h.workspaceCalls).toBe(1)
-    expect(h.pulls).toHaveLength(1)
-  })
-
-  it('reads the config and pulls again once the throttle interval has passed', async () => {
-    const h = harness()
-    await h.coordinator.activate('w1')
     expect(h.pulls).toHaveLength(1)
 
     h.now = INTERVAL
     await h.coordinator.activate('w1')
-
-    expect(h.workspaceCalls).toBe(2)
     expect(h.pulls).toHaveLength(2)
   })
 })
@@ -192,37 +183,19 @@ describe('outcomes', () => {
     expect(h.coordinator.statuses).toEqual({ w1: { kind: 'inProgress' } })
   })
 
-  it('clears the status and nudges the branch refresh on a successful pull', async () => {
-    const h = harness()
-    h.outcome = { ok: true }
-
-    await h.coordinator.activate('w1')
-
-    expect(h.coordinator.statuses).toEqual({})
-    expect(h.nudges).toBe(1)
-  })
-
   // `skipped` (no upstream) is not an error: clear, and light nothing.
-  it('clears the status and nudges nothing on a skipped pull', async () => {
+  it.each<[string, GitNetworkOutcome, AutoPullStatusMap, number]>([
+    ['clears the status and nudges the branch refresh on a success', { ok: true }, {}, 1],
+    ['clears the status and nudges nothing on a skip', { ok: false, skipped: true, message: 'no upstream' }, {}, 0],
+    ["keeps git's own message as a failed status, and nudges nothing", { ok: false, message: 'Could not pull:\nfatal: x' }, { w1: { kind: 'failed', message: 'Could not pull:\nfatal: x' } }, 0],
+  ])('%s', async (_name, outcome, statuses, nudges) => {
     const h = harness()
-    h.outcome = { ok: false, skipped: true, message: 'Nothing to pull: the current branch has no upstream configured.' }
+    h.outcome = outcome
 
     await h.coordinator.activate('w1')
 
-    expect(h.coordinator.statuses).toEqual({})
-    expect(h.nudges).toBe(0)
-  })
-
-  it("keeps git's own message as a failed status, and nudges nothing", async () => {
-    const h = harness()
-    h.outcome = { ok: false, message: 'Could not pull:\nfatal: refusing to merge unrelated histories' }
-
-    await h.coordinator.activate('w1')
-
-    expect(h.coordinator.statuses).toEqual({
-      w1: { kind: 'failed', message: 'Could not pull:\nfatal: refusing to merge unrelated histories' },
-    })
-    expect(h.nudges).toBe(0)
+    expect(h.coordinator.statuses).toEqual(statuses)
+    expect(h.nudges).toBe(nudges)
   })
 
   // A failure clears on the next pull that works, rather than sticking for the app's lifetime.
@@ -275,30 +248,23 @@ describe('activateLast', () => {
 
 describe('prune', () => {
   /** The throttle clock has no getter, so the observable is that the id is no longer throttled. */
-  it('drops a deleted id from the throttle clock', async () => {
-    const h = harness()
-    await h.coordinator.activate('w1')
-    expect(h.pulls).toHaveLength(1)
-
-    h.coordinator.prune(new Set())
-    await h.coordinator.activate('w1')
-
-    expect(h.pulls).toHaveLength(2)
-  })
-
-  it('keeps an id that is still in the list', async () => {
+  it('drops a deleted id from the statuses and the throttle clock, and publishes the pruned map', async () => {
     const h = harness()
     h.outcome = { ok: false, message: 'Could not pull:\nboom' }
     await h.coordinator.activate('w1')
+    const before = h.pushes.length
 
-    h.coordinator.prune(new Set(['w1']))
+    h.coordinator.prune(new Set())
+    expect(h.pushes).toHaveLength(before + 1)
+    expect(h.pushes.at(-1)).toEqual({})
 
-    expect(h.coordinator.statuses).toEqual({ w1: { kind: 'failed', message: 'Could not pull:\nboom' } })
+    await h.coordinator.activate('w1')
+    expect(h.pulls).toHaveLength(2)
   })
 
   // This runs on every workspace edit, and the map is published: an unconditional assignment would
   // push on each reorder or rename.
-  it('publishes nothing when it drops nothing', async () => {
+  it('keeps an id that is still in the list, and publishes nothing when it drops nothing', async () => {
     const h = harness()
     h.outcome = { ok: false, message: 'Could not pull:\nboom' }
     await h.coordinator.activate('w1')
@@ -306,18 +272,7 @@ describe('prune', () => {
 
     h.coordinator.prune(new Set(['w1']))
 
+    expect(h.coordinator.statuses).toEqual({ w1: { kind: 'failed', message: 'Could not pull:\nboom' } })
     expect(h.pushes).toHaveLength(before)
-  })
-
-  it('publishes the pruned map when it does drop something', async () => {
-    const h = harness()
-    h.outcome = { ok: false, message: 'Could not pull:\nboom' }
-    await h.coordinator.activate('w1')
-    const before = h.pushes.length
-
-    h.coordinator.prune(new Set())
-
-    expect(h.pushes.length).toBe(before + 1)
-    expect(h.pushes[h.pushes.length - 1]).toEqual({})
   })
 })

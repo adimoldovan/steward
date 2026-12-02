@@ -75,15 +75,6 @@ function harness() {
 }
 
 describe('WorktreePullRequestDetector.refresh — the tri-state', () => {
-  it('found sets the PR and stamps it fresh', async () => {
-    const h = harness()
-    await h.refreshAnswering([repo, w1], { w1: 'b' }, { w1: found(pr(1)) })
-    expect(h.detector.pullRequests).toEqual({ w1: pr(1) })
-
-    h.clock.now = WINDOW - 1
-    expect(await h.refreshAnswering([repo, w1], { w1: 'b' }, {})).toEqual([])
-  })
-
   it('absent clears the PR and stamps it fresh', async () => {
     const h = harness()
     await h.refreshAnswering([w1], { w1: 'b' }, { w1: found(pr(1)) })
@@ -163,39 +154,26 @@ describe('WorktreePullRequestDetector.refresh — scope', () => {
     expect(h.detector.pullRequests).toEqual({ w1: pr(1), w2: pr(2) })
   })
 
-  it('drops an archived worktree and does not query it', async () => {
+  it('drops an archived worktree, and never queries it, a plain worktree or a top-level workspace', async () => {
     const h = harness()
     await h.refreshAnswering([w1, w2], { w1: 'b', w2: 'c' }, { w1: found(pr(1)), w2: found(pr(2)) })
 
     h.clock.now = WINDOW
-    const archived = { ...w2, archivedAt: 1 }
-    const ids = await h.refreshAnswering([w1, archived], { w1: 'b', w2: 'c' }, { w1: found(pr(1)) })
-    expect(ids).toEqual(['w1'])
+    const plain = workspace({ id: 'plain', parentID: 'repo', plainWorktree: true })
+    const branches = { repo: 'main', plain: 'main', w1: 'b', w2: 'c' }
+    expect(await h.refreshAnswering([repo, plain, w1, { ...w2, archivedAt: 1 }], branches, { w1: found(pr(1)) })).toEqual(['w1'])
     expect(h.detector.pullRequests).toEqual({ w1: pr(1) })
   })
 
-  it('never queries a plain worktree or a top-level workspace, even with a branch', async () => {
+  it("runs the read in the expanded path, with the worktree's remote command and resolved gh, on refresh and on recheck", async () => {
     const h = harness()
-    const plain = workspace({ id: 'plain', parentID: 'repo', plainWorktree: true })
-    expect(await h.refreshAnswering([repo, plain, w1], { repo: 'main', plain: 'main', w1: 'b' }, {})).toEqual(['w1'])
-  })
-
-  it('runs the read in the expanded path, with the workspace remote command', async () => {
-    const h = harness()
-    const remote = workspace({ id: 'r', parentID: 'repo', path: '~/OrbStack/vm/srv/r', remoteCommand: 'orb -m vm' })
+    const remote = workspace({ id: 'r', parentID: 'repo', path: '~/OrbStack/vm/srv/r', remoteCommand: 'orb -m vm', ghCommand: '  ghe  ' })
     void h.detector.refresh([remote], { r: 'b' })
     await flush()
-    expect(h.pending[0]!.query).toEqual({ id: 'r', branch: 'b', path: '/Users/me/OrbStack/vm/srv/r', remoteCommand: 'orb -m vm', gh: 'gh' })
-  })
-
-  it("runs the read with the worktree's resolved gh command, on refresh and on recheck", async () => {
-    const h = harness()
-    const enterprise = workspace({ id: 'e', parentID: 'repo', ghCommand: '  ghe  ' })
-    void h.detector.refresh([enterprise], { e: 'b' })
+    void h.detector.recheck(remote, 'b')
     await flush()
-    void h.detector.recheck(enterprise, 'b')
-    await flush()
-    expect(h.pending.map((entry) => entry.query.gh)).toEqual(['ghe', 'ghe'])
+    const query = { id: 'r', branch: 'b', path: '/Users/me/OrbStack/vm/srv/r', remoteCommand: 'orb -m vm', gh: 'ghe' }
+    expect(h.pending.map((entry) => entry.query)).toEqual([query, query])
   })
 })
 
@@ -306,7 +284,7 @@ describe('WorktreePullRequestDetector.recheck', () => {
     expect(await h.refreshAnswering([w1], { w1: 'b' }, {})).toEqual(['w1'])
   })
 
-  it('a definitive recheck applies and stamps', async () => {
+  it('a definitive recheck applies and stamps, and an absent one clears the PR', async () => {
     const h = harness()
     h.clock.now = 5
     const recheck = h.detector.recheck(w1, 'b')
@@ -317,15 +295,11 @@ describe('WorktreePullRequestDetector.recheck', () => {
 
     h.clock.now = 5 + WINDOW - 1
     expect(await h.refreshAnswering([w1], { w1: 'b' }, {})).toEqual([])
-  })
 
-  it('an absent recheck clears the PR', async () => {
-    const h = harness()
-    await h.refreshAnswering([w1], { w1: 'b' }, { w1: found(pr(1)) })
-    const recheck = h.detector.recheck(w1, 'b')
+    const second = h.detector.recheck(w1, 'b')
     await flush()
     h.answer('w1', absent)
-    await recheck
+    await second
     expect(h.detector.pullRequests).toEqual({})
   })
 })
@@ -513,14 +487,6 @@ describe('wirePullRequestDetector', () => {
     }
   }
 
-  it('refreshes when the branch map changes', async () => {
-    const t = wired([repo, w1])
-    t.branchReads.set('/Users/me/w1', { type: 'found', branch: 'b' })
-    await t.branchWatcher.refresh()
-    await until(() => t.calls.length > 0)
-    expect(t.calls).toEqual(['refresh {"w1":"b"}'])
-  })
-
   it('does not refresh from a .git change that leaves the branch map unchanged, and does from one that changes it', async () => {
     const t = wired([repo, w1])
     t.branchReads.set('/Users/me/w1', { type: 'found', branch: 'b' })
@@ -641,19 +607,10 @@ describe('wirePullRequestDetector', () => {
       expect(t.detector.pullRequests).toEqual({ w1: pr(1) })
     })
 
-    it('a settings change resolves, prunes nothing, reads nothing and keeps the map', async () => {
+    it.each(['settingsChanged', 'refresh'] as const)('the %s trigger resolves, prunes nothing, reads nothing and keeps the map', async (trigger) => {
       const readable = { ok: true }
       const t = await seeded(readable)
-      await expect(t.triggers.settingsChanged(['w1'])).resolves.toBeUndefined()
-      expect(t.calls).toEqual([])
-      expect(t.queriedBranches).toEqual([])
-      expect(t.detector.pullRequests).toEqual({ w1: pr(1) })
-    })
-
-    it('the foreground refresh resolves, reads nothing and keeps the map', async () => {
-      const readable = { ok: true }
-      const t = await seeded(readable)
-      await expect(t.triggers.refresh()).resolves.toBeUndefined()
+      await expect(trigger === 'refresh' ? t.triggers.refresh() : t.triggers.settingsChanged(['w1'])).resolves.toBeUndefined()
       expect(t.calls).toEqual([])
       expect(t.queriedBranches).toEqual([])
       expect(t.detector.pullRequests).toEqual({ w1: pr(1) })

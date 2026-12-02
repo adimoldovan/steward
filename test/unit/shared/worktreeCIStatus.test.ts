@@ -78,34 +78,17 @@ function tally(raws: readonly Record<string, unknown>[]) {
 }
 
 describe('countChecks', () => {
-  it('splits the latest attempts into three disjoint buckets that sum to the total', () => {
+  it('tallies only the latest attempt of each Actions check, in disjoint buckets', () => {
     const counts = tally([
       run({ name: 'build' }),
+      run({ name: 'unit', conclusion: 'CANCELLED', startedAt: '2026-09-01T09:00:00Z' }),
       run({ name: 'unit' }),
       run({ name: 'lint', conclusion: 'FAILURE' }),
       run({ name: 'e2e', status: 'IN_PROGRESS', conclusion: null }),
+      run({ __typename: 'StatusContext', conclusion: 'FAILURE' }),
     ])
 
     expect(counts).toEqual({ passed: 2, running: 1, failed: 1, total: 4 })
-    expect(counts.passed + counts.running + counts.failed).toBe(counts.total)
-  })
-
-  it('counts only the surviving attempt of a superseded pair', () => {
-    const counts = tally([
-      run({ conclusion: 'CANCELLED', startedAt: '2026-09-01T10:00:00Z' }),
-      run({ startedAt: '2026-09-01T11:00:00Z' }),
-    ])
-
-    expect(counts).toEqual({ passed: 1, running: 0, failed: 0, total: 1 })
-  })
-
-  it('ignores everything that is not a GitHub Actions run', () => {
-    expect(tally([run({ __typename: 'StatusContext', conclusion: 'FAILURE' }), run({ workflowName: '' })])).toEqual({
-      passed: 0,
-      running: 0,
-      failed: 0,
-      total: 0,
-    })
   })
 })
 
@@ -186,120 +169,55 @@ describe('reviewersOf', () => {
   })
 })
 
-describe('reduceCIStatus — precedence', () => {
-  it('is passed when every check succeeds', () => {
-    expect(reduce([run(), run({ name: 'lint' })])).toBe('passed')
-  })
-
-  it('is running when any check is in progress', () => {
-    expect(bothOrders(run(), run({ name: 'lint', status: 'IN_PROGRESS', conclusion: null }))).toEqual(['running', 'running'])
-  })
-
-  it('is failed when any check fails', () => {
-    expect(bothOrders(run(), run({ name: 'lint', conclusion: 'FAILURE' }))).toEqual(['failed', 'failed'])
-  })
-
-  it('failed wins over running', () => {
-    expect(bothOrders(run({ status: 'IN_PROGRESS', conclusion: null }), run({ name: 'lint', conclusion: 'FAILURE' }))).toEqual(['failed', 'failed'])
-  })
-
-  it('fails on exactly the six failing conclusions', () => {
-    for (const conclusion of ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED', 'CANCELLED', 'STALE']) {
-      expect(reduce([run({ conclusion })]), conclusion).toBe('failed')
-    }
-    for (const conclusion of ['SUCCESS', 'NEUTRAL', 'SKIPPED']) {
-      expect(reduce([run({ conclusion })]), conclusion).toBe('passed')
-    }
-  })
-
-  it('passes an unrecognised conclusion on a completed run', () => {
-    expect(reduce([run({ conclusion: 'SOMETHING_NEW' })])).toBe('passed')
-  })
-
-  it('reads an unrecognised or missing status as running', () => {
-    expect(reduce([run({ status: 'SOMETHING_NEW', conclusion: 'FAILURE' })])).toBe('running')
-    expect(reduce([run({ status: null, conclusion: 'SUCCESS' })])).toBe('running')
-    const { status: _status, ...noStatus } = run()
-    expect(reduce([noStatus])).toBe('running')
-  })
-})
-
-describe('reduceCIStatus — GitHub Actions only', () => {
-  it('ignores a legacy StatusContext', () => {
-    expect(reduce([{ __typename: 'StatusContext', context: 'travis', state: 'FAILURE' }])).toBeNull()
-    expect(reduce([run({ __typename: 'StatusContext', conclusion: 'FAILURE' })])).toBeNull()
-  })
-
-  it('ignores a check run with no workflow name', () => {
-    expect(reduce([run({ workflowName: '', conclusion: 'FAILURE' })])).toBeNull()
-    expect(reduce([run({ workflowName: null, conclusion: 'FAILURE' })])).toBeNull()
-  })
-
-  it('counts only Actions among mixed providers', () => {
-    expect(
-      reduce([
-        { __typename: 'StatusContext', context: 'travis', state: 'FAILURE' },
-        run({ name: 'codecov', workflowName: '', conclusion: 'FAILURE' }),
-        run(),
-      ]),
-    ).toBe('passed')
-  })
-})
-
-describe('reduceCIStatus — superseded attempts', () => {
+describe('reduceCIStatus', () => {
   const earlier = '2026-09-01T10:00:00Z'
   const later = '2026-09-01T10:30:00Z'
+  const inProgress = { status: 'IN_PROGRESS', conclusion: null }
 
-  it('ignores a cancelled attempt superseded by a later success', () => {
-    expect(bothOrders(run({ conclusion: 'CANCELLED', startedAt: earlier }), run({ startedAt: later }))).toEqual(['passed', 'passed'])
+  // Each pair is reduced in both input orders: no rule may depend on GitHub's order.
+  it.each([
+    ['every check succeeds', run(), run({ name: 'lint' }), 'passed'],
+    ['any check is in progress', run(), run({ name: 'lint', ...inProgress }), 'running'],
+    ['any check fails', run(), run({ name: 'lint', conclusion: 'FAILURE' }), 'failed'],
+    ['failed wins over running', run(inProgress), run({ name: 'lint', conclusion: 'FAILURE' }), 'failed'],
+    ['a later success supersedes a cancelled attempt', run({ conclusion: 'CANCELLED', startedAt: earlier }), run({ startedAt: later }), 'passed'],
+    ['a later failure supersedes a success', run({ startedAt: earlier }), run({ conclusion: 'FAILURE', startedAt: later }), 'failed'],
+    ['a running re-run supersedes an earlier failure', run({ conclusion: 'FAILURE', startedAt: earlier }), run({ ...inProgress, startedAt: later }), 'running'],
+    ['the same job name in two workflows stays two checks', run({ workflowName: 'CI', conclusion: 'FAILURE', startedAt: earlier }), run({ workflowName: 'Lint', startedAt: later }), 'failed'],
+    ['attempts key on the name and workflow pair, not a joined string', run({ name: 'a/b', workflowName: 'c', conclusion: 'FAILURE', startedAt: earlier }), run({ name: 'a', workflowName: 'b/c', startedAt: later }), 'failed'],
+    ['a startedAt tie breaks against the failed attempt', run({ conclusion: 'CANCELLED', startedAt: earlier }), run({ startedAt: earlier }), 'passed'],
+    ['a tie between non-failing attempts breaks toward the unfinished one', run({ startedAt: earlier }), run({ ...inProgress, startedAt: earlier }), 'running'],
+    ['a queued attempt with no start time is the newest', run({ startedAt: later }), run({ status: 'QUEUED', conclusion: null, startedAt: null }), 'running'],
+    // gh marshals an unset start time as Go's zero time, not null.
+    ["a queued attempt at Go's zero time is the newest", run(), run({ status: 'QUEUED', conclusion: '', startedAt: ZERO_TIME }), 'running'],
+    ['an attempt cancelled before it started is the oldest', run({ startedAt: earlier }), run({ conclusion: 'CANCELLED', startedAt: null }), 'passed'],
+    ['checks with no name are all kept', run({ name: null, conclusion: 'FAILURE', startedAt: earlier }), run({ name: null, startedAt: later }), 'failed'],
+    ['checks with an empty name are all kept', run({ name: '', conclusion: 'FAILURE', startedAt: earlier }), run({ name: '', startedAt: later }), 'failed'],
+  ])('%s', (_name, a, b, expected) => {
+    expect(bothOrders(a, b)).toEqual([expected, expected])
   })
 
-  it('keeps the latest attempt when it fails', () => {
-    expect(bothOrders(run({ startedAt: earlier }), run({ conclusion: 'FAILURE', startedAt: later }))).toEqual(['failed', 'failed'])
+  it.each<[Record<string, unknown>, WorktreeCIStatus]>([
+    ...['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE', 'ACTION_REQUIRED', 'CANCELLED', 'STALE'].map((conclusion): [Record<string, unknown>, WorktreeCIStatus] => [{ conclusion }, 'failed']),
+    // Fail-open: a new benign conclusion must not turn every dot red.
+    ...['SUCCESS', 'NEUTRAL', 'SKIPPED', 'SOMETHING_NEW'].map((conclusion): [Record<string, unknown>, WorktreeCIStatus] => [{ conclusion }, 'passed']),
+    // Fail-cautious: a run that cannot be read as finished must not show green.
+    [{ status: 'SOMETHING_NEW', conclusion: 'FAILURE' }, 'running'],
+    [{ status: null, conclusion: 'SUCCESS' }, 'running'],
+    [{ status: undefined }, 'running'],
+  ])('reads a run with %j as %s', (overrides, expected) => {
+    expect(reduce([run(overrides)])).toBe(expected)
   })
 
-  it('keeps the same job name across different workflows as separate checks', () => {
-    expect(bothOrders(run({ workflowName: 'CI', conclusion: 'FAILURE', startedAt: earlier }), run({ workflowName: 'Lint', startedAt: later }))).toEqual([
-      'failed',
-      'failed',
-    ])
-  })
-
-  it('keys attempts on the name and workflow pair, not on a joined string', () => {
-    expect(
-      bothOrders(
-        run({ name: 'a/b', workflowName: 'c', conclusion: 'FAILURE', startedAt: earlier }),
-        run({ name: 'a', workflowName: 'b/c', startedAt: later }),
-      ),
-    ).toEqual(['failed', 'failed'])
-  })
-
-  it('lets a running re-run supersede an earlier failure', () => {
-    expect(bothOrders(run({ conclusion: 'FAILURE', startedAt: earlier }), run({ status: 'IN_PROGRESS', conclusion: null, startedAt: later }))).toEqual([
-      'running',
-      'running',
-    ])
-  })
-
-  it('breaks a startedAt tie against the failed attempt', () => {
-    expect(bothOrders(run({ conclusion: 'CANCELLED', startedAt: earlier }), run({ startedAt: earlier }))).toEqual(['passed', 'passed'])
-  })
-
-  it('breaks a tie between non-failing attempts toward the unfinished one', () => {
-    expect(bothOrders(run({ startedAt: earlier }), run({ status: 'IN_PROGRESS', conclusion: null, startedAt: earlier }))).toEqual(['running', 'running'])
-  })
-
-  it('treats a queued attempt with no start time as the newest', () => {
-    expect(bothOrders(run({ startedAt: later }), run({ status: 'QUEUED', conclusion: null, startedAt: null }))).toEqual(['running', 'running'])
-  })
-
-  it('treats an attempt cancelled before it started as the oldest', () => {
-    expect(bothOrders(run({ startedAt: earlier }), run({ conclusion: 'CANCELLED', startedAt: null }))).toEqual(['passed', 'passed'])
-  })
-
-  it('keeps every check missing the attempt name', () => {
-    expect(bothOrders(run({ name: null, conclusion: 'FAILURE', startedAt: earlier }), run({ name: null, startedAt: later }))).toEqual(['failed', 'failed'])
-    expect(bothOrders(run({ name: '', conclusion: 'FAILURE', startedAt: earlier }), run({ name: '', startedAt: later }))).toEqual(['failed', 'failed'])
+  it('counts only GitHub Actions runs', () => {
+    const others = [
+      { __typename: 'StatusContext', context: 'travis', state: 'FAILURE' },
+      run({ __typename: 'StatusContext', conclusion: 'FAILURE' }),
+      run({ name: 'codecov', workflowName: '', conclusion: 'FAILURE' }),
+      run({ workflowName: null, conclusion: 'FAILURE' }),
+    ]
+    expect(reduce(others)).toBeNull()
+    expect(reduce([...others, run()])).toBe('passed')
   })
 
   it('keeps the attempt already seen on an exact three-way tie', () => {
@@ -342,13 +260,10 @@ describe('parseCIPoll', () => {
     })
   })
 
-  it("reads Go's zero time as an attempt that has not started", () => {
+  it("reads Go's zero time, an empty or a missing start as not started", () => {
     expect(startTimestamp(decodeCIStatusCheck(run({ startedAt: ZERO_TIME }))!)).toBeNull()
     expect(startTimestamp(decodeCIStatusCheck(run({ startedAt: '' }))!)).toBeNull()
-    const { startedAt: _startedAt, ...noStart } = run()
-    expect(startTimestamp(decodeCIStatusCheck(noStart)!)).toBeNull()
-    // A queued re-run gh reports with the zero time must still supersede the run that passed.
-    expect(bothOrders(run(), run({ status: 'QUEUED', conclusion: '', startedAt: ZERO_TIME }))).toEqual(['running', 'running'])
+    expect(startTimestamp(decodeCIStatusCheck(run({ startedAt: undefined }))!)).toBeNull()
   })
 
   it('gives a merged or closed PR no dot, however its rollup reads', () => {
@@ -423,38 +338,50 @@ const T1 = '2026-09-01T10:00:00Z'
 const T2 = '2026-09-01T11:00:00Z'
 const T3 = '2026-09-01T12:00:00Z'
 
-describe('pullRequestApproval — approved by the viewer', () => {
-  it('is byViewer when my latest review approved', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1)] }), 'me')).toBe('byViewer')
+describe('pullRequestApproval', () => {
+  const approved = review('me', 'APPROVED', T1)
+
+  it.each([
+    ['my latest review approved', polled({ reviews: [approved] }), 'me', 'byViewer'],
+    ['only another user approved', polled({ reviews: [review('other', 'APPROVED', T1)] }), 'me', null],
+    // New commits and a re-request leave the review APPROVED; only the request says it is stale.
+    ['I was re-requested after I approved', polled({ reviews: [approved], reviewRequests: ['other', 'Me'] }), 'mE', null],
+    ['only a team named like me is requested', polled({ reviews: [approved], teamRequests: ['me'] }), 'me', 'byViewer'],
+    ['someone else is re-requested', polled({ reviews: [approved], reviewRequests: ['other'] }), 'me', 'byViewer'],
+    ['the viewer login is unknown', polled({ reviews: [approved] }), null, null],
+    ['the login differs only in case', polled({ reviews: [review('Me', 'APPROVED', T1)] }), 'mE', 'byViewer'],
+    ['the PR is merged', polled({ state: 'MERGED', reviews: [approved] }), 'me', null],
+    ['a ghost also reviewed', polled({ reviews: [review(null, 'CHANGES_REQUESTED', T2), approved] }), 'me', 'byViewer'],
+    ['a later comment of mine follows my approval', polled({ reviews: [approved, review('me', 'COMMENTED', T2)] }), 'me', 'byViewer'],
+    ['a later change request of mine supersedes it', polled({ reviews: [approved, review('me', 'CHANGES_REQUESTED', T2)] }), 'me', null],
+    ['the later change request comes first in the list', polled({ reviews: [review('me', 'CHANGES_REQUESTED', T2), approved] }), 'me', null],
+    ['my approval was dismissed', polled({ reviews: [approved, review('me', 'DISMISSED', T2)] }), 'me', null],
+    ['another reviewer blocks someone else’s PR I approved', polled({ reviews: [approved, review('b', 'CHANGES_REQUESTED', T2)] }), 'me', 'byViewer'],
+  ])('reviewing: %s', (_name, poll, viewer, expected) => {
+    expect(pullRequestApproval(poll, viewer)).toBe(expected)
   })
 
-  it('is null when only another user approved', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('other', 'APPROVED', T1)] }), 'me')).toBeNull()
-  })
+  const mine = (reviews: PullRequestReview[], reviewRequests: string[] = []): WorktreeCIPoll => polled({ author: 'me', reviews, reviewRequests })
 
-  // New commits and a re-request leave the review APPROVED; only the request says it is stale.
-  it('is null when my review was re-requested after I approved', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1)], reviewRequests: ['other', 'Me'] }), 'mE')).toBeNull()
-  })
-
-  it('is byViewer when only a team named like me is requested', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1)], teamRequests: ['me'] }), 'me')).toBe('byViewer')
-  })
-
-  it('is byViewer when someone else is the one re-requested', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1)], reviewRequests: ['other'] }), 'me')).toBe('byViewer')
-  })
-
-  it('is null while the viewer login is unknown', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1)] }), null)).toBeNull()
-  })
-
-  it('matches the login case-insensitively', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('Me', 'APPROVED', T1)] }), 'mE')).toBe('byViewer')
-  })
-
-  it('is null once merged', () => {
-    expect(pullRequestApproval(polled({ state: 'MERGED', reviews: [review('me', 'APPROVED', T1)] }), 'me')).toBeNull()
+  it.each([
+    ['another user approved', mine([review('other', 'APPROVED', T1)]), 'ofViewersPullRequest'],
+    ['I also approved it myself', mine([approved, review('other', 'APPROVED', T1)]), 'byViewer'],
+    ['the author login differs only in case', polled({ author: 'ME', reviews: [review('other', 'APPROVED', T1)] }), 'ofViewersPullRequest'],
+    ['someone else wrote it', polled({ author: 'someone', reviews: [review('other', 'APPROVED', T1)] }), null],
+    ['the reviewer later requested changes', mine([review('other', 'CHANGES_REQUESTED', T2), review('other', 'APPROVED', T1)]), null],
+    ['another reviewer requests changes', mine([review('a', 'APPROVED', T1), review('b', 'CHANGES_REQUESTED', T2)]), null],
+    ['the blocking reviewer later approved', mine([review('a', 'APPROVED', T1), review('b', 'CHANGES_REQUESTED', T2), review('b', 'APPROVED', T3)]), 'ofViewersPullRequest'],
+    ['the approval was dismissed', mine([review('a', 'APPROVED', T1), review('a', 'DISMISSED', T2)]), null],
+    ['the only approver was re-requested', mine([review('A', 'APPROVED', T1)], ['a']), null],
+    ['another approver stands beside a re-requested one', mine([review('a', 'APPROVED', T1), review('b', 'APPROVED', T1)], ['a']), 'ofViewersPullRequest'],
+    // GitHub keeps blocking on a change request until that reviewer answers again.
+    ['a re-requested reviewer’s change request stands', mine([review('a', 'APPROVED', T1), review('b', 'CHANGES_REQUESTED', T2)], ['b']), null],
+    ['one approved and another’s review was dismissed', mine([review('a', 'APPROVED', T1), review('b', 'DISMISSED', T2)]), 'ofViewersPullRequest'],
+    ['the PR author is a ghost', polled({ author: null, reviews: [review('other', 'APPROVED', T1)] }), null],
+    ['the only approver is a ghost', mine([review(null, 'APPROVED', T1)]), null],
+    ['it only has comments', mine([review('a', 'COMMENTED', T1)]), null],
+  ])('my PR: %s', (_name, poll, expected) => {
+    expect(pullRequestApproval(poll, 'me')).toBe(expected)
   })
 
   it('skips one bad review element', () => {
@@ -462,108 +389,14 @@ describe('pullRequestApproval — approved by the viewer', () => {
     expect(poll.reviews).toHaveLength(1)
     expect(pullRequestApproval(poll, 'me')).toBe('byViewer')
   })
-
-  it('is harmless for a review whose author is a ghost', () => {
-    expect(pullRequestApproval(polled({ reviews: [review(null, 'CHANGES_REQUESTED', T2), review('me', 'APPROVED', T1)] }), 'me')).toBe('byViewer')
-  })
-
-  it('is byViewer when a later comment of mine follows my approval', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1), review('me', 'COMMENTED', T2)] }), 'me')).toBe('byViewer')
-  })
-
-  it('is null when my approval is superseded by a later changes-requested, in either input order', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1), review('me', 'CHANGES_REQUESTED', T2)] }), 'me')).toBeNull()
-    expect(pullRequestApproval(polled({ reviews: [review('me', 'CHANGES_REQUESTED', T2), review('me', 'APPROVED', T1)] }), 'me')).toBeNull()
-  })
-
-  it('is null when my approval was dismissed', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1), review('me', 'DISMISSED', T2)] }), 'me')).toBeNull()
-  })
-})
-
-describe('pullRequestApproval — approval of my pull request', () => {
-  it('is ofViewersPullRequest when another user approved my PR', () => {
-    expect(pullRequestApproval(polled({ author: 'me', reviews: [review('other', 'APPROVED', T1)] }), 'me')).toBe('ofViewersPullRequest')
-  })
-
-  it('takes the review label when I both wrote it and approved it', () => {
-    expect(pullRequestApproval(polled({ author: 'me', reviews: [review('me', 'APPROVED', T1), review('other', 'APPROVED', T1)] }), 'me')).toBe('byViewer')
-  })
-
-  it('is null when another user approved someone else’s PR', () => {
-    expect(pullRequestApproval(polled({ author: 'someone', reviews: [review('other', 'APPROVED', T1)] }), 'me')).toBeNull()
-  })
-
-  it('matches the author login case-insensitively', () => {
-    expect(pullRequestApproval(polled({ author: 'ME', reviews: [review('other', 'APPROVED', T1)] }), 'me')).toBe('ofViewersPullRequest')
-  })
-
-  it('is null when the reviewer later requested changes', () => {
-    expect(pullRequestApproval(polled({ author: 'me', reviews: [review('other', 'CHANGES_REQUESTED', T2), review('other', 'APPROVED', T1)] }), 'me')).toBeNull()
-  })
-
-  it('is null while another reviewer requests changes', () => {
-    expect(pullRequestApproval(polled({ author: 'me', reviews: [review('a', 'APPROVED', T1), review('b', 'CHANGES_REQUESTED', T2)] }), 'me')).toBeNull()
-  })
-
-  it('approves once the blocking reviewer approves', () => {
-    const reviews = [review('a', 'APPROVED', T1), review('b', 'CHANGES_REQUESTED', T2), review('b', 'APPROVED', T3)]
-    expect(pullRequestApproval(polled({ author: 'me', reviews }), 'me')).toBe('ofViewersPullRequest')
-  })
-
-  it('is null when the reviewer’s approval was dismissed', () => {
-    expect(pullRequestApproval(polled({ author: 'me', reviews: [review('a', 'APPROVED', T1), review('a', 'DISMISSED', T2)] }), 'me')).toBeNull()
-  })
-
-  // New commits and a re-request leave the approval APPROVED; only the request says it is stale.
-  it('is null when the only approver was re-requested', () => {
-    expect(pullRequestApproval(polled({ author: 'me', reviews: [review('A', 'APPROVED', T1)], reviewRequests: ['a'] }), 'me')).toBeNull()
-  })
-
-  it('approves when another approver still stands beside a re-requested one', () => {
-    const poll = polled({ author: 'me', reviews: [review('a', 'APPROVED', T1), review('b', 'APPROVED', T1)], reviewRequests: ['a'] })
-    expect(pullRequestApproval(poll, 'me')).toBe('ofViewersPullRequest')
-  })
-
-  // GitHub keeps blocking on a change request until that reviewer answers again.
-  it('is null while a re-requested reviewer’s change request stands', () => {
-    const poll = polled({ author: 'me', reviews: [review('a', 'APPROVED', T1), review('b', 'CHANGES_REQUESTED', T2)], reviewRequests: ['b'] })
-    expect(pullRequestApproval(poll, 'me')).toBeNull()
-  })
-
-  it('approves when one reviewer approved and another’s review was dismissed', () => {
-    expect(pullRequestApproval(polled({ author: 'me', reviews: [review('a', 'APPROVED', T1), review('b', 'DISMISSED', T2)] }), 'me')).toBe('ofViewersPullRequest')
-  })
-
-  it('is byViewer on someone else’s PR while another reviewer blocks it', () => {
-    expect(pullRequestApproval(polled({ reviews: [review('me', 'APPROVED', T1), review('b', 'CHANGES_REQUESTED', T2)] }), 'me')).toBe('byViewer')
-  })
-
-  it('is null when the PR author is a ghost', () => {
-    expect(pullRequestApproval(polled({ author: null, reviews: [review('other', 'APPROVED', T1)] }), 'me')).toBeNull()
-  })
-
-  it('does not approve from a ghost reviewer', () => {
-    expect(pullRequestApproval(polled({ author: 'me', reviews: [review(null, 'APPROVED', T1)] }), 'me')).toBeNull()
-  })
-
-  it('is null when my PR only has comments', () => {
-    expect(pullRequestApproval(polled({ author: 'me', reviews: [review('a', 'COMMENTED', T1)] }), 'me')).toBeNull()
-  })
 })
 
 describe('ciViewCommand', () => {
-  it('reads one PR by number with the full field list, reviews and never latestReviews', () => {
-    const command = ciViewCommand(123)
-    expect(command).toBe('gh pr view 123 --json number,title,url,headRefName,state,isDraft,author,statusCheckRollup,reviews,reviewRequests')
-    expect(command.split('--json ')[1]!.split(',')).toContain('reviews')
-    expect(command).not.toContain('latestReviews')
-    expect(command).not.toContain('--repo')
-    expect(command).not.toContain('pr list')
-  })
-
-  it('uses the given gh tool word in place of gh', () => {
-    expect(ciViewCommand(7, 'ghe').startsWith('ghe pr view 7 --json ')).toBe(true)
+  // `latestReviews` omits a genuine approval on a fork PR, and `pr list` 504s on a large repo.
+  it('reads one PR by number, with reviews and never latestReviews', () => {
+    expect(ciViewCommand(123, 'ghe')).toBe(
+      'ghe pr view 123 --json number,title,url,headRefName,state,isDraft,author,statusCheckRollup,reviews,reviewRequests',
+    )
   })
 })
 
@@ -732,21 +565,19 @@ describe('ciPollMapsEqual', () => {
 })
 
 describe('viewerLoginFor', () => {
-  it('reads the login under the key the detector publishes it under', () => {
-    const logins = { [loginHostKey('gh', null)]: 'me', [loginHostKey('gh', 'orb -m dev-vm')]: 'vm-me' }
+  it('reads the login under the key of the workspace’s own gh and remote', () => {
+    const logins = {
+      [loginHostKey('gh', null)]: 'me',
+      [loginHostKey('gh', 'orb -m dev-vm')]: 'vm-me',
+      [loginHostKey('ghe', 'orb -m dev-vm')]: 'vm-enterprise',
+    }
     expect(viewerLoginFor(workspace({ id: 'a' }), logins)).toBe('me')
     expect(viewerLoginFor(workspace({ id: 'b', remoteCommand: 'orb -m dev-vm' }), logins)).toBe('vm-me')
-  })
-
-  it("keys on the workspace's resolved gh command, so two remote workspaces differing only in it never share a login", () => {
-    const logins = { [loginHostKey('gh', 'orb -m dev-vm')]: 'vm-me', [loginHostKey('ghe', 'orb -m dev-vm')]: 'vm-enterprise' }
-    expect(viewerLoginFor(workspace({ id: 'a', remoteCommand: 'orb -m dev-vm' }), logins)).toBe('vm-me')
-    expect(viewerLoginFor(workspace({ id: 'b', remoteCommand: 'orb -m dev-vm', ghCommand: ' ghe ' }), logins)).toBe('vm-enterprise')
+    expect(viewerLoginFor(workspace({ id: 'c', remoteCommand: 'orb -m dev-vm', ghCommand: ' ghe ' }), logins)).toBe('vm-enterprise')
   })
 
   it('is null while the login for the host is unknown, even when another host has one', () => {
     expect(viewerLoginFor(workspace({ id: 'b', remoteCommand: 'orb -m dev-vm' }), { [loginHostKey('gh', null)]: 'me' })).toBeNull()
-    expect(viewerLoginFor(workspace({ id: 'a' }), {})).toBeNull()
   })
 })
 

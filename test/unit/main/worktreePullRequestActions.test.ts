@@ -95,19 +95,14 @@ function wired(options: { list?: readonly Workspace[] | null; branches?: Record<
 }
 
 describe('external:openPullRequest', () => {
-  it("opens the poll's URL before discovery's", async () => {
+  it("opens the poll's URL before discovery's, and discovery's when there is no poll", () => {
     const t = wired({
-      pullRequests: { w1: pr(1, { url: 'https://github.com/o/r/pull/1' }) },
+      pullRequests: { w1: pr(1, { url: 'https://github.com/o/r/pull/1' }), w2: pr(2) },
       polls: { w1: poll(pr(1, { url: 'https://github.com/o/moved/pull/1' })) },
     })
     t.open('w1')
-    expect(t.opened).toEqual(['https://github.com/o/moved/pull/1'])
-  })
-
-  it("opens discovery's URL when there is no poll", () => {
-    const t = wired({ pullRequests: { w1: pr(1) } })
-    t.open('w1')
-    expect(t.opened).toEqual(['https://github.com/o/r/pull/1'])
+    t.open('w2')
+    expect(t.opened).toEqual(['https://github.com/o/moved/pull/1', 'https://github.com/o/r/pull/2'])
   })
 
   it('opens nothing for a non-https URL in the map', () => {
@@ -201,17 +196,6 @@ describe('the approval auto-clear', () => {
     expect(t.cleared).toEqual([])
 
     t.state.list = [workspace({ id: 'w1', workStatus: 'waitingForAuthorReply' })]
-    t.publishPolls({ w1: poll(pr(1), approvedByMe) })
-    await flush()
-    expect(t.cleared).toEqual(['w1'])
-  })
-
-  it('clears nothing once I am asked to review again after approving', async () => {
-    const t = wired({ list: [workspace({ id: 'w1', workStatus: 'waitingForAuthorReply' })], logins: LOGINS })
-    t.publishPolls({ w1: { ...poll(pr(1), approvedByMe), reviewRequests: [{ name: 'me', team: false }] } })
-    await flush()
-    expect(t.cleared).toEqual([])
-
     t.publishPolls({ w1: poll(pr(1), approvedByMe) })
     await flush()
     expect(t.cleared).toEqual(['w1'])

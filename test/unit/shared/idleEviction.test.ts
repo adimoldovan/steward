@@ -1,58 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { decodeIdleEviction, DISABLED } from '../../../src/shared/idleEviction.ts'
 
-/** Ported from `IdleEvictionConfigTests.swift`, plus the shapes JSON allows and Swift's decoder threw on. */
 describe('decodeIdleEviction', () => {
-  it('decodes a full block', () => {
-    expect(decodeIdleEviction({ enabled: true, foregroundIdleMinutes: 45, outputQuietMinutes: 5 })).toEqual({
-      enabled: true,
-      foregroundIdleMinutes: 45,
-      outputQuietMinutes: 5,
-    })
-  })
-
-  it('fills a partial block with the defaults', () => {
-    expect(decodeIdleEviction({ enabled: true })).toEqual({ enabled: true, foregroundIdleMinutes: 30, outputQuietMinutes: 2 })
-  })
-
-  it('stays disabled when enabled is absent', () => {
-    expect(decodeIdleEviction({ foregroundIdleMinutes: 10 })).toEqual({
-      enabled: false,
-      foregroundIdleMinutes: 10,
-      outputQuietMinutes: 2,
-    })
-  })
-
-  it('falls back to the default for a negative threshold, and keeps enabled', () => {
-    expect(decodeIdleEviction({ enabled: true, foregroundIdleMinutes: -5, outputQuietMinutes: -1 })).toEqual({
-      enabled: true,
-      foregroundIdleMinutes: 30,
-      outputQuietMinutes: 2,
-    })
-  })
-
-  it('falls back to the default for a threshold that is not finite', () => {
+  it.each([
+    ['a full block', { enabled: true, foregroundIdleMinutes: 45, outputQuietMinutes: 5 }, [true, 45, 5]],
+    ['a partial block', { enabled: true }, [true, 30, 2]],
+    ['a block without enabled', { foregroundIdleMinutes: 10 }, [false, 10, 2]],
+    ['negative thresholds', { enabled: true, foregroundIdleMinutes: -5, outputQuietMinutes: -1 }, [true, 30, 2]],
     // `JSON.parse('1e999')` is `Infinity`, which passes `>= 0` and would never let a session go idle.
-    expect(
-      decodeIdleEviction({ enabled: true, foregroundIdleMinutes: Number.POSITIVE_INFINITY, outputQuietMinutes: 5 }),
-    ).toEqual({ enabled: true, foregroundIdleMinutes: 30, outputQuietMinutes: 5 })
+    ['an infinite threshold', { enabled: true, foregroundIdleMinutes: Number.POSITIVE_INFINITY, outputQuietMinutes: 5 }, [true, 30, 5]],
+    ['zero thresholds', { enabled: true, foregroundIdleMinutes: 0, outputQuietMinutes: 0 }, [true, 0, 0]],
+    ['fields of the wrong type', { enabled: 'yes', foregroundIdleMinutes: '10', outputQuietMinutes: Number.NaN }, [false, 30, 2]],
+  ] as const)('decodes %s', (_, raw, [enabled, foregroundIdleMinutes, outputQuietMinutes]) => {
+    expect(decodeIdleEviction(raw)).toEqual({ enabled, foregroundIdleMinutes, outputQuietMinutes })
   })
 
-  it('keeps zero thresholds', () => {
-    expect(decodeIdleEviction({ enabled: true, foregroundIdleMinutes: 0, outputQuietMinutes: 0 })).toEqual({
-      enabled: true,
-      foregroundIdleMinutes: 0,
-      outputQuietMinutes: 0,
-    })
-  })
-
-  it('reads an absent or non-object block as DISABLED', () => {
-    for (const raw of [undefined, null, true, 5, 'on', []]) expect(decodeIdleEviction(raw)).toEqual(DISABLED)
-  })
-
-  it('reads a field of the wrong type as its default', () => {
-    expect(
-      decodeIdleEviction({ enabled: 'yes', foregroundIdleMinutes: '10', outputQuietMinutes: Number.NaN }),
-    ).toEqual(DISABLED)
+  it.each([undefined, null, true, 5, 'on', []])('reads %j as DISABLED', (raw) => {
+    expect(decodeIdleEviction(raw)).toEqual(DISABLED)
   })
 })
