@@ -22,9 +22,8 @@ vi.mock('../../../src/main/git.ts', async (importOriginal) => {
 })
 
 /**
- * Real-temp-repository outcome tests, one per diff case, plus binary/identical/
- * too-large/dash-path. This layer proves the argv reads the right bytes. `gitDiffArgv.test.ts` pins
- * the exact argv only for a staged rename, a binary numstat, git failures and the size limits.
+ * Real-temp-repository outcome tests, one per diff case. `gitDiffArgv.test.ts` covers only what a
+ * real repository cannot produce on demand: git failures and the size limits.
  */
 
 let repo: string
@@ -134,28 +133,28 @@ describe('buildDiff — table rows', () => {
     })
   })
 
-  it('staged, renamed: HEAD:./<originalPath> vs index:./<path>, original path on the HEAD side', async () => {
-    git(['mv', 'tracked.txt', 'renamed.txt'])
-    await write('renamed.txt', 'baseline\nedited after rename\n')
-    git(['add', 'renamed.txt'])
+  it.each([
+    ['renamed', 'renamed.txt'],
+    ['copied', 'copy.txt'],
+  ] as const)('staged, %s: HEAD:./<originalPath> vs index:./<path>, original path on the HEAD side', async (kind, path) => {
+    if (kind === 'renamed') git(['mv', 'tracked.txt', path])
+    await write(path, 'baseline\nedited\n')
+    git(['add', path])
 
-    const result = await buildDiff(
-      fileStatus({ kind: 'renamed', path: 'renamed.txt', originalPath: 'tracked.txt' }),
-      'staged',
-      repo,
-    )
+    const result = await buildDiff(fileStatus({ kind, path, originalPath: 'tracked.txt' }), 'staged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
       original: { title: 'tracked.txt', text: 'baseline\n' },
-      modified: { title: 'index', text: 'baseline\nedited after rename\n' },
+      modified: { title: 'index', text: 'baseline\nedited\n' },
     })
   })
 
+  // The "-" path exercises the `--` guard before the pathspec.
   it('untracked: empty vs worktree', async () => {
-    await write('scratch.txt', 'draft\n')
+    await write('-scratch.txt', 'draft\n')
 
-    const result = await buildDiff(fileStatus({ kind: 'untracked', path: 'scratch.txt' }), 'unstaged', repo)
+    const result = await buildDiff(fileStatus({ kind: 'untracked', path: '-scratch.txt' }), 'unstaged', repo)
 
     expect(result).toEqual({
       kind: 'diff',
@@ -193,26 +192,6 @@ describe('buildDiff — conflicted', () => {
       kind: 'diff',
       original: { title: 'index', text: 'baseline\nours-change\n' },
       modified: { title: 'worktree', text: worktreeContent },
-    })
-  })
-})
-
-// A valid `GitFileStatus.kind` that `planFor` doesn't special-case.
-describe('buildDiff — copied', () => {
-  it('staged, copied: routes through the same originalPath-driven path as a rename', async () => {
-    await write('copy.txt', 'baseline\ncopied-edit\n')
-    git(['add', 'copy.txt'])
-
-    const result = await buildDiff(
-      fileStatus({ kind: 'copied', path: 'copy.txt', originalPath: 'tracked.txt' }),
-      'staged',
-      repo,
-    )
-
-    expect(result).toEqual({
-      kind: 'diff',
-      original: { title: 'tracked.txt', text: 'baseline\n' },
-      modified: { title: 'index', text: 'baseline\ncopied-edit\n' },
     })
   })
 })
@@ -259,18 +238,6 @@ describe('buildDiff — cross-cutting cases', () => {
 
     expect(result.kind).toBe('error')
     expect(result.kind === 'error' && result.message).toContain('Could not read diff')
-  })
-
-  it('a path beginning with "-" reads correctly (untracked, the "--" guard on the pathspec form)', async () => {
-    await write('-dash.txt', 'dashed\n')
-
-    const result = await buildDiff(fileStatus({ kind: 'untracked', path: '-dash.txt' }), 'unstaged', repo)
-
-    expect(result).toEqual({
-      kind: 'diff',
-      original: { title: 'HEAD', text: '' },
-      modified: { title: 'worktree', text: 'dashed\n' },
-    })
   })
 
   // Every `planFor` branch that already knows a side has nothing skips the git call, so this needs a
@@ -341,23 +308,24 @@ describe('buildCommitDiff', () => {
     })
   })
 
-  it('added: left is empty', async () => {
+  // Reading the missing side would still read as empty, but as a failed run in the Activity log.
+  it('root commit, added and deleted files: the missing side is empty and never read', async () => {
     await write('a.txt', 'one\n')
-    await commitAll('first')
+    const root = await commitAll('root')
     await write('b.txt', 'new\n')
-    const sha = await commitAll('add')
-    const result = await buildCommitDiff(sha, 'b.txt', repo)
-    expect(result).toMatchObject({ kind: 'diff', original: { text: '' }, modified: { text: 'new\n' } })
-  })
-
-  it('deleted: right is empty', async () => {
-    await write('a.txt', 'one\n')
-    await write('b.txt', 'gone\n')
-    await commitAll('first')
+    const added = await commitAll('add')
     await rm(join(repo, 'b.txt'))
-    const sha = await commitAll('del')
-    const result = await buildCommitDiff(sha, 'b.txt', repo)
-    expect(result).toMatchObject({ kind: 'diff', original: { text: 'gone\n' }, modified: { text: '' } })
+    const deleted = await commitAll('del')
+    for (const [sha, file, original, modified] of [
+      [root, 'a.txt', '', 'one\n'],
+      [added, 'b.txt', '', 'new\n'],
+      [deleted, 'b.txt', 'new\n', ''],
+    ] as const) {
+      runs.length = 0
+      expect(await buildCommitDiff(sha, file, repo)).toMatchObject({ kind: 'diff', original: { text: original }, modified: { text: modified } })
+      expect(runs.length).toBeGreaterThan(0)
+      expect(runs.filter((r) => r.status !== 0)).toEqual([])
+    }
   })
 
   it('rename: left text comes from the old path', async () => {
@@ -371,12 +339,6 @@ describe('buildCommitDiff', () => {
       original: { title: `${sha.slice(0, 7)}^`, text: 'a\nb\nc\nd\n' },
       modified: { title: sha.slice(0, 7), text: 'a\nb\nc\nd\ne\n' },
     })
-  })
-
-  it('root commit: left is empty', async () => {
-    await write('a.txt', 'one\n')
-    const sha = await commitAll('root')
-    expect(await buildCommitDiff(sha, 'a.txt', repo)).toMatchObject({ kind: 'diff', original: { text: '' }, modified: { text: 'one\n' } })
   })
 
   it('merge commit: left is the first parent', async () => {
@@ -406,21 +368,6 @@ describe('buildCommitDiff', () => {
     await write('a.txt', 'one\n')
     const sha = await commitAll('first')
     expect(await buildCommitDiff(sha, 'nope.txt', repo)).toEqual({ kind: 'empty' })
-  })
-
-  it('added, deleted and root-commit files run no failing git command', async () => {
-    await write('a.txt', 'one\n')
-    const root = await commitAll('root')
-    await write('b.txt', 'new\n')
-    const added = await commitAll('add')
-    await rm(join(repo, 'b.txt'))
-    const deleted = await commitAll('del')
-    for (const [sha, file] of [[root, 'a.txt'], [added, 'b.txt'], [deleted, 'b.txt']] as const) {
-      runs.length = 0
-      expect((await buildCommitDiff(sha, file, repo)).kind).toBe('diff')
-      expect(runs.length).toBeGreaterThan(0)
-      expect(runs.filter((r) => r.status !== 0)).toEqual([])
-    }
   })
 
   it('a non-hash commit is an error', async () => {

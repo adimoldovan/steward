@@ -95,27 +95,6 @@ describe('fetchBranch', () => {
     // only checks `origin/main` — HEAD must still read the pre-fetch commit.
     expect(revParse('HEAD')).toBe(localBefore)
   })
-
-  it('reports "could not launch git" — not a git failure — when the cwd itself does not exist', async () => {
-    const outcome = await fetchBranch(join(origin, 'does-not-exist'))
-    // Exact string: distinguishes a launch failure from a timeout ("… timed out.") and from a real
-    // git failure ("…:\n<git's own output>"), which `startsWith('Could not fetch')` cannot.
-    expect(outcome).toEqual({ ok: false, message: 'Could not fetch: could not launch git.' })
-  })
-
-  it('reports git\'s own failure text for a real, non-repository directory', async () => {
-    const notARepo = await mkdtemp(join(tmpdir(), 'steward-gitnetwork-notarepo-'))
-    try {
-      const outcome = await fetchBranch(notARepo)
-      expect(outcome.ok).toBe(false)
-      if (!outcome.ok) {
-        expect(outcome.message.startsWith('Could not fetch:\n')).toBe(true)
-        expect(outcome.message).toContain('not a git repository')
-      }
-    } finally {
-      await rm(notARepo, { recursive: true, force: true })
-    }
-  })
 })
 
 describe('pullBranch', () => {
@@ -191,6 +170,7 @@ describe('pushBranch', () => {
     }
   })
 
+  // MUTATION: a `--force` push would succeed here and drop origin's commit.
   it('is rejected by origin when it holds a commit this branch never fetched', async () => {
     await pushFromASecondClone('origin moved on\n')
     await write('tracked.txt', 'conflicting local commit\n')

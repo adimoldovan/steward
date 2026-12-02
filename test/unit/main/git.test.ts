@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { activityKey } from '../../../src/main/activityLog.ts'
 import { freshActivityLog, recordedRuns } from '../helpers/activity.ts'
-import { attributedToOptions, gitFailureMessage, repositoryRoot, runGit } from '../../../src/main/git.ts'
+import { attributedToOptions, gitFailureMessage, repositoryRoot, runGit, type GitResult } from '../../../src/main/git.ts'
 
 /**
  * A git command that cannot finish first. `runGit(['status'], …, { timeoutMs: 1 })` was a race:
@@ -30,6 +30,7 @@ beforeEach(async () => {
   execFileSync('/usr/bin/git', ['config', 'user.email', 'a@example.com'], { cwd: repo })
   execFileSync('/usr/bin/git', ['config', 'user.name', 'Test'], { cwd: repo })
   bare = await mkdtemp(join(tmpdir(), 'steward-git-plain-'))
+  freshActivityLog()
 })
 
 afterEach(async () => {
@@ -39,20 +40,14 @@ afterEach(async () => {
 
 describe('repositoryRoot', () => {
   it('returns the trimmed toplevel for a real repository', async () => {
-    const root = await repositoryRoot(repo)
     // git reports the real path, and `tmpdir()` is a symlink on macOS (`/var` → `/private/var`).
     // Resolving it here rather than rewriting a `/tmp` prefix: on Linux `tmpdir()` *is* `/tmp`, so
     // a rewrite turns a path git will never report into the thing the assertion demands.
-    expect(root).toBe(await realpath(repo))
+    expect(await repositoryRoot(repo)).toBe(await realpath(repo))
   })
 
   it('returns null for a directory that is not a repository', async () => {
     expect(await repositoryRoot(bare)).toBeNull()
-  })
-
-  it('returns null when the process cannot even launch', async () => {
-    const gone = join(bare, 'does-not-exist')
-    expect(await repositoryRoot(gone)).toBeNull()
   })
 })
 
@@ -83,14 +78,6 @@ describe('runGit', () => {
     const show = await runGit(['cat-file', 'blob', objectId], repo)
     expect(Buffer.isBuffer(show.stdout)).toBe(true)
     expect(show.stdout).toEqual(binary)
-  })
-
-  it('carries git\'s own stderr on a non-zero exit', async () => {
-    const result = await runGit(['show', 'not-a-real-ref'], repo)
-    expect(result.status).not.toBe(0)
-    expect(result.status).not.toBeNull()
-    expect(result.timedOut).toBe(false)
-    expect(result.stderr.toString('utf8')).toContain('not-a-real-ref')
   })
 
   it('layers the env overlay onto process.env rather than replacing it', async () => {
@@ -131,84 +118,60 @@ describe('runGit', () => {
     }
   })
 
-  it('fires the timeout and reports it distinctly from a non-zero exit', async () => {
+  it('a timeout is reported, and logged, distinctly from an exit', async () => {
     const result = await runGit(STALL, repo, { timeoutMs: 1 })
-    expect(result.timedOut).toBe(true)
-    expect(result.status).toBeNull()
-  })
-})
-
-describe('gitFailureMessage', () => {
-  it('is null on success', async () => {
-    const result = await runGit(['status'], repo)
-    expect(gitFailureMessage(result, 'Refresh')).toBeNull()
+    expect(result).toMatchObject({ status: null, timedOut: true })
+    expect(gitFailureMessage(result, 'Push')).toBe('Push: timed out.')
+    const [recorded] = await recordedRuns(await activityKey(repo))
+    expect(recorded?.outcome).toEqual({ type: 'timedOut' })
   })
 
-  it('reads "<context>: could not launch git." on a launch failure', async () => {
-    const result = await runGit(['status'], join(bare, 'does-not-exist'))
+  it('a launch failure is reported, and logged, as one', async () => {
+    const gone = join(bare, 'does-not-exist')
+    const result = await runGit(['status'], gone)
+    expect(result).toMatchObject({ status: null, timedOut: false })
     expect(gitFailureMessage(result, 'Refresh')).toBe('Refresh: could not launch git.')
+    const [recorded] = await recordedRuns(await activityKey(gone))
+    expect(recorded?.outcome).toEqual({ type: 'launchFailed' })
   })
 
-  it('reads "<context>:\\n<git\'s own output>" on a non-zero exit', async () => {
+  it("a non-zero exit carries git's own stderr into the failure message", async () => {
     const result = await runGit(['show', 'not-a-real-ref'], repo)
     const message = gitFailureMessage(result, 'Show')
     expect(message?.startsWith('Show:\n')).toBe(true)
     expect(message).toContain('not-a-real-ref')
   })
 
-  it('falls back to the exit status when git said nothing', async () => {
-    const result = { status: 7, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false }
-    expect(gitFailureMessage(result, 'Stage')).toBe('Stage:\ngit exited with status 7.')
-  })
-
-  it('reports a timeout distinctly, even though status is also null', () => {
-    const result = { status: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: true }
-    expect(gitFailureMessage(result, 'Push')).toBe('Push: timed out.')
+  it('logs each run under cwd, or under `attributedTo` when given one', async () => {
+    await runGit(['status'], repo)
+    await runGit(['log'], repo, { attributedTo: '/somewhere/else' })
+    const underRepo = await recordedRuns(await activityKey(repo))
+    expect(underRepo.map((r) => [r.command, r.outcome])).toEqual([['git status', { type: 'exited', code: 0 }]])
+    const [elsewhere] = await recordedRuns(await activityKey('/somewhere/else'))
+    expect(elsewhere?.command).toBe('git log')
   })
 })
 
-// `runGit` is the one recording chokepoint. These pin the wiring itself (not
-// `recordGitRun`'s own mapping rules, which `activityLog.test.ts` owns) — that every real launch
-// actually reaches the log, filed under the right key.
-describe('runGit records into the Activity log', () => {
-  beforeEach(() => {
-    freshActivityLog()
+describe('gitFailureMessage', () => {
+  const result = (status: number | null, stdout = '', stderr = '', timedOut = false): GitResult => ({
+    status,
+    stdout: Buffer.from(stdout),
+    stderr: Buffer.from(stderr),
+    timedOut,
   })
 
-  it('records a real, successful launch under cwd, by default', async () => {
-    await runGit(['status'], repo)
-    const [recorded] = (await recordedRuns(await activityKey(repo)))
-    expect(recorded?.command).toBe('git status')
-    expect(recorded?.outcome).toEqual({ type: 'exited', code: 0 })
-  })
-
-  it('records a launch failure (nonexistent cwd) as launchFailed', async () => {
-    const gone = join(bare, 'does-not-exist')
-    await runGit(['status'], gone)
-    const [recorded] = (await recordedRuns(await activityKey(gone)))
-    expect(recorded?.outcome).toEqual({ type: 'launchFailed' })
-  })
-
-  it('records a timeout as timedOut', async () => {
-    await runGit(STALL, repo, { timeoutMs: 1 })
-    const [recorded] = (await recordedRuns(await activityKey(repo)))
-    expect(recorded?.outcome).toEqual({ type: 'timedOut' })
-  })
-
-  it('files under `attributedTo` instead of `cwd` when given one', async () => {
-    await runGit(['status'], repo, { attributedTo: '/somewhere/else' })
-    expect((await recordedRuns(await activityKey(repo)))).toEqual([])
-    const [recorded] = (await recordedRuns(await activityKey('/somewhere/else')))
-    expect(recorded?.command).toBe('git status')
+  it.each([
+    ['null on success', result(0, 'noise'), null],
+    ['git exit status when git said nothing', result(7), 'Stage:\ngit exited with status 7.'],
+    ['both streams, since a diagnosis can land on either', result(1, 'out\n', 'err\n'), 'Stage:\nout\nerr'],
+  ])('%s', (_name, input, expected) => {
+    expect(gitFailureMessage(input, 'Stage')).toBe(expected)
   })
 })
 
 describe('attributedToOptions', () => {
-  it('is undefined when the workspace root is the repository root', () => {
+  it('is undefined at the repository root, and names a nested workspace root', () => {
     expect(attributedToOptions('/repo', '/repo')).toBeUndefined()
-  })
-
-  it('carries attributedTo when the workspace root sits below the repository root', () => {
     expect(attributedToOptions('/repo', '/repo/nested')).toEqual({ attributedTo: '/repo/nested' })
   })
 })

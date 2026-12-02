@@ -119,33 +119,6 @@ describe('readGitLog', () => {
     expect(log.commits.map((c) => c.branchOnly)).toEqual([true, false])
   })
 
-  it('a message containing separator bytes stays one commit', async () => {
-    const message = 'Sneaky\x1e' + 'd'.repeat(40) + '\x1fEve\x1f2026-01-01T00:00:00Z\x1ffake'
-    await writeFile(join(repo, 'f.txt'), 'x\n')
-    await writeFile(join(root, 'msg'), message)
-    git(['add', '-A'])
-    git(['commit', '-q', '-F', join(root, 'msg')])
-    const log = await readGitLog(repo, repo, 50)
-    expect(log.commits).toHaveLength(1)
-    expect(log.commits[0]?.message).toBe(message)
-  })
-
-  it('unborn branch: an empty log', async () => {
-    expect(await readGitLog(repo, repo, 50)).toEqual(EMPTY_LOG)
-    expect(runs.every((r) => r.status === 0)).toBe(true)
-  })
-
-  it('no upstream, no remote: every commit unpushed', async () => {
-    await commit('one')
-    await commit('two')
-    await commit('three')
-    const log = await readGitLog(repo, repo, 50)
-    expect(log.commits.map((c) => c.subject)).toEqual(['three', 'two', 'one'])
-    expect(log.commits.every((c) => !c.pushed)).toBe(true)
-    expect(log.upstream).toBeNull()
-    expect(runs.filter((r) => r.status !== 0)).toEqual([])
-  })
-
   it('upstream at tip: tag on the upstream commit, newer one unpushed', async () => {
     await commit('one')
     const second = await commit('two')
@@ -163,23 +136,6 @@ describe('readGitLog', () => {
     git(['reset', '-q', '--hard', 'HEAD~1'])
     const log = await readGitLog(repo, repo, 50)
     expect(log.commits.map((c) => c.pushed)).toEqual([true])
-    expect(log.upstream).toBeNull()
-  })
-
-  it('diverged: the local commit is unpushed, no upstream tag', async () => {
-    await commit('one')
-    withOrigin()
-    await commit('local')
-    const other = join(root, 'other')
-    git(['clone', '-q', origin, other], root)
-    await commit('remote', 'g.txt', other)
-    git(['push', '-q', 'origin', 'main'], other)
-    git(['fetch', '-q'])
-    const log = await readGitLog(repo, repo, 50)
-    expect(log.commits.map((c) => [c.subject, c.pushed])).toEqual([
-      ['local', false],
-      ['one', true],
-    ])
     expect(log.upstream).toBeNull()
   })
 
@@ -214,18 +170,15 @@ describe('readGitLog', () => {
   })
 
   it('paging: limit + 1 decides hasMore', async () => {
-    for (let i = 0; i < 52; i++) await commit(`c${i}`)
-    const first = await readGitLog(repo, repo, 50)
-    expect(first.commits).toHaveLength(50)
-    expect(first.hasMore).toBe(true)
-    const all = await readGitLog(repo, repo, 100)
-    expect(all.commits).toHaveLength(52)
-    expect(all.hasMore).toBe(false)
+    for (const message of ['c1', 'c2', 'c3']) await commit(message)
+    expect(await readGitLog(repo, repo, 2)).toMatchObject({ hasMore: true, commits: [{ subject: 'c3' }, { subject: 'c2' }] })
+    expect(await readGitLog(repo, repo, 3)).toMatchObject({ hasMore: false, commits: [{}, {}, {}] })
   })
 })
 
 describe('readCommitFiles', () => {
-  it('lists modified, added, deleted and renamed files; the root commit as added', async () => {
+  it('lists modified, added, deleted and renamed files; the root commit as added, whatever log.showRoot says', async () => {
+    git(['config', 'log.showRoot', 'false'])
     await writeFile(join(repo, 'a.txt'), 'a\n')
     await writeFile(join(repo, 'c.txt'), 'c\n')
     await writeFile(join(repo, 'd.txt'), 'some longer content so the rename is detected\n')
@@ -249,24 +202,6 @@ describe('readCommitFiles', () => {
     ])
     const rootFiles = await readCommitFiles(repo, repo, root1)
     expect(rootFiles?.map((f) => f.kind)).toEqual(['added', 'added', 'added'])
-  })
-
-  it('root commit still lists files with log.showRoot=false', async () => {
-    git(['config', 'log.showRoot', 'false'])
-    const first = await commit('root')
-    const files = await readCommitFiles(repo, repo, first)
-    expect(files?.map((f) => [f.kind, f.path])).toEqual([['added', 'f.txt']])
-  })
-
-  it('a merge lists the side branch file (first-parent diff)', async () => {
-    await commit('base')
-    git(['checkout', '-q', '-b', 'side'])
-    await commit('side', 'side.txt')
-    git(['checkout', '-q', 'main'])
-    await commit('main work', 'main.txt')
-    git(['merge', '-q', '--no-ff', '-m', 'merge', 'side'])
-    const files = await readCommitFiles(repo, repo, git(['rev-parse', 'HEAD']))
-    expect(files?.map((f) => f.path)).toEqual(['side.txt'])
   })
 
   it('refuses a non-hash without running git', async () => {

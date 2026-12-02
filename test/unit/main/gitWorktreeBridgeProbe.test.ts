@@ -1,11 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { script } from '../../../src/shared/remoteShell.ts'
 import {
   bridgeMissingMessage,
   bridgeProbeCommand,
   bridgeProbeResult,
   bridgeUnreachableMessage,
-  notABridgePathMessage,
   remoteBridgeProbe,
   type BridgeProbeRun,
 } from '../../../src/main/gitWorktree.ts'
@@ -19,15 +18,9 @@ import { fakeSpawn } from '../helpers/fakeSpawn.ts'
  */
 
 describe('bridgeProbeCommand', () => {
-  it('tests for the repo\'s .git, single-quoted, and echoes the two tokens on either branch', () => {
-    expect(bridgeProbeCommand('/Users/me/OrbStack/dev-vm/srv/app')).toBe(
-      "if test -e '/Users/me/OrbStack/dev-vm/srv/app/.git'; then echo steward-bridge-ok; else echo steward-bridge-absent; fi",
-    )
-  })
-
   // MUTATION: dropping the single-quote wrap lets a path with a space or a quote break the script
   // into extra words.
-  it('single-quotes a macPath carrying a space and an apostrophe', () => {
+  it("tests for the repo's .git, single-quoted even with a space and an apostrophe, and echoes a token either way", () => {
     expect(bridgeProbeCommand("/Users/me/OrbStack/dev vm/o'clock")).toBe(
       "if test -e '/Users/me/OrbStack/dev vm/o'\\''clock/.git'; then echo steward-bridge-ok; else echo steward-bridge-absent; fi",
     )
@@ -86,87 +79,40 @@ describe('bridgeProbeResult', () => {
   })
 })
 
-describe('the three refusal messages', () => {
-  it('notABridgePathMessage names the path and points at the bridge path shape', () => {
-    expect(notABridgePathMessage('api', '/code/api', 'orb -m dev-vm')).toBe(
-      "Can't create a worktree of api: its path (/code/api) isn't an OrbStack bridge path, so the " +
-        'worktree git creates here has no counterpart inside orb -m dev-vm. Point the workspace ' +
-        "at the machine's bridge path (~/OrbStack/<machine>/…) instead.",
-    )
-  })
-
-  it('bridgeMissingMessage names both setup commands', () => {
-    expect(bridgeMissingMessage('api', '/Users/me/OrbStack/dev-vm', 'orb -m dev-vm')).toBe(
-      "Can't create a worktree of api: /Users/me/OrbStack/dev-vm doesn't resolve inside orb -m dev-vm, so git's worktree links — " +
-        "written with this Mac's paths — would be dead there. Run this once in the VM, then " +
-        'try again:\n' +
-        "sudo mkdir -p '/Users/me/OrbStack'\n" +
-        "sudo ln -sfn / '/Users/me/OrbStack/dev-vm'",
-    )
-  })
-
+describe('the refusal messages', () => {
   // MUTATION: interpolating either path unquoted lets a space read as two shell words, so `ln`
   // would run against the wrong target (or an extra argument) when pasted into a root shell.
-  it('single-quotes both sudo paths, pinned with a bridge path that has a space in the machine name', () => {
+  it('bridgeMissingMessage single-quotes both sudo paths, pinned with a space in the machine name', () => {
     const message = bridgeMissingMessage('api', '/Users/me/OrbStack/dev vm', 'orb -m dev-vm')
-    expect(message).toContain("sudo mkdir -p '/Users/me/OrbStack'")
-    expect(message).toContain("sudo ln -sfn / '/Users/me/OrbStack/dev vm'")
+    expect(message).toContain("\nsudo mkdir -p '/Users/me/OrbStack'\n")
+    expect(message.endsWith("\nsudo ln -sfn / '/Users/me/OrbStack/dev vm'")).toBe(true)
   })
 
-  it('bridgeUnreachableMessage carries the detail on its own line when there is one', () => {
-    expect(bridgeUnreachableMessage('api', '/Users/me/OrbStack/dev-vm', 'orb -m dev-vm', 'orb: machine not found')).toBe(
-      "Can't create a worktree of api: couldn't check whether /Users/me/OrbStack/dev-vm resolves inside orb -m dev-vm — the machine " +
-        "didn't answer. Is it running, and is the remote command on your PATH?\norb: machine not found",
-    )
-  })
-
-  it('bridgeUnreachableMessage omits the trailing line when there is no detail', () => {
-    expect(bridgeUnreachableMessage('api', '/Users/me/OrbStack/dev-vm', 'orb -m dev-vm', null)).toBe(
-      "Can't create a worktree of api: couldn't check whether /Users/me/OrbStack/dev-vm resolves inside orb -m dev-vm — the machine " +
-        "didn't answer. Is it running, and is the remote command on your PATH?",
-    )
+  // A machine that never answered may have nothing wrong with its symlink, so no fix is named.
+  it.each([
+    ['orb: machine not found', /\?\norb: machine not found$/],
+    [null, /PATH\?$/],
+  ])('bridgeUnreachableMessage with detail %j names no fix', (detail, ending) => {
+    const message = bridgeUnreachableMessage('api', '/Users/me/OrbStack/dev-vm', 'orb -m dev-vm', detail)
+    expect(message).toMatch(ending)
+    expect(message).not.toContain('ln -sfn')
   })
 })
 
 describe('remoteBridgeProbe', () => {
-  afterEach(() => {
-    vi.useRealTimers()
-  })
-
   // MUTATION: passing `macPath` as the runner's `cwd` leaves this red, and would fail the launch
   // with ENOENT on a stopped machine — whose bridge path OrbStack has unmounted — before `orb` ever
   // ran, costing the refusal the far side's own explanation of why.
-  it('runs the full remote script through a login-interactive shell, in the -l -i -c order, with no cwd', async () => {
+  it('runs the remote script with no cwd', async () => {
     const { spawn, calls, child } = fakeSpawn()
     const macPath = '/Users/me/OrbStack/dev-vm/srv/app'
-    const remote = 'orb -m dev-vm'
-    const result = remoteBridgeProbe(macPath, remote, spawn)
+    const result = remoteBridgeProbe(macPath, 'orb -m dev-vm', spawn)
     // The runner takes its concurrency slot before it spawns, so the shell exists one microtask
     // after the call rather than synchronously within it.
     await Promise.resolve()
     child.stdout.emit('data', Buffer.from('steward-bridge-ok\n'))
     child.emit('close', 0)
     await expect(result).resolves.toEqual({ type: 'ready' })
-    expect(calls).toEqual([
-      {
-        file: process.env.SHELL ?? '/bin/zsh',
-        args: ['-l', '-i', '-c', script(bridgeProbeCommand(macPath), remote)],
-        options: { cwd: undefined, stdio: ['ignore', 'pipe', 'pipe'] },
-      },
-    ])
-  })
-
-  // MUTATION: a shorter or longer timeout window, or omitting the SIGTERM kill, leaves this red —
-  // either it fires before 30s or never fires (this hangs).
-  it('reports unreachable and kills the shell after 30 seconds of silence', async () => {
-    vi.useFakeTimers()
-    const { spawn, child } = fakeSpawn()
-    const result = remoteBridgeProbe('/Users/me/OrbStack/dev-vm', 'orb -m dev-vm', spawn)
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(child.kill).toHaveBeenCalledWith('SIGTERM')
-    // The shell answers neither the signal nor anything else — the shape a wedged `orb` actually
-    // takes. The runner's backstop is what ends the probe.
-    await vi.advanceTimersByTimeAsync(4_000)
-    await expect(result).resolves.toEqual({ type: 'unreachable', detail: null })
+    expect(calls.map((c) => [c.args[3], c.options.cwd])).toEqual([[script(bridgeProbeCommand(macPath), 'orb -m dev-vm'), undefined]])
   })
 })

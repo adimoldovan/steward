@@ -14,6 +14,7 @@ import {
   existingWorktrees,
   hasUncommittedChanges,
   parseWorktreeList,
+  pullRequestCheckoutFailure,
   readBranch,
   removeWorktree,
   renameBranch,
@@ -29,17 +30,7 @@ describe('parseWorktreeList', () => {
   const wtA = 'worktree /real/a\nHEAD bbbb\nbranch refs/heads/feature-a'
   const wtB = 'worktree /real/b\nHEAD cccc\nbranch refs/heads/feature-b'
 
-  it('drops the first record — the main worktree — regardless of the repo path it names', () => {
-    const output = [mainRecord, wtA, wtB].join('\n\n')
-    expect(parseWorktreeList(output, '/real/main-repo')).toEqual([
-      { path: '/real/a', branch: 'feature-a' },
-      { path: '/real/b', branch: 'feature-b' },
-    ])
-  })
-
-  // Isolates the positional drop from rule 4: a repo path that matches nothing in the output still
-  // has the first record dropped. Without this, the test above alone can't tell "dropFirst" apart
-  // from "rule 4 happened to also match the main record" — here only dropFirst can remove it.
+  // A repo path that matches nothing isolates the positional drop from rule 4.
   it('drops the first record by position alone, even when no record matches the repo path', () => {
     const output = [mainRecord, wtA, wtB].join('\n\n')
     expect(parseWorktreeList(output, '/no/such/path')).toEqual([
@@ -84,6 +75,27 @@ describe('parseWorktreeList', () => {
     const detached = 'worktree /real/detached\nHEAD ffff\ndetached'
     const output = [mainRecord, detached].join('\n\n')
     expect(parseWorktreeList(output, '/real/main-repo')).toEqual([{ path: '/real/detached', branch: null }])
+  })
+})
+
+describe('renameBranch guards', () => {
+  it.each([
+    ['an empty trimmed name', 'old-name', '   ', { ok: false, message: "The branch name can't be empty." }],
+    ['an unchanged name', 'same', 'same', { ok: true }],
+  ])('%s is answered without git', async (_name, oldName, newName, expected) => {
+    expect(await renameBranch(oldName, newName, '/no/such/repo')).toEqual(expected)
+  })
+})
+
+describe('pullRequestCheckoutFailure', () => {
+  it.each([
+    [{ status: 0, stderr: '', timedOut: false }, null],
+    [{ status: null, stderr: '', timedOut: true }, 'Could not check out PR #12: gh timed out.'],
+    [{ status: null, stderr: '', timedOut: false }, 'Could not check out PR #12: could not launch gh.'],
+    [{ status: 1, stderr: '\n  could not find pull request  \nmore\n', timedOut: false }, 'Could not check out PR #12:\ncould not find pull request'],
+    [{ status: 1, stderr: '', timedOut: false }, 'Could not check out PR #12:\ngh pr checkout exited with an error.'],
+  ])('%j', (run, expected) => {
+    expect(pullRequestCheckoutFailure(12, { ...run, stdout: '' })).toBe(expected)
   })
 })
 
@@ -191,23 +203,25 @@ describe(
     })
 
     /** Stands in for `gh pr checkout`: never runs a shell, only ends with `code`. */
-    function fakeGh(code: number, launched: string[] = []): Spawn {
-      return ((_file: string, args: readonly string[]) => {
-        launched.push(args[3] ?? '')
+    function fakeGh(code: number, launched: unknown[][] = []): Spawn {
+      return ((_file: string, args: readonly string[], options: { cwd?: unknown }) => {
+        launched.push([args[3], options.cwd])
         const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: () => true })
         setTimeout(() => child.emit('close', code), 0)
         return child
       }) as unknown as Spawn
     }
 
-    it('addPullRequestWorktree leaves a detached worktree when the checkout succeeds', async () => {
+    it('addPullRequestWorktree runs <gh> pr checkout in a detached worktree, leaving the main checkout alone', async () => {
       makeRepoWithCommit(repo)
       const path = worktreePath('pr-12')
       cleanupDirs.push(dirname(path))
+      const launched: unknown[][] = []
 
-      const outcome = await addPullRequestWorktree(12, path, repo, 'gh', null, { spawn: fakeGh(0) })
+      const outcome = await addPullRequestWorktree(12, path, repo, 'ghe', null, { spawn: fakeGh(0, launched) })
 
       expect(outcome).toEqual({ ok: true })
+      expect(launched).toEqual([['ghe pr checkout 12', path]])
       expect(git(['rev-parse', '--abbrev-ref', 'HEAD'], path).trim()).toBe('HEAD')
       expect(git(['rev-parse', '--abbrev-ref', 'HEAD']).trim()).toBe('main')
     })
@@ -216,7 +230,7 @@ describe(
       // Not a repository, so `git worktree add` fails after the container was made.
       const path = worktreePath('pr-12')
       cleanupDirs.push(dirname(path))
-      const launched: string[] = []
+      const launched: unknown[][] = []
 
       const outcome = await addPullRequestWorktree(12, path, repo, 'gh', null, { spawn: fakeGh(0, launched) })
 
@@ -251,21 +265,8 @@ describe(
       expect((await stat(path)).isDirectory()).toBe(true)
     })
 
-    it('removeWorktree with force removes a dirty worktree', async () => {
-      makeRepoWithCommit(repo)
-      const path = worktreePath('feature-a')
-      cleanupDirs.push(dirname(path))
-      await addWorktree('feature-a', path, repo)
-      await writeFile(join(path, 'untracked.txt'), 'dirty\n')
-
-      const outcome = await removeWorktree(path, repo, true)
-
-      expect(outcome).toEqual({ ok: true })
-      await expect(stat(path)).rejects.toThrow()
-    })
-
     // MUTATION: without the `.git` restore git refuses this one on every retry, and the purge
-    // leaves the row in the archive for good.
+    // leaves the row in the archive for good. The untracked file also needs `--force`.
     it('removeWorktree with force finishes a worktree a killed remove left without its .git file', async () => {
       makeRepoWithCommit(repo)
       const path = worktreePath('feature-a')
@@ -364,32 +365,20 @@ describe(
       expect(await hasUncommittedChanges(path)).toBe(true)
     })
 
-    /** A worktree whose tracked file has a stale stat cache, and the path of its index. */
-    async function worktreeWithStaleIndex(): Promise<{ path: string; index: string }> {
+    it('hasUncommittedChanges does not rewrite the worktree index, where a plain status does', async () => {
       makeRepoWithCommit(repo)
       const path = worktreePath('feature-a')
       cleanupDirs.push(dirname(path))
       await addWorktree('feature-a', path, repo)
       const past = new Date(Date.now() - 60_000)
       await utimes(join(path, 'tracked.txt'), past, past)
-      return { path, index: git(['rev-parse', '--path-format=absolute', '--git-path', 'index'], path).trim() }
-    }
-
-    it('hasUncommittedChanges does not rewrite the worktree index (--no-optional-locks)', async () => {
-      const { path, index } = await worktreeWithStaleIndex()
+      const index = git(['rev-parse', '--path-format=absolute', '--git-path', 'index'], path).trim()
       const before = (await stat(index)).mtimeMs
 
       await hasUncommittedChanges(path)
-
       expect((await stat(index)).mtimeMs).toBe(before)
-    })
-
-    it('control: a plain status in the same setup rewrites the worktree index', async () => {
-      const { path, index } = await worktreeWithStaleIndex()
-      const before = (await stat(index)).mtimeMs
 
       await runGit(['status', '--porcelain'], path)
-
       expect((await stat(index)).mtimeMs).not.toBe(before)
     })
 
@@ -464,21 +453,6 @@ describe(
       }
     })
 
-    it('existingWorktrees lists the other worktrees, dropping the main one', async () => {
-      makeRepoWithCommit(repo)
-      const pathA = worktreePath('feature-a')
-      cleanupDirs.push(dirname(pathA))
-      await addWorktree('feature-a', pathA, repo)
-
-      const result = await existingWorktrees(repo)
-
-      expect(result.type).toBe('worktrees')
-      if (result.type === 'worktrees') {
-        const resolvedA = await realpath(pathA)
-        expect(result.worktrees).toEqual([{ path: resolvedA, branch: 'feature-a' }])
-      }
-    })
-
     it('existingWorktrees reports failure with git\'s own message rather than an empty list', async () => {
       const notARepo = await mkdtemp(join(tmpdir(), 'steward-gitworktree-notrepo-'))
       cleanupDirs.push(notARepo)
@@ -489,32 +463,10 @@ describe(
       if (result.type === 'unavailable') expect(result.message).toContain('not a git repository')
     })
 
-    // Rule 4, exercised end to end: running the listing *inside* a linked worktree still has git put
-    // the main repo first (dropped positionally) and the caller's own directory (here, worktree A)
-    // somewhere after it (dropped only by the path-match rule). Needs two worktrees to tell apart
-    // from "dropFirst alone happened to be enough".
-    it('existingWorktrees, run inside a linked worktree, excludes both the main repo and itself', async () => {
-      makeRepoWithCommit(repo)
-      const pathA = worktreePath('feature-a')
-      const pathB = worktreePath('feature-b')
-      cleanupDirs.push(dirname(pathA))
-      await addWorktree('feature-a', pathA, repo)
-      await addWorktree('feature-b', pathB, repo)
-
-      const result = await existingWorktrees(pathA)
-
-      expect(result.type).toBe('worktrees')
-      if (result.type === 'worktrees') {
-        const resolvedB = await realpath(pathB)
-        expect(result.worktrees).toEqual([{ path: resolvedB, branch: 'feature-b' }])
-      }
-    })
-
-    // Rule 5: comparison is symlink-resolved, not raw string. A repo path handed in only
-    // tilde/literally-expanded (never resolved) must still match what git reports for the same
-    // worktree reached through the symlink — otherwise a workspace added through a symlinked path
-    // would see itself listed as a second, openable worktree.
-    it('existingWorktrees resolves a symlinked repo path before comparing, so it still excludes itself', async () => {
+    // Run inside a linked worktree, reached through a symlink: git lists the main repo first
+    // (dropped by position) and this worktree later, by its resolved path (dropped by rule 4 only
+    // once the symlink is resolved). Otherwise the workspace sees itself as an openable worktree.
+    it('existingWorktrees, run through a symlink into a linked worktree, excludes the main repo and itself', async () => {
       makeRepoWithCommit(repo)
       const pathA = worktreePath('feature-a')
       const pathB = worktreePath('feature-b')

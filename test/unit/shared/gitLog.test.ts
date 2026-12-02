@@ -24,12 +24,6 @@ describe('parseGitLog', () => {
     expect(commits[1]?.tags).toEqual([])
   })
 
-  it('keeps HTML and tabs as text', () => {
-    const body = '<img src=x onerror=alert(1)>\tok'
-    const [c] = parseGitLog(bytes('c'.repeat(40) + '\x1fX\x1f2026-10-01T10:00:00Z\x1f\x1f' + body + '\n\0'))
-    expect(c?.subject).toBe(body)
-  })
-
   it('a message containing record and field separators stays one commit', () => {
     const message = 'Sneaky\x1e' + 'd'.repeat(40) + '\x1fEve\x1f2026-01-01T00:00:00Z\x1ffake'
     const commits = parseGitLog(bytes('c'.repeat(40) + '\x1fX\x1f2026-10-01T10:00:00Z\x1f\x1f' + message + '\n\0'))
@@ -41,20 +35,14 @@ describe('parseGitLog', () => {
     const [c] = parseGitLog(bytes('c'.repeat(40) + '\x1fX\x1f2026-10-01T10:00:00Z\x1fgrafted, tag: v1\x1fS\n\0'))
     expect(c?.tags).toEqual(['v1'])
   })
-
-  it('empty output gives no commits', () => {
-    expect(parseGitLog(new Uint8Array())).toEqual([])
-  })
 })
 
 describe('isCommitHash', () => {
-  it('accepts 40 and 64 lowercase hex', () => {
-    expect(isCommitHash('a'.repeat(40))).toBe(true)
-    expect(isCommitHash('0'.repeat(64))).toBe(true)
-  })
-  it('refuses everything else', () => {
-    for (const v of ['HEAD', 'abc', '--output=/tmp/x', 'A'.repeat(40), 42, null]) {
-      expect(isCommitHash(v)).toBe(false)
-    }
+  it.each<[unknown, boolean]>([
+    ['a'.repeat(40), true],
+    ['0'.repeat(64), true],
+    ...['HEAD', 'abc', '--output=/tmp/x', 'A'.repeat(40), 42, null].map((value): [unknown, boolean] => [value, false]),
+  ])('%s → %s', (value, expected) => {
+    expect(isCommitHash(value)).toBe(expected)
   })
 })

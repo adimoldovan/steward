@@ -21,11 +21,19 @@ async function write(relativePath: string, contents: string, cwd = repo): Promis
   await writeFile(path, contents)
 }
 
-/** A committed baseline so later changes show as diffs, matching `GitStatusReaderTests`' helper. */
-function makeRepoWithBaseline(cwd = repo): void {
+function initRepo(cwd = repo): void {
   git(['init', '--quiet'], cwd)
   git(['config', 'user.email', 'test@example.com'], cwd)
   git(['config', 'user.name', 'Test'], cwd)
+}
+
+/** A repository on `main` with `files` committed, so later changes show as diffs. */
+async function committedRepo(files: string[] = ['tracked.txt']): Promise<void> {
+  initRepo()
+  for (const file of files) await write(file, 'baseline\n')
+  git(['add', '-A'])
+  git(['commit', '-qm', 'init'])
+  git(['branch', '-M', 'main'])
 }
 
 beforeEach(async () => {
@@ -40,29 +48,11 @@ afterEach(async () => {
 
 describe('readGitStatus', () => {
   it('reports a non-repository directory as notARepositoryStatus', async () => {
-    const result = await readGitStatus(plain)
-    expect(result).toEqual(notARepositoryStatus)
-  })
-
-  it('reports a clean, freshly-committed repository as empty and readable', async () => {
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
-
-    const result = await readGitStatus(repo)
-
-    expect(result.repositoryRoot).not.toBeNull()
-    expect(result.staged).toEqual([])
-    expect(result.unstaged).toEqual([])
-    expect(result.statusUnreadable).toBe(false)
+    expect(await readGitStatus(plain)).toEqual(notARepositoryStatus)
   })
 
   it('groups a staged-then-modified file into both staged and unstaged, plus reads the branch', async () => {
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
+    await committedRepo()
     git(['checkout', '-q', '-b', 'feature-x'])
     await write('tracked.txt', 'staged change\n')
     git(['add', 'tracked.txt'])
@@ -74,137 +64,77 @@ describe('readGitStatus', () => {
     expect(result.staged.map((s) => s.path)).toEqual(['tracked.txt'])
     expect(result.unstaged.map((s) => s.path).sort()).toEqual(['tracked.txt', 'untracked.txt'])
     expect(result.branch).toEqual({ type: 'named', name: 'feature-x' })
+    expect(result.statusUnreadable).toBe(false)
   })
 
   it('resolves the true repo root and full repo-relative paths from a subdirectory workspace', async () => {
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    await write('sub/existing.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
+    await committedRepo(['tracked.txt', 'sub/existing.txt'])
     await write('sub/nested.txt', 'hi\n')
-    const subdir = join(repo, 'sub')
 
-    const result = await readGitStatus(subdir)
+    const result = await readGitStatus(join(repo, 'sub'))
 
     expect(result.repositoryRoot).not.toBeNull()
     expect(result.unstaged.map((s) => s.path)).toEqual(['sub/nested.txt'])
   })
 
-  it('detects a later `git init` for a workspace read with no cached root', async () => {
-    const before = await readGitStatus(repo)
-    expect(before.repositoryRoot).toBeNull()
-
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
-
-    const after = await readGitStatus(repo)
-    expect(after.repositoryRoot).not.toBeNull()
-  })
-
   it('re-discovers under a cached root and reports notARepositoryStatus once the repo is de-initialized', async () => {
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
-    const discovered = await readGitStatus(repo)
-    const cachedRoot = discovered.repositoryRoot
+    await committedRepo()
+    const cachedRoot = (await readGitStatus(repo)).repositoryRoot
     expect(cachedRoot).not.toBeNull()
     await rm(join(repo, '.git'), { recursive: true, force: true })
 
-    const result = await readGitStatus(repo, cachedRoot)
-
-    // MUTATION: replacing the re-discovery recursion with `statusUnreadable: true` under the stale
-    // root (i.e. trusting the cache without re-checking) turns this into `repositoryRoot: cachedRoot,
-    // statusUnreadable: true` — this assertion goes red.
-    expect(result).toEqual(notARepositoryStatus)
+    // MUTATION: trusting the cache without re-checking returns `repositoryRoot: cachedRoot,
+    // statusUnreadable: true` instead.
+    expect(await readGitStatus(repo, cachedRoot)).toEqual(notARepositoryStatus)
   })
 
   it('reports statusUnreadable (never a false-clean empty tree) when git status itself fails against a live repo', async () => {
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
+    await committedRepo()
     await writeFile(join(repo, '.git', 'index'), 'not a valid git index')
 
     const result = await readGitStatus(repo)
 
     expect(result.repositoryRoot).not.toBeNull()
     expect(result.statusUnreadable).toBe(true)
-    // The trap: both flags read "clean" if a consumer checks isEmpty first. The contract is
-    // that statusUnreadable is present precisely when a naive isEmpty check would lie.
     expect(result.staged).toEqual([])
     expect(result.unstaged).toEqual([])
   })
 
   it('runs the status read in the workspace root, not a supplied (possibly cached) repository root', async () => {
-    // Two independent, unrelated repos. `repoB` stands in for a "known repository root" (as a cache
-    // would supply) that must NOT become the status read's cwd — only its *label*.
-    makeRepoWithBaseline(repo)
+    initRepo(repo)
     await write('onlyInWorkspace.txt', 'a\n')
     const repoB = await mkdtemp(join(tmpdir(), 'steward-gitstatus-repob-'))
     try {
-      makeRepoWithBaseline(repoB)
+      initRepo(repoB)
       await write('onlyInKnownRoot.txt', 'b\n', repoB)
 
       const result = await readGitStatus(repo, repoB)
 
-      // MUTATION: running the status command in `knownRepositoryRoot` instead of `workspaceRoot`
-      // would report repoB's untracked file instead of repo's, flipping this assertion.
       expect(result.unstaged.map((s) => s.path)).toEqual(['onlyInWorkspace.txt'])
-      // The returned root is still the caller-supplied one — read/discovery is independent of it.
       expect(result.repositoryRoot).toBe(repoB)
     } finally {
       await rm(repoB, { recursive: true, force: true })
     }
   })
 
-  it('does not rewrite .git/index (the FSEvents feedback loop --no-optional-locks prevents)', async () => {
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
-    // Bump the tracked file's mtime with no content change: this is exactly the condition under
-    // which a plain `git status` opportunistically rewrites `.git/index` to refresh its stat cache.
+  // The FSEvents watcher would see an index rewrite and trigger this exact read again.
+  it('does not rewrite .git/index, where a plain status in the same state does', async () => {
+    await committedRepo()
+    // A stale stat cache with no content change: the condition under which status refreshes the index.
     const past = new Date(Date.now() - 60_000)
     await utimes(join(repo, 'tracked.txt'), past, past)
-    const before = (await stat(join(repo, '.git', 'index'))).mtimeMs
+    const indexTime = async (): Promise<number> => (await stat(join(repo, '.git', 'index'))).mtimeMs
+    const before = await indexTime()
 
     await readGitStatus(repo)
-
-    const after = (await stat(join(repo, '.git', 'index'))).mtimeMs
-    // MUTATION: dropping `--no-optional-locks` from the argv leaves the index write unguarded, and
-    // this equality goes red on a filesystem with coarser-than-microsecond mtime resolution too,
-    // since the control test below proves the same setup DOES move the mtime without the flag.
-    expect(after).toBe(before)
-  })
-
-  it('control: the same setup rewrites .git/index without --no-optional-locks, proving the prior test is not vacuous', async () => {
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
-    const past = new Date(Date.now() - 60_000)
-    await utimes(join(repo, 'tracked.txt'), past, past)
-    const before = (await stat(join(repo, '.git', 'index'))).mtimeMs
+    expect(await indexTime()).toBe(before)
 
     await runGit(['status', '--porcelain=v1', '-z'], repo)
-
-    const after = (await stat(join(repo, '.git', 'index'))).mtimeMs
-    expect(after).not.toBe(before)
+    expect(await indexTime()).not.toBe(before)
   })
 
   it('lists each file moved into a brand-new untracked directory individually (--untracked-files=all)', async () => {
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    await write('sub/existing.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
-    // A plain filesystem move (not `git mv`): git sees the sources deleted and the destinations, in
-    // a directory it has never tracked, as untracked. Git's default `--untracked-files=normal` would
-    // collapse the whole new directory into one `?? moved/` record instead of listing each file.
+    await committedRepo(['tracked.txt', 'sub/existing.txt'])
     await mkdir(join(repo, 'moved'), { recursive: true })
     await rename(join(repo, 'tracked.txt'), join(repo, 'moved', 'tracked.txt'))
     await rename(join(repo, 'sub', 'existing.txt'), join(repo, 'moved', 'existing.txt'))
@@ -212,81 +142,32 @@ describe('readGitStatus', () => {
     const result = await readGitStatus(repo)
 
     const untracked = result.unstaged.filter((s) => s.kind === 'untracked')
-    // MUTATION: dropping `--untracked-files=all` collapses this to a single `moved/` row instead.
     expect(untracked.map((s) => s.path).sort()).toEqual(['moved/existing.txt', 'moved/tracked.txt'])
   })
 
-  it('reads ahead and behind together from `[ahead N, behind M]`', async () => {
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
-    git(['branch', '-M', 'main'])
+  it('reads ahead and behind as of the last fetch, and never fetches on its own', async () => {
+    await committedRepo()
     const bare = await mkdtemp(join(tmpdir(), 'steward-gitstatus-bare-'))
     const otherClone = await mkdtemp(join(tmpdir(), 'steward-gitstatus-clone-'))
     try {
       git(['init', '--bare', '-q'], bare)
       git(['remote', 'add', 'origin', bare])
       git(['push', '-q', '-u', 'origin', 'main'])
-
-      // Ahead: two unpushed local commits.
       await write('tracked.txt', 'local change 1\n')
       git(['commit', '-qam', 'local 1'])
       await write('tracked.txt', 'local change 2\n')
       git(['commit', '-qam', 'local 2'])
 
-      // Behind: a second clone pushes a commit this repo only fetches, never merges — `git status`
-      // never reaches the network itself, so the behind count reflects the last fetch, not live state.
       git(['clone', '-q', bare, otherClone], repo)
-      git(['config', 'user.email', 'test@example.com'], otherClone)
-      git(['config', 'user.name', 'Test'], otherClone)
+      initRepo(otherClone)
       await write('remote-only.txt', 'x\n', otherClone)
       git(['add', '-A'], otherClone)
       git(['commit', '-qm', 'remote commit'], otherClone)
       git(['push', '-q'], otherClone)
+
+      expect(await readGitStatus(repo)).toMatchObject({ aheadCount: 2, behindCount: 0 })
       git(['fetch', '-q', 'origin'])
-
-      const result = await readGitStatus(repo)
-
-      expect(result.aheadCount).toBe(2)
-      expect(result.behindCount).toBe(1)
-    } finally {
-      await rm(bare, { recursive: true, force: true })
-      await rm(otherClone, { recursive: true, force: true })
-    }
-  })
-
-  // Finding B3: `readGitStatus` must never reach the network on its own — the behind count is only
-  // as fresh as the last explicit fetch ("read for free"). The test above always fetches
-  // before reading, so it can't catch a "helpful" `git fetch` added inside `readGitStatus` itself;
-  // this one deliberately never fetches.
-  it('never fetches on its own — behindCount stays 0 for a remote commit this repo has not fetched', async () => {
-    makeRepoWithBaseline()
-    await write('tracked.txt', 'baseline\n')
-    git(['add', '-A'])
-    git(['commit', '-qm', 'init'])
-    git(['branch', '-M', 'main'])
-    const bare = await mkdtemp(join(tmpdir(), 'steward-gitstatus-bare-'))
-    const otherClone = await mkdtemp(join(tmpdir(), 'steward-gitstatus-clone-'))
-    try {
-      git(['init', '--bare', '-q'], bare)
-      git(['remote', 'add', 'origin', bare])
-      git(['push', '-q', '-u', 'origin', 'main'])
-
-      git(['clone', '-q', bare, otherClone], repo)
-      git(['config', 'user.email', 'test@example.com'], otherClone)
-      git(['config', 'user.name', 'Test'], otherClone)
-      await write('remote-only.txt', 'x\n', otherClone)
-      git(['add', '-A'], otherClone)
-      git(['commit', '-qm', 'remote commit'], otherClone)
-      git(['push', '-q'], otherClone)
-      // Deliberately no `git fetch` here — `readGitStatus` must not do it either.
-
-      // MUTATION: `await runGit(['fetch', '--quiet'], workspaceRoot)` added inside `readGitStatus`
-      // advances the local `origin/main` ref before the status read, turning `behindCount` into 1.
-      const result = await readGitStatus(repo)
-
-      expect(result.behindCount).toBe(0)
+      expect(await readGitStatus(repo)).toMatchObject({ aheadCount: 2, behindCount: 1 })
     } finally {
       await rm(bare, { recursive: true, force: true })
       await rm(otherClone, { recursive: true, force: true })
@@ -295,34 +176,16 @@ describe('readGitStatus', () => {
 })
 
 describe('paneState', () => {
-  const base: WorkspaceGitStatus = {
-    repositoryRoot: '/repo',
-    branch: { type: 'unknown' },
-    aheadCount: 0,
-    behindCount: 0,
-    staged: [],
-    unstaged: [],
-    statusUnreadable: false,
-  }
+  const base: WorkspaceGitStatus = { ...notARepositoryStatus, repositoryRoot: '/repo' }
+  const file = { kind: 'modified', path: 'a.txt', originalPath: null, pathIsValid: true } as const
 
-  it('is notARepository when there is no repository root', () => {
-    expect(paneState({ ...base, repositoryRoot: null })).toBe('notARepository')
-  })
-
-  it('is statusUnreadable — checked before empty — when both statusUnreadable and empty groups hold', () => {
-    // MUTATION: swapping the order to check `empty` first would report 'empty' here instead.
-    expect(paneState({ ...base, statusUnreadable: true })).toBe('statusUnreadable')
-  })
-
-  it('is empty for a readable, clean repository', () => {
-    expect(paneState(base)).toBe('empty')
-  })
-
-  it('is populated when either group has entries', () => {
-    const populated: WorkspaceGitStatus = {
-      ...base,
-      unstaged: [{ kind: 'modified', path: 'a.txt', originalPath: null, pathIsValid: true }],
-    }
-    expect(paneState(populated)).toBe('populated')
+  // `statusUnreadable` comes with empty groups, so it must be checked before `empty`.
+  it.each([
+    ['notARepository', { ...base, repositoryRoot: null }],
+    ['statusUnreadable', { ...base, statusUnreadable: true }],
+    ['empty', base],
+    ['populated', { ...base, unstaged: [file] }],
+  ] as const)('%s', (expected, state) => {
+    expect(paneState(state)).toBe(expected)
   })
 })

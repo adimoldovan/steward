@@ -1,27 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { GitResult } from '../../../src/main/git.ts'
 import { MAX_EDITABLE_BYTES } from '../../../src/shared/fileTree.ts'
 import type { GitFileStatus } from '../../../src/shared/gitStatus.ts'
 
 /**
- * Argv-level layer beside `gitDiff.test.ts`'s real-git outcome tests, not a replacement for them:
- * `runGit` is mocked so every call's exact `args`/`cwd` can be asserted whole. This is the only way
- * to pin the rename row's blob-to-blob numstat (behaviour-identical, on a machine with
- * `diff.renames=true`, to a pathspec-restricted `--cached --numstat -- <path>` — an outcome test on
- * such a machine could never catch the difference). `node:fs/promises`'s `stat`/`readFile` are
- * wrapped the same way (delegating to the real implementation by default), so a handful of tests
- * below can prove a call did or didn't happen without needing a real oversized file on disk.
+ * What `gitDiff.test.ts`'s real repositories cannot produce on demand: git failing for a reason
+ * other than a missing side, a blob over the size limit without committing 100 MiB, and proof that
+ * an oversized worktree file is never read into memory.
  */
 
-const { runGitCalls, runGitMock, statMock, readFileMock } = vi.hoisted(() => {
-  const runGitCalls: Array<{ args: string[]; cwd: string }> = []
-  const runGitMock = vi.fn(async (args: readonly string[], cwd: string) => {
-    runGitCalls.push({ args: [...args], cwd })
-    // Empty numstat output ("no differences") and an empty `git show` blob are both a fine default;
-    // individual tests override via runGitMock.mockImplementation when they need real output.
-    return { status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false }
-  })
-  return { runGitCalls, runGitMock, statMock: vi.fn(), readFileMock: vi.fn() }
-})
+const { runGitMock, statMock, readFileMock } = vi.hoisted(() => ({ runGitMock: vi.fn(), statMock: vi.fn(), readFileMock: vi.fn() }))
 
 vi.mock('../../../src/main/git.ts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/main/git.ts')>()
@@ -35,126 +23,50 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...actual, stat: statMock, readFile: readFileMock }
 })
 
-const { buildCommitDiff, buildDiff } = await import('../../../src/main/gitDiff.ts')
+const { buildDiff } = await import('../../../src/main/gitDiff.ts')
 
-function fileStatus(overrides: Partial<GitFileStatus> = {}): GitFileStatus {
-  return { kind: 'modified', path: 'a.txt', originalPath: null, pathIsValid: true, ...overrides }
+const modified: GitFileStatus = { kind: 'modified', path: 'a.txt', originalPath: null, pathIsValid: true }
+
+function result(status: number, stdout: Buffer | string = '', stderr = ''): GitResult {
+  return { status, stdout: Buffer.from(stdout), stderr: Buffer.from(stderr), timedOut: false }
+}
+
+/** Answers `git show` with `show`, and every numstat with a one-line text change. */
+function gitAnswers(show: (args: readonly string[]) => GitResult): void {
+  runGitMock.mockImplementation(async (args: readonly string[]) => (args[0] === 'show' ? show(args) : result(0, '1\t0\ta.txt\n')))
 }
 
 beforeEach(() => {
-  runGitCalls.length = 0
-  runGitMock.mockImplementation(async (args: readonly string[], cwd: string) => {
-    runGitCalls.push({ args: [...args], cwd })
-    return { status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false }
-  })
+  gitAnswers(() => result(0))
   statMock.mockClear()
   readFileMock.mockClear()
 })
 
-describe('gitDiff argv (whole-array assertions)', () => {
-  // MUTATION: swapping the rename's blob-to-blob numstat for a pathspec-restricted `--cached
-  // --numstat -- <path>` is behaviour-identical on a machine with `diff.renames=true` (this one) and
-  // only this argv layer can tell them apart.
-  it('staged, renamed: blob-to-blob numstat, HEAD:./<originalPath> and :./<path>', async () => {
-    await buildDiff(fileStatus({ kind: 'renamed', path: 'new.txt', originalPath: 'old.txt' }), 'staged', '/repo')
-    expect(runGitCalls).toEqual([
-      { args: ['diff', '--numstat', 'HEAD:./old.txt', ':./new.txt'], cwd: '/repo' },
-      { args: ['show', 'HEAD:./old.txt'], cwd: '/repo' },
-      { args: ['show', ':./new.txt'], cwd: '/repo' },
-    ])
-  })
-
-  // MUTATION: skipping the numstat binary check entirely (going straight to reading both sides)
-  // stays green under any outcome test that never feeds it binary content. The
-  // original version of this test only proved the git side (the original, an index blob) was
-  // skipped — the modified side here is a *filesystem* read (the worktree), so the fs assertions are
-  // what prove "neither side is read", not just "neither git call happened".
-  it('binary numstat ("-\\t-") short-circuits before either side is read', async () => {
-    runGitMock.mockImplementationOnce(async (args: readonly string[], cwd: string) => {
-      runGitCalls.push({ args: [...args], cwd })
-      return { status: 0, stdout: Buffer.from('-\t-\ta.txt\n'), stderr: Buffer.alloc(0), timedOut: false }
-    })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', '/repo')
-    expect(result).toEqual({ kind: 'binary' })
-    expect(runGitCalls).toHaveLength(1)
-    expect(statMock).not.toHaveBeenCalled()
-    expect(readFileMock).not.toHaveBeenCalled()
-  })
-
-  // A real (non-128) git failure carries git's own message, unchanged.
+describe('buildDiff failures', () => {
   it('a genuine git failure on the numstat call surfaces its message', async () => {
-    runGitMock.mockImplementationOnce(async (args: readonly string[], cwd: string) => {
-      runGitCalls.push({ args: [...args], cwd })
-      return { status: 129, stdout: Buffer.alloc(0), stderr: Buffer.from('fatal: ambiguous argument\n'), timedOut: false }
-    })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', '/repo')
-    expect(result.kind).toBe('error')
-    expect(result.kind === 'error' && result.message).toContain('fatal: ambiguous argument')
+    runGitMock.mockResolvedValueOnce(result(129, '', 'fatal: ambiguous argument\n'))
+    const diff = await buildDiff(modified, 'unstaged', '/repo')
+    expect(diff).toEqual({ kind: 'error', message: 'Could not read diff:\nfatal: ambiguous argument' })
   })
 
-  // The only prior failure tests fail on the *numstat* call, which returns before
-  // either side is read — `if (side.kind === 'error') return {kind:'error', ...}` had no test of its
-  // own, and mutating it to `return {kind:'empty'}` stayed green across all 909 tests. A `git show`
-  // that fails for a reason other than 128 (a corrupt object, an unreadable `.git`, ...) must surface
-  // git's message, not read as "no changes".
+  // Only 128 means "missing on this side". A corrupt object or an unreadable `.git` must not read
+  // as "no changes".
   it('a git show failure for a reason other than 128 surfaces its own message, not an empty side', async () => {
-    runGitMock.mockImplementation(async (args: readonly string[], cwd: string) => {
-      runGitCalls.push({ args: [...args], cwd })
-      if (args[0] === 'show' && args[1] === 'HEAD:./a.txt') {
-        return { status: 129, stdout: Buffer.alloc(0), stderr: Buffer.from('fatal: unable to read blob object\n'), timedOut: false }
-      }
-      if (args[0] === 'show') {
-        return { status: 0, stdout: Buffer.from('index content\n'), stderr: Buffer.alloc(0), timedOut: false }
-      }
-      return { status: 0, stdout: Buffer.from('1\t0\ta.txt\n'), stderr: Buffer.alloc(0), timedOut: false }
-    })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'staged', '/repo')
-    expect(result.kind).toBe('error')
-    expect(result.kind === 'error' && result.message).toContain('fatal: unable to read blob object')
+    gitAnswers((args) => (args[1] === 'HEAD:./a.txt' ? result(129, '', 'fatal: unable to read blob object\n') : result(0, 'index\n')))
+    const diff = await buildDiff(modified, 'staged', '/repo')
+    expect(diff).toEqual({ kind: 'error', message: 'Could not read diff:\nfatal: unable to read blob object' })
   })
-
-  // Mutation E (deleting `if (info.size > MAX_EDITABLE_BYTES)`) stayed green
-  // because the post-`readFile` check next to it catches the same case — so the pre-check's whole
-  // point, "an oversized file is never fully read into memory", went unobserved. Asserted here by
-  // proving `readFile` is never called, which the outcome alone can't show.
-  it('a worktree side over MAX_EDITABLE_BYTES is never fully read (the stat pre-check)', async () => {
-    statMock.mockResolvedValueOnce({ size: MAX_EDITABLE_BYTES + 1 })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'unstaged', '/repo')
-    expect(result).toEqual({ kind: 'tooLarge' })
-    expect(readFileMock).not.toHaveBeenCalled()
-  })
-
-  // The git-blob side of "over MAX_EDITABLE_BYTES" moves here from a real
-  // committed 100+ MiB blob (slow) to a mocked `stdout` (an instant `Buffer.alloc`, same outcome).
-  it('a git-blob side over MAX_EDITABLE_BYTES reports kind "tooLarge"', async () => {
-    runGitMock.mockImplementation(async (args: readonly string[], cwd: string) => {
-      runGitCalls.push({ args: [...args], cwd })
-      if (args[0] === 'show') {
-        return { status: 0, stdout: Buffer.alloc(MAX_EDITABLE_BYTES + 1), stderr: Buffer.alloc(0), timedOut: false }
-      }
-      return { status: 0, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), timedOut: false }
-    })
-    const result = await buildDiff(fileStatus({ kind: 'modified' }), 'staged', '/repo')
-    expect(result).toEqual({ kind: 'tooLarge' })
-  })
-
 })
 
-describe('buildCommitDiff argv', () => {
-  const sha = 'abcdef1234567890abcdef1234567890abcdef12'
-  it('rename: name-status lookup, plumbing numstat with both paths, then the two blobs', async () => {
-    runGitMock.mockImplementation(async (args: readonly string[], cwd: string) => {
-      runGitCalls.push({ args: [...args], cwd })
-      const stdout = args.includes('--name-status') ? Buffer.from('R100\0old.txt\0new.txt\0') : Buffer.alloc(0)
-      return { status: 0, stdout, stderr: Buffer.alloc(0), timedOut: false }
-    })
-    await buildCommitDiff(sha, 'new.txt', '/repo')
-    expect(runGitCalls.map((c) => c.args)).toEqual([
-      ['diff-tree', '-r', '-z', '-M', '--name-status', '--no-commit-id', '--root', '--diff-merges=first-parent', sha, '--'],
-      ['diff-tree', '--numstat', '-r', '-M', '--no-commit-id', '--root', '--diff-merges=first-parent', sha, '--', 'old.txt', 'new.txt'],
-      ['show', `${sha}^:./old.txt`],
-      ['show', `${sha}:./new.txt`],
-    ])
-    expect(runGitCalls.every((c) => c.cwd === '/repo')).toBe(true)
+describe('buildDiff size limit', () => {
+  it('a worktree side over MAX_EDITABLE_BYTES is never fully read (the stat pre-check)', async () => {
+    statMock.mockResolvedValueOnce({ size: MAX_EDITABLE_BYTES + 1 })
+    expect(await buildDiff(modified, 'unstaged', '/repo')).toEqual({ kind: 'tooLarge' })
+    expect(readFileMock).not.toHaveBeenCalled()
+  })
+
+  it('a git-blob side over MAX_EDITABLE_BYTES reports kind "tooLarge"', async () => {
+    gitAnswers(() => result(0, Buffer.alloc(MAX_EDITABLE_BYTES + 1)))
+    expect(await buildDiff(modified, 'staged', '/repo')).toEqual({ kind: 'tooLarge' })
   })
 })

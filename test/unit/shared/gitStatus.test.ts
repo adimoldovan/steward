@@ -15,247 +15,115 @@ function bytes(text: string): Uint8Array {
   return new TextEncoder().encode(text)
 }
 
+/** `[kind, path]` per entry, for a compact expectation. */
+function rows(entries: readonly GitFileStatus[]): string[][] {
+  return entries.map((s) => [s.kind, s.path])
+}
+
 describe('parseGitStatus — grouping', () => {
-  it('a staged modification is one staged entry', () => {
-    const { staged, unstaged } = parseGitStatus(bytes('M  file.swift\0'))
-    expect(unstaged).toHaveLength(0)
-    expect(staged).toEqual([{ kind: 'modified', path: 'file.swift', originalPath: null, pathIsValid: true }])
+  it.each([
+    ['a staged modification', 'M  f.txt\0', [['modified', 'f.txt']], []],
+    ['an unstaged modification', ' M f.txt\0', [], [['modified', 'f.txt']]],
+    ['MM, in both groups', 'MM f.txt\0', [['modified', 'f.txt']], [['modified', 'f.txt']]],
+    ['untracked, unstaged only', '?? f.txt\0', [], [['untracked', 'f.txt']]],
+    ['staged add and delete', 'A  a.txt\0D  d.txt\0', [['added', 'a.txt'], ['deleted', 'd.txt']], []],
+    ['a type change', ' T link\0', [], [['typeChanged', 'link']]],
+    ['an untracked directory, keeping its slash', '?? newdir/\0', [], [['untracked', 'newdir/']]],
+    ['a path with spaces, the rest of the record', ' M my file.txt\0', [], [['modified', 'my file.txt']]],
+    ['an unknown code, as modified', 'S  s.txt\0 S s.txt\0', [['modified', 's.txt']], [['modified', 's.txt']]],
+    // `#M` isolates the "both bytes are #" header rule from a weaker "starts with #".
+    ['a record starting with a single "#"', '#M some.txt\0', [['modified', 'some.txt']], [['modified', 'some.txt']]],
+    // `M  ` is two codes and a separator with no path byte: below the 4-byte floor.
+    ['a 3-byte record, dropped', 'M  \0 M real.txt\0', [], [['modified', 'real.txt']]],
+    ['records in git order, not resorted', 'R  new.txt\0old.txt\0MM sub/keep.txt\0?? fresh.txt\0',
+      [['renamed', 'new.txt'], ['modified', 'sub/keep.txt']],
+      [['modified', 'sub/keep.txt'], ['untracked', 'fresh.txt']]],
+  ])('%s', (_name, output, staged, unstaged) => {
+    const result = parseGitStatus(bytes(output))
+    expect(rows(result.staged)).toEqual(staged)
+    expect(rows(result.unstaged)).toEqual(unstaged)
   })
 
-  it('an unstaged modification is one unstaged entry', () => {
-    const { staged, unstaged } = parseGitStatus(bytes(' M file.swift\0'))
-    expect(staged).toHaveLength(0)
-    expect(unstaged.map((s) => s.kind)).toEqual(['modified'])
-  })
-
-  it('MM lands in both groups', () => {
-    const { staged, unstaged } = parseGitStatus(bytes('MM both.swift\0'))
-    expect(staged.map((s) => s.path)).toEqual(['both.swift'])
-    expect(unstaged.map((s) => s.path)).toEqual(['both.swift'])
-  })
-
-  it('untracked (??) is unstaged only, never staged', () => {
-    const { staged, unstaged } = parseGitStatus(bytes('?? new.txt\0'))
-    expect(staged).toHaveLength(0)
-    expect(unstaged).toEqual([{ kind: 'untracked', path: 'new.txt', originalPath: null, pathIsValid: true }])
-  })
-
-  it('staged add and delete map to their kinds', () => {
-    const { staged, unstaged } = parseGitStatus(bytes('A  added.txt\0D  gone.txt\0'))
-    expect(unstaged).toHaveLength(0)
-    expect(staged.map((s) => s.kind)).toEqual(['added', 'deleted'])
-  })
-
-  it('a type change (T) maps to typeChanged in whichever half reports it', () => {
-    const { unstaged } = parseGitStatus(bytes(' T link\0'))
-    expect(unstaged.map((s) => s.kind)).toEqual(['typeChanged'])
-  })
-
-  it('an untracked directory keeps its trailing slash', () => {
-    const { unstaged } = parseGitStatus(bytes('?? newdir/\0'))
-    expect(unstaged.map((s) => s.path)).toEqual(['newdir/'])
-  })
-
-  it('paths with embedded spaces survive — the path is the rest of the record', () => {
-    const { unstaged } = parseGitStatus(bytes(' M my file.swift\0'))
-    expect(unstaged[0]?.path).toBe('my file.swift')
-  })
-
-  it('git order is preserved, not resorted', () => {
-    const { staged, unstaged } = parseGitStatus(bytes('R  new.txt\0old.txt\0MM sub/keep.txt\0?? fresh.txt\0'))
-    expect(staged.map((s) => s.path)).toEqual(['new.txt', 'sub/keep.txt'])
-    expect(staged.map((s) => s.kind)).toEqual(['renamed', 'modified'])
-    expect(unstaged.map((s) => s.path)).toEqual(['sub/keep.txt', 'fresh.txt'])
-    expect(unstaged.map((s) => s.kind)).toEqual(['modified', 'untracked'])
+  it('fills every field of an entry', () => {
+    expect(parseGitStatus(bytes('?? new.txt\0')).unstaged).toEqual([
+      { kind: 'untracked', path: 'new.txt', originalPath: null, pathIsValid: true },
+    ])
   })
 })
 
 describe('parseGitStatus — unmerged', () => {
-  it('UU is a single conflicted entry in unstaged only', () => {
-    const { staged, unstaged } = parseGitStatus(bytes('UU conflict.swift\0'))
+  it.each(['UU', 'DD', 'AA', 'AU', 'UD', 'UA', 'DU'])('%s is one conflicted entry in unstaged only', (code) => {
+    const { staged, unstaged } = parseGitStatus(bytes(`${code} c.txt\0`))
     expect(staged).toHaveLength(0)
-    expect(unstaged.map((s) => s.kind)).toEqual(['conflicted'])
+    expect(rows(unstaged)).toEqual([['conflicted', 'c.txt']])
   })
 
-  it('DD, AA, and a lone U in either half are each one conflicted entry, never split', () => {
-    for (const code of ['DD', 'AA', 'AU', 'UD', 'UA', 'DU']) {
-      const { staged, unstaged } = parseGitStatus(bytes(`${code} conflict.swift\0`))
-      expect(staged, code).toHaveLength(0)
-      expect(unstaged.map((s) => s.kind), code).toEqual(['conflicted'])
-    }
-  })
-
-  // A too-weak fixture like `MD` would pass both under the real rule (D-half alone makes it
-  // unstaged-deleted, not unmerged) and under a broken `x === 'D' || y === 'D'` mutation. `DD`
-  // and `AA` specifically probe the *both-equal* clauses the real rule requires.
-  it('a single D or A half alone is not unmerged (distinguishes DD/AA from a lone D or A)', () => {
-    const deleted = parseGitStatus(bytes(' D file.txt\0'))
-    expect(deleted.unstaged.map((s) => s.kind)).toEqual(['deleted'])
-    const added = parseGitStatus(bytes('A  file.txt\0'))
-    expect(added.staged.map((s) => s.kind)).toEqual(['added'])
+  // `MD` would pass both the real rule and a broken `x === 'D' || y === 'D'`; a lone half does not.
+  it('a single D or A half alone is not unmerged', () => {
+    expect(rows(parseGitStatus(bytes(' D f.txt\0')).unstaged)).toEqual([['deleted', 'f.txt']])
+    expect(rows(parseGitStatus(bytes('A  f.txt\0')).staged)).toEqual([['added', 'f.txt']])
   })
 })
 
 describe('parseGitStatus — rename/copy', () => {
-  it('a rename captures its source as the following token', () => {
-    const { staged } = parseGitStatus(bytes('R  new.txt\0old.txt\0'))
-    expect(staged).toEqual([{ kind: 'renamed', path: 'new.txt', originalPath: 'old.txt', pathIsValid: true }])
-  })
-
-  it('a copy captures its source like a rename', () => {
-    const { staged } = parseGitStatus(bytes('C  copy.txt\0source.txt\0'))
-    expect(staged).toEqual([{ kind: 'copied', path: 'copy.txt', originalPath: 'source.txt', pathIsValid: true }])
-  })
-
-  it('a truncated rename with no following token keeps the entry with no originalPath', () => {
-    const { staged } = parseGitStatus(bytes('R  new.txt\0'))
-    expect(staged.map((s) => s.path)).toEqual(['new.txt'])
-    expect(staged[0]?.originalPath).toBeNull()
+  it.each([
+    ['renamed', 'R  new.txt\0old.txt\0', 'new.txt', 'old.txt'],
+    ['copied', 'C  new.txt\0old.txt\0', 'new.txt', 'old.txt'],
+    ['renamed', 'R  new.txt\0', 'new.txt', null],
+  ] as const)('%s: %j captures the source from the following token', (kind, output, path, originalPath) => {
+    expect(parseGitStatus(bytes(output)).staged).toEqual([{ kind, path, originalPath, pathIsValid: true }])
   })
 
   it('an invalid-UTF-8 rename source is still consumed and rendered lossily, without affecting the destination', () => {
     const record = Buffer.concat([Buffer.from('R  new.txt\0old', 'utf8'), Buffer.from([0xff]), Buffer.from('.txt\0', 'utf8')])
-    const { staged } = parseGitStatus(record)
-    expect(staged).toHaveLength(1)
-    expect(staged[0]?.path).toBe('new.txt')
-    expect(staged[0]?.pathIsValid).toBe(true)
-    expect(staged[0]?.originalPath).toBe('old�.txt')
-  })
-})
-
-describe('parseGitStatus — malformed records', () => {
-  it('a 3-byte record (the boundary) is also dropped', () => {
-    const { staged, unstaged } = parseGitStatus(bytes('M  \0 M real.txt\0'))
-    // `M  ` is exactly 3 bytes (two codes + separator, zero path bytes) — below the 4-byte floor.
-    expect(staged).toHaveLength(0)
-    expect(unstaged.map((s) => s.path)).toEqual(['real.txt'])
+    expect(parseGitStatus(record).staged).toEqual([{ kind: 'renamed', path: 'new.txt', originalPath: 'old�.txt', pathIsValid: true }])
   })
 })
 
 describe('parseGitStatus — UTF-8 validity', () => {
   it('a valid (including non-ASCII) path stays pathIsValid', () => {
-    const { unstaged } = parseGitStatus(bytes(' M café.txt\0'))
-    expect(unstaged[0]?.path).toBe('café.txt')
-    expect(unstaged[0]?.pathIsValid).toBe(true)
+    expect(parseGitStatus(bytes(' M café.txt\0')).unstaged[0]).toMatchObject({ path: 'café.txt', pathIsValid: true })
   })
 
   it('a path with an invalid UTF-8 byte is flagged pathIsValid: false with a lossy rendering', () => {
     const record = Buffer.concat([Buffer.from(' M caf', 'utf8'), Buffer.from([0xff]), Buffer.from('.txt\0', 'utf8')])
-    const { staged, unstaged } = parseGitStatus(record)
-    expect(staged).toHaveLength(0)
-    expect(unstaged).toHaveLength(1)
-    expect(unstaged[0]?.pathIsValid).toBe(false)
-    expect(unstaged[0]?.path).toBe('caf�.txt')
-    expect(unstaged[0]?.kind).toBe('modified')
+    expect(parseGitStatus(record).unstaged).toEqual([{ kind: 'modified', path: 'caf�.txt', originalPath: null, pathIsValid: false }])
   })
 })
 
 describe('parseGitStatus — branch header', () => {
-  it('the header record is skipped as a file record; the records around it parse normally', () => {
-    const { staged, unstaged } = parseGitStatus(bytes('## main...origin/main [ahead 2]\0 M file.swift\0'))
-    expect(staged).toHaveLength(0)
-    expect(unstaged.map((s) => s.path)).toEqual(['file.swift'])
-  })
-
-  it('a branch with an upstream names everything before "..."', () => {
-    expect(parseGitStatus(bytes('## main...origin/main [ahead 2]\0')).branch).toEqual({ type: 'named', name: 'main' })
-  })
-
-  it('a branch with no upstream is the whole remainder', () => {
-    expect(parseGitStatus(bytes('## feature\0')).branch).toEqual({ type: 'named', name: 'feature' })
-  })
-
-  it('an unborn branch still names the branch HEAD points at', () => {
-    expect(parseGitStatus(bytes('## No commits yet on main\0')).branch).toEqual({ type: 'named', name: 'main' })
-  })
-
-  it('an unborn branch with an upstream still resolves to just the name', () => {
-    expect(parseGitStatus(bytes('## No commits yet on main...origin/main [gone]\0')).branch).toEqual({
-      type: 'named',
-      name: 'main',
-    })
-  })
-
-  it('a detached HEAD is reported as detached', () => {
-    expect(parseGitStatus(bytes('## HEAD (no branch)\0')).branch).toEqual({ type: 'detached' })
-  })
-
-  it('no header (plain status, or empty output) is unknown', () => {
-    expect(parseGitStatus(bytes(' M file.swift\0')).branch).toEqual({ type: 'unknown' })
-    expect(parseGitStatus(bytes('')).branch).toEqual({ type: 'unknown' })
-  })
-
-  it('a record starting with a single "#" (not "##") is a real record, not a header', () => {
-    // Git never emits `#` as a status code, so this is adversarial: it isolates the "both bytes
-    // must be #" rule from a weaker "starts with #" check, which would wrongly swallow this row
-    // (both halves are non-space/non-"?", so it must land in both groups).
-    const { staged, unstaged } = parseGitStatus(bytes('#M some.txt\0'))
-    expect(staged.map((s) => s.path)).toEqual(['some.txt'])
-    expect(unstaged.map((s) => s.path)).toEqual(['some.txt'])
-  })
-
-  it('a `##`-prefixed record with no following space is not read as a real header', () => {
-    // `##nospace` still trips the two-hash skip (so it never becomes a bogus file entry), but
-    // it does not match the `## ` (with space) the branch parser requires.
-    const { staged, unstaged, branch } = parseGitStatus(bytes('##nospace\0 M file.swift\0'))
-    expect(staged).toHaveLength(0)
-    expect(unstaged.map((s) => s.path)).toEqual(['file.swift'])
-    expect(branch).toEqual({ type: 'unknown' })
+  it.each([
+    ['## main...origin/main [ahead 2]\0 M f.txt\0', { type: 'named', name: 'main' }],
+    ['## feature\0', { type: 'named', name: 'feature' }],
+    ['## No commits yet on main\0', { type: 'named', name: 'main' }],
+    ['## No commits yet on main...origin/main [gone]\0', { type: 'named', name: 'main' }],
+    ['## HEAD (no branch)\0', { type: 'detached' }],
+    // Git forbids "..." in a ref, so only a synthetic upstream can tell first from last "...".
+    ['## a...b...c [ahead 1]\0', { type: 'named', name: 'a' }],
+    [' M f.txt\0', { type: 'unknown' }],
+    ['', { type: 'unknown' }],
+    // Skipped as a file record by the two-hash rule, but not a header without the space.
+    ['##nospace\0 M f.txt\0', { type: 'unknown' }],
+  ])('%j', (output, branch) => {
+    const result = parseGitStatus(bytes(output))
+    expect(result.branch).toEqual(branch)
+    expect(result.staged).toEqual([])
+    expect(rows(result.unstaged)).toEqual(output.includes(' M f.txt') ? [['modified', 'f.txt']] : [])
   })
 })
 
 describe('parseGitStatus — ahead/behind counts', () => {
-  it('ahead alone', () => {
-    expect(parseGitStatus(bytes('## main...origin/main [ahead 2]\0')).aheadCount).toBe(2)
-  })
-
-  it('ahead reads only its own figure when both are present, multi-digit', () => {
-    const result = parseGitStatus(bytes('## main...origin/main [ahead 12, behind 3]\0'))
-    expect(result.aheadCount).toBe(12)
-    expect(result.behindCount).toBe(3)
-  })
-
-  it('behind alone', () => {
-    const result = parseGitStatus(bytes('## main...origin/main [behind 3]\0'))
-    expect(result.aheadCount).toBe(0)
-    expect(result.behindCount).toBe(3)
-  })
-
-  it('level with an upstream (no bracket) is 0/0', () => {
-    const result = parseGitStatus(bytes('## main...origin/main\0'))
-    expect(result.aheadCount).toBe(0)
-    expect(result.behindCount).toBe(0)
-  })
-
-  it('a branch literally named "ahead" cannot fake the ahead count', () => {
-    expect(parseGitStatus(bytes('## ahead...origin/ahead [ahead 2]\0')).aheadCount).toBe(2)
-  })
-
-  it('a branch literally named "behind" cannot fake the behind count, even carrying its own "behind" text', () => {
-    expect(parseGitStatus(bytes('## behind...origin/behind [behind 3]\0')).behindCount).toBe(3)
-    expect(
-      parseGitStatus(bytes('## behind...origin/behind [ahead 2, behind 3]\0')).behindCount,
-    ).toBe(3)
-  })
-})
-
-describe('parseGitStatus — upstream split', () => {
-  // A real branch name can never contain "...": git forbids consecutive dots in a single ref.
-  // So proving "split at the first ... " over "split at the last ..." needs a second "..." on
-  // the *upstream* side of the header — synthetic, not something real git would emit, but it's
-  // the only fixture shape that can tell `indexOf` and `lastIndexOf` apart.
-  it('splits the branch name at the first "..." even when a second one follows', () => {
-    expect(parseGitStatus(bytes('## a...b...c [ahead 1]\0')).branch).toEqual({ type: 'named', name: 'a' })
-  })
-})
-
-describe('parseGitStatus — unknown status code fallback', () => {
-  // Git does not currently emit "S"; an unrecognized code must still show up as modified.
   it.each([
-    ['staged', 'S  submodule.txt\0'],
-    ['unstaged', ' S submodule.txt\0'],
-  ] as const)('an unrecognized %s code falls back to modified', (group, record) => {
-    expect(parseGitStatus(bytes(record))[group].map((s) => s.kind)).toEqual(['modified'])
+    ['## main...origin/main [ahead 2]\0', 2, 0],
+    ['## main...origin/main [ahead 12, behind 3]\0', 12, 3],
+    ['## main...origin/main [behind 3]\0', 0, 3],
+    ['## main...origin/main\0', 0, 0],
+    // A branch named "ahead" or "behind" cannot fake a count.
+    ['## ahead...origin/ahead [ahead 2]\0', 2, 0],
+    ['## behind...origin/behind [behind 3]\0', 0, 3],
+    ['## behind...origin/behind [ahead 2, behind 3]\0', 2, 3],
+  ])('%j', (output, aheadCount, behindCount) => {
+    expect(parseGitStatus(bytes(output))).toMatchObject({ aheadCount, behindCount })
   })
 })
 
