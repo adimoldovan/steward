@@ -212,6 +212,43 @@ describe('openCommandPalette', () => {
     expect(selectedIndex()).toBe(0)
   })
 
+  it('points the field at the highlighted row, so a screen reader follows the arrows and the pointer', async () => {
+    vi.stubGlobal('steward', stubApi())
+    const ws = workspace({ commands: [command('a', 'echo a'), command('b', 'echo b')] })
+
+    openCommandPalette(ws, opts())
+    await tick()
+    const active = (): string | null => field().getAttribute('aria-activedescendant')
+    expect(active()).toBe(paletteRows()[0]!.id)
+
+    press('ArrowDown')
+    expect(active()).toBe(paletteRows()[1]!.id)
+
+    paletteRows()[0]!.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
+    expect(active()).toBe(paletteRows()[0]!.id)
+
+    type('nothing matches this')
+    expect(active()).toBeNull()
+  })
+
+  it('keeps the empty message out of the listbox, which may hold only options and groups', async () => {
+    vi.stubGlobal('steward', stubApi())
+    openCommandPalette(workspace({ commands: [command('build', 'make build')] }), opts())
+    await tick()
+
+    type('nothing matches this')
+    const message = queryByText(document, 'No matching commands or files.')
+    expect(message).not.toBeNull()
+    expect(message!.hidden).toBe(false)
+    expect(message!.closest('[role="listbox"]')).toBeNull()
+    expect(getByRole(document, 'listbox', { name: 'Results' }).hidden).toBe(true)
+
+    type('build')
+    expect(rowTitles()).toEqual(['build'])
+    expect(message!.hidden).toBe(true)
+    expect(getByRole(document, 'listbox', { name: 'Results' }).hidden).toBe(false)
+  })
+
   it('runs the highlighted command, then closes', async () => {
     vi.stubGlobal('steward', stubApi())
     const ws = workspace({ commands: [command('build', 'make build')] })

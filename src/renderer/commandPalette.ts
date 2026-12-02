@@ -80,6 +80,14 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     selection = index
     rowEls[index]?.classList.add(SELECTED_ROW_CLASS)
     rowEls[index]?.setAttribute('aria-selected', 'true')
+    markActive()
+  }
+
+  /** Focus stays in the field, so this is how a screen reader learns which row the arrows reached. */
+  const markActive = (): void => {
+    const active = rowEls[selection]
+    if (active === undefined) fieldEl.removeAttribute('aria-activedescendant')
+    else fieldEl.setAttribute('aria-activedescendant', active.id)
   }
 
   const commandRow = (row: Row & { kind: 'command' }, index: number): HTMLElement => {
@@ -89,6 +97,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
       'div',
       {
         class: `command-palette__row${index === selection ? ' ' + SELECTED_ROW_CLASS : ''}`,
+        id,
         role: 'option',
         'aria-labelledby': `${id}-title`,
         'aria-describedby': `${id}-subtitle`,
@@ -114,6 +123,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
       'div',
       {
         class: `command-palette__row${index === selection ? ' ' + SELECTED_ROW_CLASS : ''}`,
+        id,
         role: 'option',
         'aria-labelledby': `${id}-title`,
         'aria-describedby': `${id}-subtitle`,
@@ -134,17 +144,14 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
   const render = (): void => {
     const current = currentResults()
     const list = rows(current)
+    resultsEl.hidden = list.length === 0
+    emptyEl.hidden = list.length > 0
     if (list.length === 0) {
       rowEls = []
-      resultsEl.replaceChildren(
-        h(
-          'div',
-          { class: 'command-palette__empty' },
-          query.trim() === ''
-            ? 'No commands — add one with +. Start typing to search files, too.'
-            : 'No matching commands or files.',
-        ),
-      )
+      resultsEl.replaceChildren()
+      emptyEl.textContent =
+        query.trim() === '' ? 'No commands — add one with +. Start typing to search files, too.' : 'No matching commands or files.'
+      markActive()
       return
     }
     const children: HTMLElement[] = []
@@ -165,6 +172,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     })
     rowEls = built
     resultsEl.replaceChildren(...children)
+    markActive()
   }
 
   const onFieldKeydown = (event: Event): void => {
@@ -194,6 +202,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     onKeydown: onFieldKeydown,
   })
   const resultsEl = h('div', { class: 'command-palette__results', role: 'listbox', 'aria-label': 'Results', style: `max-height: ${MAX_RESULTS_HEIGHT_PX}px` })
+  const emptyEl = h('div', { class: 'command-palette__empty' })
   const panelEl = h(
     'div',
     { class: 'command-palette__panel' },
@@ -204,6 +213,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
       fieldEl,
     ),
     resultsEl,
+    emptyEl,
   )
   const el = h('div', { class: 'command-palette', role: 'dialog', 'aria-label': 'Command Palette' }, panelEl)
 

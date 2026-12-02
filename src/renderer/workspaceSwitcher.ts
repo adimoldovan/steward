@@ -53,6 +53,14 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
     selection = index
     rowEls[index]?.classList.add(SELECTED_ROW_CLASS)
     rowEls[index]?.setAttribute('aria-selected', 'true')
+    markActive()
+  }
+
+  /** Focus stays in the field, so this is how a screen reader learns which row the arrows reached. */
+  const markActive = (): void => {
+    const active = rowEls[selection]
+    if (active === undefined) fieldEl.removeAttribute('aria-activedescendant')
+    else fieldEl.setAttribute('aria-activedescendant', active.id)
   }
 
   /** Arrow keys only: a hover that scrolled would put the pointer on the next row, and select that one. */
@@ -62,10 +70,13 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
   }
 
   const render = (): void => {
+    resultsEl.hidden = list.length === 0
+    emptyEl.hidden = list.length > 0
     if (list.length === 0) {
       rowEls = []
-      const message = fieldEl.value.trim() === '' ? 'No workspaces.' : 'No matching workspaces.'
-      resultsEl.replaceChildren(h('div', { class: 'command-palette__empty' }, message))
+      resultsEl.replaceChildren()
+      emptyEl.textContent = fieldEl.value.trim() === '' ? 'No workspaces.' : 'No matching workspaces.'
+      markActive()
       return
     }
     rowEls = list.map((row, index) => {
@@ -74,6 +85,7 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
         'div',
         {
           class: `command-palette__row${index === selection ? ' ' + SELECTED_ROW_CLASS : ''}`,
+          id,
           role: 'option',
           'aria-labelledby': `${id}-title`,
           'aria-describedby': row.parked ? `${id}-subtitle ${id}-parked` : `${id}-subtitle`,
@@ -92,6 +104,7 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
       )
     })
     resultsEl.replaceChildren(...rowEls)
+    markActive()
   }
 
   const fieldEl = h('input', {
@@ -114,6 +127,7 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
     },
   })
   const resultsEl = h('div', { class: 'command-palette__results', role: 'listbox', 'aria-label': 'Workspaces', style: `max-height: ${MAX_RESULTS_HEIGHT_PX}px` })
+  const emptyEl = h('div', { class: 'command-palette__empty' })
   const panelEl = h(
     'div',
     { class: 'command-palette__panel' },
@@ -124,6 +138,7 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
       fieldEl,
     ),
     resultsEl,
+    emptyEl,
   )
   const el = h(
     'div',
