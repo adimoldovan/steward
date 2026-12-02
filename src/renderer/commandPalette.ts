@@ -146,6 +146,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     const list = rows(current)
     resultsEl.hidden = list.length === 0
     emptyEl.hidden = list.length > 0
+    fieldEl.setAttribute('aria-expanded', String(list.length > 0))
     if (list.length === 0) {
       rowEls = []
       resultsEl.replaceChildren()
@@ -189,11 +190,15 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     }
   }
 
+  const resultsID = crypto.randomUUID()
   const fieldEl = h('input', {
     class: 'command-palette__field',
     type: 'text',
     placeholder: 'Search commands & files',
     'aria-label': 'Search commands & files',
+    role: 'combobox',
+    'aria-controls': resultsID,
+    'aria-autocomplete': 'list',
     onInput: () => {
       query = fieldEl.value
       selection = 0
@@ -201,7 +206,7 @@ export function openCommandPalette(workspace: Workspace, options: CommandPalette
     },
     onKeydown: onFieldKeydown,
   })
-  const resultsEl = h('div', { class: 'command-palette__results', role: 'listbox', 'aria-label': 'Results', style: `max-height: ${MAX_RESULTS_HEIGHT_PX}px` })
+  const resultsEl = h('div', { id: resultsID, class: 'command-palette__results', role: 'listbox', 'aria-label': 'Results', style: `max-height: ${MAX_RESULTS_HEIGHT_PX}px` })
   const emptyEl = h('div', { class: 'command-palette__empty' })
   const panelEl = h(
     'div',

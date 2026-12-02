@@ -88,7 +88,7 @@ function selectedIndex(): number {
 }
 
 function field(): HTMLInputElement {
-  return getByRole(document, 'textbox', { name: 'Search commands & files' }) as HTMLInputElement
+  return getByRole(document, 'combobox', { name: 'Search commands & files' }) as HTMLInputElement
 }
 
 function press(key: string): void {
@@ -219,6 +219,8 @@ describe('openCommandPalette', () => {
     openCommandPalette(ws, opts())
     await tick()
     const active = (): string | null => field().getAttribute('aria-activedescendant')
+    expect(field().getAttribute('aria-controls')).toBe(getByRole(document, 'listbox', { name: 'Results' }).id)
+    expect(field().getAttribute('aria-expanded')).toBe('true')
     expect(active()).toBe(paletteRows()[0]!.id)
 
     press('ArrowDown')
@@ -229,6 +231,7 @@ describe('openCommandPalette', () => {
 
     type('nothing matches this')
     expect(active()).toBeNull()
+    expect(field().getAttribute('aria-expanded')).toBe('false')
   })
 
   it('keeps the empty message out of the listbox, which may hold only options and groups', async () => {

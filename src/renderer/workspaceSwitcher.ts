@@ -72,6 +72,7 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
   const render = (): void => {
     resultsEl.hidden = list.length === 0
     emptyEl.hidden = list.length > 0
+    fieldEl.setAttribute('aria-expanded', String(list.length > 0))
     if (list.length === 0) {
       rowEls = []
       resultsEl.replaceChildren()
@@ -107,11 +108,15 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
     markActive()
   }
 
+  const resultsID = crypto.randomUUID()
   const fieldEl = h('input', {
     class: 'command-palette__field',
     type: 'text',
     placeholder: 'Open workspace',
     'aria-label': 'Open workspace',
+    role: 'combobox',
+    'aria-controls': resultsID,
+    'aria-autocomplete': 'list',
     onInput: () => {
       list = workspaceResults(fieldEl.value, all)
       selection = 0
@@ -126,7 +131,7 @@ export function openWorkspaceSwitcher(workspaces: readonly Workspace[], options:
       event.preventDefault()
     },
   })
-  const resultsEl = h('div', { class: 'command-palette__results', role: 'listbox', 'aria-label': 'Workspaces', style: `max-height: ${MAX_RESULTS_HEIGHT_PX}px` })
+  const resultsEl = h('div', { id: resultsID, class: 'command-palette__results', role: 'listbox', 'aria-label': 'Workspaces', style: `max-height: ${MAX_RESULTS_HEIGHT_PX}px` })
   const emptyEl = h('div', { class: 'command-palette__empty' })
   const panelEl = h(
     'div',

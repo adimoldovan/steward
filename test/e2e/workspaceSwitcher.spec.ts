@@ -30,7 +30,7 @@ test('Cmd+O opens a parked workspace the filter hides, from Home, and leaves it 
     await window.keyboard.press('Meta+O')
     const switcher = window.getByRole('dialog', { name: 'Open Workspace' })
     await expect(switcher).toBeVisible()
-    const field = switcher.getByRole('textbox', { name: 'Open workspace' })
+    const field = switcher.getByRole('combobox', { name: 'Open workspace' })
     await field.fill('nomatch-xyz')
     await expect(switcher.getByText('No matching workspaces.', { exact: true })).toBeVisible()
     await expect(switcher.getByRole('listbox')).toBeHidden()
@@ -63,7 +63,7 @@ test('the title-bar button opens the switcher: worktrees match on their parent, 
 
     await window.getByRole('button', { name: 'Open Workspace' }).click()
     const switcher = window.getByRole('dialog', { name: 'Open Workspace' })
-    const field = switcher.getByRole('textbox', { name: 'Open workspace' })
+    const field = switcher.getByRole('combobox', { name: 'Open workspace' })
     await expect(field).toBeFocused()
     await field.fill('docs-site')
     // The name match first, then its worktrees through their parent's name. The archived one is absent.
