@@ -246,6 +246,18 @@ describe('worktreeRow — the pull request', () => {
     expect(queryByLabel(row({ pullRequest: pullRequest({ author: null }) }), /^Opened by/)).toBeNull()
   })
 
+  it('puts the author\'s picture from the PR\'s own host before the name', () => {
+    const span = getByLabel(row(), 'Opened by alice')
+    const picture = span.querySelector('img')
+    expect(span.firstChild).toBe(picture)
+    expect(span.lastChild?.textContent).toBe('alice')
+    expect(picture?.getAttribute('src')).toMatch(/^https:\/\/github\.com\/alice\.png\?size=48&stamp=\d+$/)
+    expect(picture?.getAttribute('referrerpolicy')).toBe('no-referrer')
+    const enterprise = row({ pullRequest: pullRequest({ url: 'https://ghe.example.com/o/steward/pull/42', author: { login: 'b?b' } }) })
+    expect(getByLabel(enterprise, 'Opened by b?b').querySelector('img')?.getAttribute('src')).toMatch(/^https:\/\/ghe\.example\.com\/b%3Fb\.png\?/)
+    expect(getByLabel(row({ pullRequest: pullRequest({ url: 'file:///o/pull/42' }) }), 'Opened by alice').querySelector('img')).toBeNull()
+  })
+
   it('replaces the work-status glyph with the approval glyph when I approved the PR, and keeps both on my own approved PR', () => {
     const waiting = wtItem({ workStatus: 'waitingForCI' })
     const mine = row({ approval: 'byViewer' }, waiting)

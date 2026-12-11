@@ -617,6 +617,7 @@
 /* The author keeps its space and the folder name gives way first on a narrow sidebar. */
 .sidebar-row__secondary {
   display: flex;
+  align-items: center;
   min-width: 0;
 }
 
@@ -631,6 +632,20 @@
 .sidebar-pr-author {
   flex: none;
   white-space: pre;
+}
+
+.sidebar-pr-author {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sidebar-pr-avatar {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-round);
+  background: var(--bg-elevated);
+  object-fit: cover;
 }
 
 .sidebar-approval-badge {

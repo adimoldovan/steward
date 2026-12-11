@@ -81,30 +81,33 @@ const LAUNCH_STAMP = Date.now()
  * app restarts. Clearing it asks for nothing on its own — the next row rebuild does, which selection
  * and branch churn make frequent. `LAUNCH_STAMP` holds, so the retry asks for the same URL.
  */
-const deadLogoURLs = new Set<string>()
+const deadAvatarURLs = new Set<string>()
 
-window.addEventListener('online', () => deadLogoURLs.clear())
+window.addEventListener('online', () => deadAvatarURLs.clear())
 
 /**
- * The workspace's GitHub owner avatar, drawn in place of the `data-initial` letter that
- * `sidebar.css` renders when no image is there. One box in both sidebar states. A failed load —
- * offline, a 404 from a host that serves no avatar, a remote that isn't GitHub at all — removes the
- * element, and the `:has()` rule hands the row back its letter with no state to keep in sync. `null`
- * for a workspace with no remote, so nothing is requested.
+ * A GitHub avatar: the workspace's owner logo, or a pull request author's picture. `null` asks
+ * for nothing. A failed load (offline, a 404 from a host that serves no avatar, a remote that
+ * isn't GitHub at all) removes the element.
+ *
+ * The logo is drawn in place of the `data-initial` letter that `sidebar.css` renders when no image
+ * is there, one box in both sidebar states. When the logo is removed, the `:has()` rule gives the
+ * row back its letter with no state to keep in sync.
  *
  * `referrerpolicy` because the avatar's host has no business knowing where the request came from,
  * and `alt=""` because the row's name and `title` already say which workspace this is — a logo is
- * decoration, and naming it again would only make a screen reader repeat itself.
+ * decoration, and naming it again would only make a screen reader repeat itself. The same holds
+ * for an author's picture: the span's `aria-label` names the author.
  */
-function workspaceLogo(url: string | null): HTMLElement | null {
-  if (url === null || deadLogoURLs.has(url)) return null
+function githubAvatar(url: string | null, className = 'sidebar-logo'): HTMLElement | null {
+  if (url === null || deadAvatarURLs.has(url)) return null
   const img = h('img', {
-    class: 'sidebar-logo',
+    class: className,
     src: `${url}?size=48&stamp=${LAUNCH_STAMP}`,
     alt: '',
     referrerpolicy: 'no-referrer',
     onError: () => {
-      deadLogoURLs.add(url)
+      deadAvatarURLs.add(url)
       img.remove()
     },
   })
@@ -254,7 +257,7 @@ export function workspaceRow(
       onKeydown: onEnterOrSpace(options.onSelect),
       onContextmenu: onlyMouse(options.onContextMenu),
     },
-    workspaceLogo(options.logoURL),
+    githubAvatar(options.logoURL),
     // One column beside the logo: a flattened row would stack the logo above the name.
     h(
       'div',
@@ -341,6 +344,13 @@ function approvalBadge(approval: PullRequestApproval | null): HTMLElement | null
   })
 }
 
+/** GitHub serves `https://<host>/<login>.png` on github.com and on Enterprise hosts alike. */
+function authorAvatarURL(pullRequest: WorktreePullRequest | null): string | null {
+  const login = pullRequest?.author?.login
+  const parsed = pullRequest === null ? null : URL.parse(pullRequest.url)
+  return login === undefined || parsed?.protocol !== 'https:' ? null : `${parsed.origin}/${encodeURIComponent(login)}.png`
+}
+
 export function worktreeRow(
   item: Extract<SidebarItem, { kind: 'worktree' }>,
   options: WorktreeRowOptions,
@@ -381,6 +391,7 @@ export function worktreeRow(
             ? h(
                 'span',
                 { class: 'sidebar-pr-author', title: `Pull request opened by ${author}`, 'aria-label': `Opened by ${author}` },
+                githubAvatar(authorAvatarURL(pr), 'sidebar-pr-avatar'),
                 author,
               )
             : null,
