@@ -282,6 +282,42 @@ describe(
       expect(git(['worktree', 'list', '--porcelain'])).not.toContain('feature-a')
     })
 
+    // MUTATION: without the check git deletes what it can, then its record, and leaves an orphan
+    // folder that every later remove refuses as "not a working tree".
+    it('removeWorktree refuses up front when a folder inside cannot be emptied, and keeps git\'s record', async () => {
+      makeRepoWithCommit(repo)
+      const path = worktreePath('feature-a')
+      cleanupDirs.push(dirname(path))
+      await addWorktree('feature-a', path, repo)
+      const stuck = join(path, 'stuck')
+      await mkdir(stuck)
+      await writeFile(join(stuck, 'file.txt'), 'x\n')
+      await chmod(stuck, 0o555)
+
+      try {
+        const outcome = await removeWorktree(path, repo, true)
+
+        expect(outcome).toEqual({ ok: false, message: `Could not remove worktree: this account can't delete ${stuck}, so nothing was removed.` })
+        expect(git(['worktree', 'list', '--porcelain'])).toContain('feature-a')
+        expect((await stat(join(path, '.git'))).isFile()).toBe(true)
+      } finally {
+        await chmod(stuck, 0o755)
+      }
+      expect(await removeWorktree(path, repo, true)).toEqual({ ok: true })
+    })
+
+    it('removeWorktree names a folder git no longer tracks instead of passing on git\'s bare refusal', async () => {
+      makeRepoWithCommit(repo)
+      const path = worktreePath('orphan')
+      cleanupDirs.push(dirname(path))
+      await mkdir(path, { recursive: true })
+
+      const outcome = await removeWorktree(path, repo, true)
+
+      expect(outcome.ok).toBe(false)
+      if (!outcome.ok) expect(outcome.message).toContain(`git no longer knows ${path} as a worktree`)
+    })
+
     it('removeWorktree with force leaves a locked worktree without its .git file alone', async () => {
       makeRepoWithCommit(repo)
       const path = worktreePath('feature-a')

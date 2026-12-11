@@ -1,4 +1,5 @@
-import { mkdir, readdir, readFile, realpath, rmdir, stat, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { access, mkdir, readdir, readFile, realpath, rmdir, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { GitWriteOutcome } from '../shared/gitNetwork.ts'
 import type { ExistingWorktreeEntry, ExistingWorktreesResult } from '../shared/gitWorktree.ts'
@@ -127,17 +128,105 @@ export const REMOVE_TIMEOUT_MS = 10 * 60_000
  * that refusal comes back as `{ ok: false, message }` — the answer to show the user, not an error to
  * swallow. `force: true` is for a deliberate purge (the archive auto-purge), discarding whatever is
  * there.
+ *
+ * A worktree folder owned by another account (a sandbox agent's) is removed as that account, via
+ * `runGit`'s `runAsUid`. If sudo refuses, or the owner is this account, a folder this account can't
+ * empty stops the remove before git runs. `ownUid` is a test seam.
  */
-export async function removeWorktree(worktreePath: string, repo: string, force = false): Promise<GitWriteOutcome> {
+export async function removeWorktree(
+  worktreePath: string,
+  repo: string,
+  force = false,
+  ownUid = process.getuid?.(),
+): Promise<GitWriteOutcome> {
   const args = force ? ['worktree', 'remove', '--force', worktreePath] : ['worktree', 'remove', worktreePath]
-  const result = await runGit(args, repo, { timeoutMs: REMOVE_TIMEOUT_MS })
-  const message = gitFailureMessage(result, 'Could not remove worktree')
-  if (message === null) return { ok: true }
-  if (force && (await restoreDotGit(worktreePath, repo))) {
-    const retried = await runGit(args, repo, { timeoutMs: REMOVE_TIMEOUT_MS })
-    if (gitFailureMessage(retried, 'Could not remove worktree') === null) return { ok: true }
+  const owner = (await stat(worktreePath).catch(() => null))?.uid
+
+  // A sandbox account's worktree holds folders only it can empty (pnpm makes them without the
+  // inherited ACL). Git deletes its record even when the folder delete fails, so a remove as the
+  // wrong account leaves an orphan folder that every later remove refuses as "not a working tree".
+  if (owner !== undefined && ownUid !== undefined && owner !== ownUid) {
+    const asOwner = await runRemove(args, worktreePath, repo, force, owner)
+    if (asOwner.ok || !asOwner.sudoRefused) return asOwner.outcome
   }
-  return { ok: false, message }
+
+  if (owner !== undefined) {
+    const blocked = await firstUndeletable(worktreePath)
+    if (blocked !== null) {
+      return {
+        ok: false,
+        message: `Could not remove worktree: this account can't delete ${blocked}, so nothing was removed.`,
+      }
+    }
+  }
+  return (await runRemove(args, worktreePath, repo, force)).outcome
+}
+
+async function runRemove(
+  args: readonly string[],
+  worktreePath: string,
+  repo: string,
+  force: boolean,
+  runAsUid?: number,
+): Promise<{ ok: boolean; sudoRefused: boolean; outcome: GitWriteOutcome }> {
+  const options = { timeoutMs: REMOVE_TIMEOUT_MS, ...(runAsUid === undefined ? {} : { runAsUid }) }
+  // `spawn` throws, rather than failing the launch, where sudo itself is forbidden (an agent sandbox).
+  const result = await runGit(args, repo, options).catch((error: unknown) => {
+    if (runAsUid === undefined) throw error
+    return null
+  })
+  if (result === null) return { ok: false, sudoRefused: true, outcome: { ok: false, message: 'Could not run sudo.' } }
+  const message = gitFailureMessage(result, 'Could not remove worktree')
+  if (message === null) return { ok: true, sudoRefused: false, outcome: { ok: true } }
+  const sudoRefused =
+    runAsUid !== undefined &&
+    ((result.status === null && !result.timedOut) || result.stderr.toString('utf8').startsWith('sudo:'))
+  if (force && (await restoreDotGit(worktreePath, repo))) {
+    const retried = await runGit(args, repo, options)
+    if (gitFailureMessage(retried, 'Could not remove worktree') === null) {
+      return { ok: true, sudoRefused: false, outcome: { ok: true } }
+    }
+  }
+  const orphan = /is not a working tree/.test(message) && (await exists(worktreePath))
+  return {
+    ok: false,
+    sudoRefused,
+    outcome: {
+      ok: false,
+      message: orphan
+        ? `Could not remove worktree: git no longer knows ${worktreePath} as a worktree. If an earlier ` +
+          'remove left it behind, delete the folder by hand.'
+        : message,
+    },
+  }
+}
+
+/**
+ * The first path under `root` (or `root` itself) that this account can't delete: a folder it can't
+ * list and write into, which leaves its entries stuck. Symlinks are not followed. `null` when all is clear.
+ */
+async function firstUndeletable(root: string): Promise<string | null> {
+  const writable = (path: string): Promise<boolean> =>
+    access(path, constants.R_OK | constants.W_OK | constants.X_OK).then(
+      () => true,
+      () => false,
+    )
+  if (!(await writable(dirname(root)))) return root
+  let level = [root]
+  while (level.length > 0) {
+    const checks = await Promise.all(level.map(async (dir) => ((await writable(dir)) ? null : dir)))
+    const blocked = checks.find((dir) => dir !== null)
+    if (blocked !== undefined && blocked !== null) return blocked
+    const children = await Promise.all(
+      level.map(async (dir) =>
+        (await readdir(dir, { withFileTypes: true }).catch(() => []))
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => join(dir, entry.name)),
+      ),
+    )
+    level = children.flat()
+  }
+  return null
 }
 
 /**

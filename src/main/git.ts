@@ -21,7 +21,17 @@ export interface RunGitOptions {
    * the workspace root passes a required `attributedTo`.
    */
   readonly attributedTo?: string
+  /**
+   * Runs git as this account through `sudo -n -H -u '#<uid>'`, never prompting. Sandvault's sudoers
+   * grant lets the host account run `/usr/bin/env` as the sandbox account, so the argv goes through
+   * it. `-H` matters: without it git, as that account, dies reading the caller's unreadable
+   * `~/.config/git/config`. A refused sudo exits non-zero with stderr starting `sudo:`, or fails to launch at all.
+   */
+  readonly runAsUid?: number
 }
+
+/** The sudo program, never a PATH lookup. */
+export const SUDO = '/usr/bin/sudo'
 
 /**
  * `status`/`timedOut` disambiguate the two ways a process never reports an exit code: a launch
@@ -53,7 +63,11 @@ export function runGit(args: readonly string[], cwd: string, options: RunGitOpti
   // the log file (`flushActivityLog` waits for the write itself).
   const keyPromise = activityKey(directory)
   return new Promise((resolve) => {
-    const child = spawn(GIT, [...args], {
+    const [command, argv] =
+      options.runAsUid === undefined
+        ? [GIT, [...args]]
+        : [SUDO, ['-n', '-H', '-u', `#${options.runAsUid}`, '/usr/bin/env', GIT, ...args]]
+    const child = spawn(command, argv, {
       cwd,
       env: { ...process.env, ...options.env },
       stdio: ['ignore', 'pipe', 'pipe'],
