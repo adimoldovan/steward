@@ -93,6 +93,7 @@ function pushWorktreeState(state: Partial<WorktreeFlowsState>): void {
     archivingIDs: [],
     removingIDs: [],
     errors: [],
+    errorForceDeleteID: null,
     confirmingDirtyArchive: null,
     ...state,
   }

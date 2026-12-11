@@ -49,6 +49,7 @@ export function stubStewardApi(overrides: StewardApiOverrides = {}): StewardApi 
       archive: () => Promise.resolve(null),
       commitArchive: () => Promise.resolve(null),
       delete: () => Promise.resolve(null),
+      forceDelete: () => Promise.resolve(null),
       advanceDirtyArchive: () => {},
       dismissError: () => {},
       onStateChanged: () => () => {},

@@ -247,6 +247,7 @@ const worktreeInvokeCases: ReadonlyArray<[string, unknown[], () => unknown]> = [
   ['worktrees.archive', ['w', false], () => api.worktrees.archive('w')],
   ['worktrees.commitArchive', ['w', true], () => api.worktrees.commitArchive('w')],
   ['worktrees.delete', ['w'], () => api.worktrees.delete('w')],
+  ['worktrees.forceDelete', ['w', true], () => api.worktrees.forceDelete('w')],
   ['workspaces.recheckPullRequest', ['w'], () => api.workspaces.recheckPullRequest('w')],
 ]
 
@@ -364,7 +365,10 @@ describe('table coverage', () => {
 
   // The rows above only ask whether main serves a channel, so a member wired to another member's
   // channel would pass them. Two members share a channel in one direction only where listed here.
-  const SHARED_CHANNELS: ReadonlyArray<readonly string[]> = [['worktrees.archive', 'worktrees.commitArchive']]
+  const SHARED_CHANNELS: ReadonlyArray<readonly string[]> = [
+    ['worktrees.archive', 'worktrees.commitArchive'],
+    ['worktrees.delete', 'worktrees.forceDelete'],
+  ]
 
   it('gives each member a channel of its own', () => {
     const channelOf = new Map<string, string>()

@@ -7,7 +7,8 @@ import { toReferenceDate } from '../shared/configFile.ts'
 /**
  * The home view's Archived Worktrees section, which `View ▸ Show Archived Worktrees` scrolls to. Restore is a plain config mutation; `Delete…` is not — it runs
  * `WorktreeFlows.permanentlyDeleteWorktree` through `worktrees:delete`, which confirms and then
- * takes the worktree off disk with a non-force `git worktree remove`. Each row carries the
+ * takes the worktree off disk with a non-force `git worktree remove`. If git refuses, the error
+ * alert can offer Force Delete. Each row carries the
  * retention caption that says when the auto-purge will do
  * the same thing unasked.
  */

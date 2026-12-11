@@ -170,8 +170,10 @@ const api = {
     /** The dirty-archive confirmation's Archive button: archive past the check that stopped it, and
      *  advance the queue, in one call. Same channel as `archive`, which is the same operation. */
     commitArchive: (id: string): Promise<string | null> => ipcRenderer.invoke('worktrees:archive', id, true),
-    /** The archived list's `Delete…`: confirmed, then a non-force `git worktree remove`. */
+    /** The archived list's `Delete…`: confirmed, then a non-force `git worktree remove`. See `forceDelete`. */
     delete: (id: string): Promise<string | null> => ipcRenderer.invoke('worktrees:delete', id),
+    /** The worktree error alert's Force Delete, after git refused `delete`. Same channel, forced. */
+    forceDelete: (id: string): Promise<string | null> => ipcRenderer.invoke('worktrees:delete', id, true),
     /** Cancel, Escape and a backdrop click on the dirty-archive confirmation. Idempotent by design. */
     advanceDirtyArchive: (): void => ipcRenderer.send('worktrees:advanceDirtyArchive'),
     /** The alert's OK button for the oldest queued error. */

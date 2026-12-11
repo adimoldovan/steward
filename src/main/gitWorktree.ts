@@ -126,8 +126,8 @@ export const REMOVE_TIMEOUT_MS = 10 * 60_000
  * Remove the worktree at `worktreePath` (`git worktree remove [--force] <path>`, run in `repo`).
  * Without `force` (the default) git refuses a worktree with uncommitted or untracked changes, and
  * that refusal comes back as `{ ok: false, message }` — the answer to show the user, not an error to
- * swallow. `force: true` is for a deliberate purge (the archive auto-purge), discarding whatever is
- * there.
+ * swallow. `force: true` is for the archive auto-purge and the error alert's Force Delete,
+ * discarding whatever is there.
  *
  * A worktree folder owned by another account (a sandbox agent's) is removed as that account, via
  * `runGit`'s `runAsUid`. If sudo refuses, or the owner is this account, a folder this account can't

@@ -42,6 +42,7 @@ function emptyWorktreeFlowsState(): WorktreeFlowsState {
     archivingIDs: [],
     removingIDs: [],
     errors: [],
+    errorForceDeleteID: null,
     confirmingDirtyArchive: null,
   }
 }
@@ -176,6 +177,7 @@ function stubApi(overrides: {
     archive?: (id: string) => Promise<string | null>
     commitArchive?: (id: string) => Promise<string | null>
     delete?: (id: string) => Promise<string | null>
+    forceDelete?: (id: string) => Promise<string | null>
     advanceDirtyArchive?: () => void
     dismissError?: () => void
   }
@@ -1625,6 +1627,50 @@ describe('the worktree error alert', () => {
     )
 
     expect(writeText).toHaveBeenCalledWith('run: git worktree remove --force /path')
+    sidebar.dispose()
+  })
+
+  it('offers Force Delete, with Cancel in place of OK, for a delete that --force overrides', async () => {
+    const forceDelete = vi.fn(() => Promise.resolve(null))
+    const dismissError = vi.fn()
+    vi.stubGlobal('steward', stubApi({ worktrees: { forceDelete, dismissError } }))
+    const sidebar = newSidebar()
+    await sidebar.ready
+    pushWorktreeState({ errors: ['boom'] })
+    expect(queryAllByRole(getByRole(sidebar.el, 'alertdialog'), 'button').map((b) => b.textContent)).toEqual(['Copy', 'OK'])
+
+    pushWorktreeState({ errors: ['dirty, use --force'], errorForceDeleteID: 'wt' })
+    let alert = getByRole(sidebar.el, 'alertdialog')
+    getByRole(alert, 'button', { name: 'Cancel' }).click()
+    expect(dismissError).toHaveBeenCalledOnce()
+    dismissError.mockClear()
+
+    pushWorktreeState({ errors: ['dirty again, use --force'], errorForceDeleteID: 'wt' })
+    alert = getByRole(sidebar.el, 'alertdialog')
+    expect(queryAllByRole(alert, 'button').map((b) => b.textContent)).toEqual(['Copy', 'Cancel', 'Force Delete'])
+    expect(alert.textContent).toContain('You cannot undo it.')
+
+    getByRole(alert, 'button', { name: 'Force Delete' }).click()
+    getByRole(alert, 'button', { name: 'Force Delete' }).click()
+    expect(forceDelete).toHaveBeenCalledTimes(1)
+    expect(forceDelete).toHaveBeenCalledWith('wt')
+    expect(dismissError).not.toHaveBeenCalled()
+
+    getByRole(alert, 'button', { name: 'Cancel' }).click()
+    expect(dismissError).not.toHaveBeenCalled()
+    sidebar.dispose()
+  })
+
+  it('hides Force Delete while a local refusal is the message on screen', async () => {
+    vi.stubGlobal('steward', stubApi({}))
+    const sidebar = newSidebar()
+    await sidebar.ready
+    sidebar.showWorktreeRefusal('local refusal')
+    pushWorktreeState({ errors: ['dirty, use --force'], errorForceDeleteID: 'wt' })
+
+    const alert = getByRole(sidebar.el, 'alertdialog')
+    expect(alert.textContent).toContain('local refusal')
+    expect(queryAllByRole(alert, 'button').map((b) => b.textContent)).toEqual(['Copy', 'OK'])
     sidebar.dispose()
   })
 

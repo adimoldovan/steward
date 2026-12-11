@@ -259,8 +259,8 @@
 
 .viewer-alert__message {
   color: var(--fg-muted);
-  /* The dirty-archive confirmation (`sidebar.ts`) is the one two-paragraph message; every other
-     spec is a single line with no newline in it, so this changes nothing for them. */
+  /* The dirty-archive confirmation and the force-delete offer (`sidebar.ts`) have two paragraphs;
+     every other spec is a single line with no newline in it, so this changes nothing for them. */
   white-space: pre-line;
 }
 

@@ -179,6 +179,8 @@ export interface WorktreeFlowsState {
   readonly archivingIDs: readonly string[]
   readonly removingIDs: readonly string[]
   readonly errors: readonly string[]
+  /** The archived worktree that `errors[0]`'s alert may force delete, or null. */
+  readonly errorForceDeleteID: string | null
   /**
    * The dirty worktree whose archive confirmation is up, or null. The confirmation is renderer-side,
    * so the state driving it crosses the wire; the whole `Workspace` rather than its id, because the
@@ -276,7 +278,7 @@ export class WorktreeFlows {
   private readonly removing = new Set<string>()
 
   /** A list, not a single value: two operations failing close together must not overwrite each other. */
-  private readonly errorList: string[] = []
+  private readonly errorList: { message: string; forceDeleteID: string | null }[] = []
 
   private confirming: Workspace | null = null
   private readonly queuedDirtyArchives: Workspace[] = []
@@ -304,7 +306,23 @@ export class WorktreeFlows {
   }
 
   get errors(): readonly string[] {
-    return this.errorList
+    return this.errorList.map((error) => error.message)
+  }
+
+  get errorForceDeleteID(): string | null {
+    return this.errorList[0]?.forceDeleteID ?? null
+  }
+
+  /**
+   * Drop the error that offered a force delete of `id`, and say whether there was one. Main
+   * forces a delete only when this is true, so the renderer cannot force one that no alert offered.
+   */
+  takeForceDeleteOffer(id: string): boolean {
+    const index = this.errorList.findIndex((error) => error.forceDeleteID === id)
+    if (index === -1) return false
+    this.errorList.splice(index, 1)
+    this.notify()
+    return true
   }
 
   /** The dirty worktree whose archive confirmation is up, or null when none is. */
@@ -328,8 +346,8 @@ export class WorktreeFlows {
     for (const listener of [...this.listeners]) listener()
   }
 
-  private report(message: string): void {
-    this.errorList.push(message)
+  private report(message: string, forceDeleteID: string | null = null): void {
+    this.errorList.push({ message, forceDeleteID })
     if (this.errorList.length > MAX_ERRORS) this.errorList.shift()
     this.notify()
   }
@@ -982,8 +1000,8 @@ export class WorktreeFlows {
 
   /**
    * Permanently delete an archived worktree: `git worktree remove` in the parent repo, then reclaim
-   * its persisted state and drop the entry. `force` is the purge's — true even for a dirty worktree
-   * past retention, and never prompted — `suppressError` keeps a deterministically failing purge
+   * its persisted state and drop the entry. `force` is true for the purge (a dirty worktree past
+   * retention) and for the error alert's Force Delete, and is never prompted. `suppressError` keeps a deterministically failing purge
    * target from alerting on every foreground.
    *
    * The confirmation comes before any eviction: an evicted, unsaved editor buffer leaves the file
@@ -1029,7 +1047,9 @@ export class WorktreeFlows {
         await this.dropArchivedEntry(worktree)
         return
       }
-      if (!suppressError) this.report(result.message)
+      // Git says "use --force" when it refuses a worktree with changes in it. Match the phrase, not
+      // the flag, because other refusals quote a path, which can hold `--force`.
+      if (!suppressError) this.report(result.message, !force && /\buse --force\b/.test(result.message) ? worktree.id : null)
     } finally {
       this.removing.delete(worktree.id)
       this.notify()

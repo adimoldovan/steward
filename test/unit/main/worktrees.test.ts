@@ -367,7 +367,7 @@ describe('worktrees:rename', () => {
     await handlers.get('worktrees:rename')!({}, 'child', 'new-name')
 
     expect(refreshBranches).toHaveBeenCalledTimes(1)
-    const idle = { creatingParentIDs: [], renamingIDs: [], archivingIDs: [], removingIDs: [], errors: [], confirmingDirtyArchive: null }
+    const idle = { creatingParentIDs: [], renamingIDs: [], archivingIDs: [], removingIDs: [], errors: [], errorForceDeleteID: null, confirmingDirtyArchive: null }
     const statePushes = broadcast.mock.calls.filter(([channel]) => channel === 'worktrees:state')
     expect(statePushes[0]?.[1]).toEqual({ ...idle, renamingIDs: ['child'] })
     expect(statePushes.at(-1)?.[1]).toEqual(idle)
@@ -747,6 +747,29 @@ describe('the archive, delete and dismiss channels', () => {
       workspaces: Array<{ id: string }>
     }
     expect(written.workspaces.map((entry) => entry.id)).toEqual(['parent'])
+  })
+
+  it('force deletes only a worktree whose failed delete offered it, without asking again', async () => {
+    await archived(800_000_000)
+    await mkdir(join(home, 'repo-worktrees', 'fix-thing'), { recursive: true })
+    gitFns.removeWorktree.mockResolvedValueOnce({ ok: false, message: 'contains modified or untracked files, use --force to delete it' })
+    dialogAnswer.response = 0
+    const flows = registerWorktreeHandlers(fakeSessions(), async () => {}, () => {}, unsaved)
+
+    expect(await handlers.get('worktrees:delete')!({}, 'child', true)).toBe("Can't force delete the worktree: nothing offered it.")
+    expect(gitFns.removeWorktree).not.toHaveBeenCalled()
+
+    expect(await handlers.get('worktrees:delete')!({}, 'child')).toBeNull()
+    await writeWorkspaces(fixture())
+    expect(await handlers.get('worktrees:delete')!({}, 'child', true)).toBe("Can't delete the worktree: not an archived worktree.")
+    expect(flows.errorForceDeleteID).toBe('child')
+
+    await archived(800_000_000)
+    gitFns.removeWorktree.mockResolvedValueOnce({ ok: true })
+    expect(await handlers.get('worktrees:delete')!({}, 'child', true)).toBeNull()
+
+    expect(gitFns.removeWorktree.mock.calls.map((call) => call[2])).toEqual([false, true])
+    expect(renderer.asked).toHaveLength(1)
   })
 
   it.each([

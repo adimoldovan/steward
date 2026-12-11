@@ -155,10 +155,11 @@ export class SidebarView implements View {
   private disposeDirtyArchiveOverlay: (() => void) | null = null
   /** Mirrors `WorktreeFlowsState.errors` — only `[0]` is ever shown. */
   private worktreeFlowErrors: readonly string[] = []
+  private worktreeFlowForceDeleteID: string | null = null
   /** The newest refusal from `create`/`quickCreate`/`rename` — not part of the flow queue above;
    *  the renderer holds only the latest one itself. */
   private worktreeRefusal: string | null = null
-  private renderedWorktreeAlertMessage: string | null = null
+  private renderedWorktreeAlertKey: string | null = null
   private worktreeAlertEl: HTMLElement | null = null
   private disposeWorktreeAlertOverlay: (() => void) | null = null
   /** The selection the unpark prompt has already been shown for. Keep Parked is an answer, so it
@@ -239,6 +240,7 @@ export class SidebarView implements View {
         this.removingWorktreeIDs = new Set(state.removingIDs)
         this.confirmingDirtyArchive = state.confirmingDirtyArchive
         this.worktreeFlowErrors = state.errors
+        this.worktreeFlowForceDeleteID = state.errorForceDeleteID
         this.rebuild()
         this.renderWorktreeAlert()
         this.renderDirtyArchiveAlert()
@@ -635,8 +637,10 @@ export class SidebarView implements View {
   private renderWorktreeAlert(): void {
     const message =
       this.confirmingDirtyArchive !== null || this.closeUnparkAlert !== null ? null : this.worktreeRefusal ?? this.worktreeFlowErrors[0] ?? null
-    if (message === this.renderedWorktreeAlertMessage) return
-    this.renderedWorktreeAlertMessage = message
+    const forceDeleteID = this.worktreeRefusal === null ? this.worktreeFlowForceDeleteID : null
+    const key = message === null ? null : `${forceDeleteID ?? ''}\n${message}`
+    if (key === this.renderedWorktreeAlertKey) return
+    this.renderedWorktreeAlertKey = key
     this.disposeWorktreeAlertOverlay?.()
     this.disposeWorktreeAlertOverlay = null
     this.worktreeAlertEl?.remove()
@@ -645,7 +649,10 @@ export class SidebarView implements View {
 
     // Routes to the source actually showing: a flow error drops the oldest queued one; a
     // local refusal just clears the slot. Both OK and Escape call this — never a bare unmount.
+    // After Force Delete it does nothing: main drops that error itself, so a dismiss would drop the next one.
+    let forceDeleteSent = false
     const dismiss = (): void => {
+      if (forceDeleteSent) return
       if (this.worktreeRefusal !== null) {
         this.worktreeRefusal = null
         this.renderWorktreeAlert()
@@ -653,14 +660,34 @@ export class SidebarView implements View {
         window.steward.worktrees.dismissError()
       }
     }
-    const spec: AlertSpec = {
-      title: 'Worktree Error',
-      message,
-      buttons: [
-        { label: 'Copy', run: () => copyToClipboard(message) },
-        { label: 'OK', kind: 'cancel', run: dismiss },
-      ],
-    }
+    const spec: AlertSpec =
+      forceDeleteID === null
+        ? {
+            title: 'Worktree Error',
+            message,
+            buttons: [
+              { label: 'Copy', run: () => copyToClipboard(message) },
+              { label: 'OK', kind: 'cancel', run: dismiss },
+            ],
+          }
+        : {
+            title: 'Worktree Error',
+            message: `${message}\n\nForce Delete deletes the folder and every change in it. You cannot undo it.`,
+            buttons: [
+              { label: 'Copy', run: () => copyToClipboard(message) },
+              { label: 'Cancel', kind: 'cancel', run: dismiss },
+              {
+                label: 'Force Delete',
+                kind: 'destructive',
+                // Once only: the alert stays up until main's push, and a second click would find the offer gone.
+                run: () => {
+                  if (forceDeleteSent) return
+                  forceDeleteSent = true
+                  void window.steward.worktrees.forceDelete(forceDeleteID).then((refusal) => this.showWorktreeRefusal(refusal))
+                },
+              },
+            ],
+          }
     this.worktreeAlertEl = alertElement(spec, 'sidebar-alert-backdrop')
     const unregister = registerOverlay()
     // No outside-click close: this alert is modal. Escape routes through the same `dismiss`

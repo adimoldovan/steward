@@ -275,6 +275,7 @@ export function pushPayload(flows: {
   readonly archivingIDs: ReadonlySet<string>
   readonly removingIDs: ReadonlySet<string>
   readonly errors: readonly string[]
+  readonly errorForceDeleteID: string | null
   readonly confirmingDirtyArchive: Workspace | null
 }): WorktreeFlowsState {
   return {
@@ -283,6 +284,7 @@ export function pushPayload(flows: {
     archivingIDs: [...flows.archivingIDs],
     removingIDs: [...flows.removingIDs],
     errors: [...flows.errors],
+    errorForceDeleteID: flows.errorForceDeleteID,
     confirmingDirtyArchive: flows.confirmingDirtyArchive,
   }
 }
@@ -595,15 +597,16 @@ export function registerWorktreeHandlers(
     return null
   })
 
-  ipcMain.handle('worktrees:delete', async (_event, id: unknown): Promise<string | null> => {
+  ipcMain.handle('worktrees:delete', async (_event, id: unknown, force: unknown): Promise<string | null> => {
     if (typeof id !== 'string') return "Can't delete the worktree: invalid request."
     const result = await readWorkspaces()
     if (!result.ok) return CONFIG_UNREADABLE
     const worktree = result.workspaces.find((candidate) => candidate.id === id)
     if (worktree === undefined) return "Can't delete the worktree: unknown workspace."
     if (!isPurgeableArchive(worktree)) return "Can't delete the worktree: not an archived worktree."
-    // Never forced: the interactive delete confirms first, and only the purge skips that.
-    await flows.permanentlyDeleteWorktree(worktree, false)
+    // Forced only from the alert of a delete that git refused: that alert is the confirmation.
+    if (force === true && !flows.takeForceDeleteOffer(id)) return "Can't force delete the worktree: nothing offered it."
+    await flows.permanentlyDeleteWorktree(worktree, force === true)
     return null
   })
 

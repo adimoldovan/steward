@@ -1522,8 +1522,42 @@ describe('permanentlyDeleteWorktree', () => {
     await flows.permanentlyDeleteWorktree(child, false)
 
     expect(flows.errors).toEqual(['worktree is dirty'])
+    expect(flows.errorForceDeleteID).toBeNull()
     expect(store.list).toHaveLength(2)
     expect(rec.evictedState).toEqual([])
+  })
+
+  it('offers a force delete only for a refusal that --force overrides, and takes the offer once', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archivedAt: 1 })
+    const refusal = "fatal: '/Users/me/wt' contains modified or untracked files, use --force to delete it"
+    const { flows } = harness([repo, child], {
+      git: { removeResult: { ok: false, message: refusal } },
+      existingDirectories: ['/Users/me/wt'],
+    })
+
+    expect(flows.takeForceDeleteOffer('wt')).toBe(false)
+    await flows.permanentlyDeleteWorktree(child, false)
+    expect(flows.errors).toEqual([refusal])
+    expect(flows.errorForceDeleteID).toBe('wt')
+
+    expect(flows.takeForceDeleteOffer('wt')).toBe(true)
+    expect(flows.errors).toEqual([])
+    expect(flows.takeForceDeleteOffer('wt')).toBe(false)
+
+    await flows.permanentlyDeleteWorktree(child, true)
+    expect(flows.errors).toEqual([refusal])
+    expect(flows.errorForceDeleteID).toBeNull()
+  })
+
+  it('makes no offer when `--force` is only part of a quoted path', async () => {
+    const child = workspace({ id: 'wt', parentID: 'repo', archivedAt: 1 })
+    const { flows } = harness([repo, child], {
+      git: { removeResult: { ok: false, message: "this account can't delete /Users/me/a --force b/x" } },
+      existingDirectories: ['/Users/me/wt'],
+    })
+
+    await flows.permanentlyDeleteWorktree(child, false)
+    expect(flows.errorForceDeleteID).toBeNull()
   })
 
   it('drops the entry anyway when the directory is already gone, so the purge cannot wedge', async () => {
