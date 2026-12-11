@@ -78,6 +78,7 @@ describe('parseConfig', () => {
     ['a non-string remoteCommand', '"remoteCommand": []', ['non-string "remoteCommand"']],
     ['a non-boolean autoPullOnActivate', '"autoPullOnActivate": "yes"', ['non-boolean "autoPullOnActivate"']],
     ['a non-boolean parked', '"parked": "yes"', ['non-boolean "parked"']],
+    ['a non-boolean permanent', '"permanent": 1', ['non-boolean "permanent"']],
     ['a non-string archiveCommand', '"archiveCommand": 1', ['"a"', 'archiveCommand']],
   ])('fails the whole parse, naming the workspace, on %s', (_name, field, contains) => {
     const result = parseConfig(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", ${field} } ] }`, path)
@@ -444,10 +445,16 @@ describe('serializeConfig — merge by difference, not by overwrite', () => {
     expect(output.workspaces[0]?.autoPullOnActivate).toBe(value)
   })
 
+  it('reads a permanent workspace as unparked', () => {
+    const result = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "parked": true, "permanent": true } ] }')
+    expect(result.workspaces[0]).toMatchObject({ permanent: true, parked: false })
+  })
+
   // The on-disk spelling of a set field, and no key at all once it is back at its default.
   it.each([
     ['browserURL', 'http://localhost:3000', 'http://localhost:3000', null],
     ['parked', true, true, false],
+    ['permanent', true, true, false],
     ['ghCommand', 'ghe', 'ghe', null],
     ['archiveCommand', 'down', 'down', null],
     ['group', 'Work', 'Work', null],

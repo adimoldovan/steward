@@ -14,7 +14,7 @@ import { confirmRemoveWorkspace } from './confirmRemoveWorkspace.ts'
 import { FILE_TREE_MENU_ITEM_ID, SIDEBAR_MENU_ITEM_ID } from './menu.ts'
 import type { MenuChannel } from '../shared/menu.ts'
 import type { MutateOutcome } from '../shared/workspaceMutate.ts'
-import { commandList, expandTilde, isLiveGitWorktree, rootWorkspaces, type Workspace } from '../shared/workspace.ts'
+import { commandList, expandTilde, isArchived, isLiveGitWorktree, rootWorkspaces, type Workspace } from '../shared/workspace.ts'
 import {
   evictWorktreeState,
   mutateWorkspacesDetailed,
@@ -288,8 +288,24 @@ export function registerHandlers(
   sessions.onExit((key, exitCode) => broadcast('terminals:exit', key, exitCode))
   const idleSweep = new IdleSweep(sessions)
   const loadIdleEviction = (): void => void idleSweep.load(readIdleEviction)
+  const keepsRunning = (workspace: Workspace): boolean => workspace.permanent && !isArchived(workspace)
+  // Two reads can finish out of order; only the newest one is applied, as in `IdleSweep.load`.
+  let permanentLoads = 0
+  const loadPermanent = async (): Promise<Workspace[]> => {
+    const load = ++permanentLoads
+    const result = await readWorkspaces()
+    const list = result.ok ? result.workspaces : []
+    if (load === permanentLoads) idleSweep.setPermanent(new Set(list.filter((workspace) => workspace.permanent).map((workspace) => workspace.id)))
+    return list
+  }
   loadIdleEviction()
   onConfigChanged(loadIdleEviction)
+  onConfigChanged(() => void loadPermanent())
+  void loadPermanent().then((list) => {
+    for (const workspace of list) {
+      if (keepsRunning(workspace)) sessions.open(workspace, list)
+    }
+  })
 
   ipcMain.handle('workspaces:read', () => readWorkspacesForRenderer())
   ipcMain.handle('workspaces:gitRepos', () => readGitRepoIDs())
@@ -501,17 +517,22 @@ export function registerHandlers(
     // `shellCommandLine` is torn down so the next open rebuilds it. The PR detector gets a wider list:
     // those ids plus a target whose resolved `gh` command changed, which needs no session torn down.
     void pullRequests.settingsChanged(result.pullRequestIDs ?? [])
+    const list = result.list ?? []
     for (const id of result.changedIDs ?? []) {
       sessions.evictWorkspace(id)
       clearLaunched(id)
       // The one id (if any) the renderer is currently looking at: left dead, its two panes would
       // show no exit notice and no restart affordance (`evictWorkspace`'s doc) — this is the
       // foreground case of the ordinary open-on-select path, run immediately rather than waiting
-      // for a click away and back. `result.list` is the same in-memory list just written to disk.
-      if (id === sessions.foregroundWorkspaceID) {
-        const workspace = result.list?.find((candidate) => candidate.id === id)
-        if (workspace !== undefined) sessions.open(workspace, result.list ?? [])
-      }
+      // for a click away and back. A permanent workspace is reopened too: it never waits for a
+      // select. `result.list` is the same in-memory list just written to disk.
+      const workspace = list.find((candidate) => candidate.id === id)
+      if (workspace !== undefined && (id === sessions.foregroundWorkspaceID || keepsRunning(workspace))) sessions.open(workspace, list)
+    }
+    // A workspace made permanent, or a permanent one unarchived, starts now rather than at the next launch.
+    if (result.outcome === 'written' && (mutation.op === 'setPermanent' || mutation.op === 'unarchive')) {
+      const workspace = list.find((candidate) => candidate.id === mutation.id)
+      if (workspace !== undefined && keepsRunning(workspace)) sessions.open(workspace, list)
     }
     return result.outcome === 'failed' ? { outcome: 'failed', error: result.error } : { outcome: result.outcome }
   })

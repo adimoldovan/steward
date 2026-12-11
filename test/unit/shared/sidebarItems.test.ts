@@ -61,6 +61,11 @@ describe('buildSidebarItems', () => {
     expect(ids(ROW_STATES)).toEqual(['idle', 'parked', 'parkedRunning', 'parkedSelected'])
   })
 
+  it('shows a permanent worktree of a parked root as idle, and keeps the root on screen for it', () => {
+    const workspaces = [{ ...root('p'), parked: true }, { ...worktree('p1', 'p'), permanent: true }, worktree('p2', 'p')]
+    expect(build({ workspaces, shownStates: ['active', 'idle'] }).map((i) => i.id)).toEqual(['p', 'p1'])
+  })
+
   it('hides a parked root with its idle worktrees, but keeps it for a worktree that runs', () => {
     const workspaces = [{ ...root('p'), parked: true }, worktree('p1', 'p'), worktree('p2', 'p')]
     expect(build({ workspaces, shownStates: ['active', 'idle'] }).map((i) => i.id)).toEqual([])

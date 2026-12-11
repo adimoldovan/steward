@@ -51,6 +51,7 @@ export function forFolder(path: string, home: string): Workspace {
     browserURL: null,
     workStatus: null,
     parked: false,
+    permanent: false,
     commands: null,
     autoPullOnActivate: null,
     issuesEnabled: null,

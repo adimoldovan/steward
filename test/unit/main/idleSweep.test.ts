@@ -125,6 +125,16 @@ describe('isIdle', () => {
     expect(sweep.isIdle('a')).toBe(true)
   })
 
+  it('never counts a permanent workspace, and counts it again once it is not', () => {
+    sweep.setConfig(enabled(30, 2))
+    open('a')
+    sweep.setPermanent(new Set(['a']))
+    now += 60 * MINUTE
+    expect(sweep.isIdle('a')).toBe(false)
+    sweep.setPermanent(new Set())
+    expect(sweep.isIdle('a')).toBe(true)
+  })
+
   it('never counts the foreground workspace', () => {
     sweep.setConfig(enabled(30, 2))
     open('a')

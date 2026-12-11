@@ -709,7 +709,7 @@ export class SidebarView implements View {
   offerUnpark(id: string): void {
     if (this.disposed || !this.canMutate || id === this.unparkAskedID || isOverlayOpen()) return
     const workspace = this.workspaces.find((candidate) => candidate.id === id)
-    if (workspace === undefined) return
+    if (workspace === undefined || workspace.permanent) return
     const parent = this.workspaces.find((candidate) => candidate.id === workspace.parentID)
     const target = parent?.parked === true ? parent : workspace.parked ? workspace : null
     if (target === null) return
@@ -1075,7 +1075,13 @@ export class SidebarView implements View {
     const isRunning = this.runningWorkspaceIDs.has(id)
     const actions = this.rowActions(workspace)
     const parent = this.workspaces.find((candidate) => candidate.id === workspace.parentID)
-    const park: ParkState = parent?.parked === true ? 'parentParked' : workspace.parked ? 'parked' : 'unparked'
+    const park: ParkState = workspace.permanent
+      ? 'permanent'
+      : parent?.parked === true
+        ? 'parentParked'
+        : workspace.parked
+          ? 'parked'
+          : 'unparked'
     // A worktree row's own "Rename…" routes to the branch-rename sheet or the plain
     // workspace-name prompt depending on what's known about it — a root row always gets the latter.
     const entries = isRoot
@@ -1155,6 +1161,7 @@ export class SidebarView implements View {
         else window.steward.terminals.stop(workspace.id)
         this.mutate({ op: 'setParked', id: workspace.id, parked: !workspace.parked })
       },
+      togglePermanent: () => this.mutate({ op: 'setPermanent', id: workspace.id, permanent: !workspace.permanent }),
     }
   }
 

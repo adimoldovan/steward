@@ -1,6 +1,6 @@
 import { visible } from './activeFilter.ts'
 import { sections } from './grouping.ts'
-import { rootWorkspaces, worktreesOf, type Workspace } from './workspace.ts'
+import { isParked, rootWorkspaces, worktreesOf, type Workspace } from './workspace.ts'
 
 export type SidebarItem =
   | {
@@ -25,7 +25,7 @@ export type SidebarItem =
 
 /** The filter's three states. Running or ringing is active whether parked or not, so a parked
  * workspace you opened is not hidden while it runs. A worktree of a parked root is parked too:
- * otherwise its idle worktrees would keep a parked root on screen. */
+ * otherwise its idle worktrees would keep a parked root on screen. A permanent row is never parked. */
 export type RowState = 'active' | 'idle' | 'parked'
 
 export const ROW_STATES: readonly RowState[] = ['active', 'idle', 'parked']
@@ -37,7 +37,7 @@ export function rowState(
   attentionWorkspaceIDs: ReadonlySet<string>,
 ): RowState {
   if (runningWorkspaceIDs.has(workspace.id) || attentionWorkspaceIDs.has(workspace.id)) return 'active'
-  return workspace.parked || parent?.parked === true ? 'parked' : 'idle'
+  return isParked(workspace, parent) ? 'parked' : 'idle'
 }
 
 export interface BuildSidebarItemsInput {

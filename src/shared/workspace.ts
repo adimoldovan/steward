@@ -53,6 +53,9 @@ export interface Workspace {
   // Absent reads as false. Set from the row menu: an idle workspace set aside for later, which the
   // sidebar filter hides by default.
   parked: boolean
+  // Absent reads as false. Set from the row menu: never stopped by the idle sweep, never parked
+  // (`parseConfig` drops a stored `parked`), and started at launch.
+  permanent: boolean
   // Absent reads as null, distinct from `[]` (a stored empty array survives as present-but-empty).
   // Read `commandList` rather than this field directly.
   commands: WorkspaceCommand[] | null
@@ -79,6 +82,11 @@ export interface Workspace {
 
 export function isArchived(workspace: Workspace): boolean {
   return workspace.archivedAt !== null
+}
+
+/** A worktree of a parked root is parked too, unless it is permanent. */
+export function isParked(workspace: Workspace, parent: Workspace | undefined): boolean {
+  return !workspace.permanent && (workspace.parked || parent?.parked === true)
 }
 
 /**
@@ -261,6 +269,7 @@ export function forWorktree(id: string, name: string, path: string, home: string
     plainWorktree: false,
     workStatus: null,
     parked: false,
+    permanent: false,
   }
 }
 
@@ -295,6 +304,7 @@ export function forPlainWorktree(id: string, name: string, parent: Workspace, su
     archiveCommand: null,
     workStatus: null,
     parked: false,
+    permanent: false,
   }
 }
 

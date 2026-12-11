@@ -14,6 +14,7 @@ import {
   setCommands,
   setGroup,
   setParked,
+  setPermanent,
   setWorkspaceSettings,
   setWorkStatus,
   unarchive,
@@ -33,6 +34,7 @@ export type Mutation =
   | { op: 'rename'; id: string; name: string }
   | { op: 'setWorkStatus'; id: string; status: WorkStatus | null }
   | { op: 'setParked'; id: string; parked: boolean }
+  | { op: 'setPermanent'; id: string; permanent: boolean }
   | { op: 'setCommands'; id: string; commands: WorkspaceCommand[] }
   | { op: 'setWorkspaceSettings'; id: string; settings: WorkspaceSettingsPatch }
 
@@ -105,6 +107,7 @@ function isWorkspace(value: unknown): value is Workspace {
     (candidate.archivedAt === null || typeof candidate.archivedAt === 'number') &&
     typeof candidate.plainWorktree === 'boolean' &&
     typeof candidate.parked === 'boolean' &&
+    typeof candidate.permanent === 'boolean' &&
     isNullableString(candidate.claudeCommand) &&
     isNullableString(candidate.remoteCommand) &&
     isNullableWorkStatus(candidate.workStatus) &&
@@ -150,6 +153,10 @@ export function validateMutation(payload: unknown): Mutation | null {
     case 'setParked':
       return typeof candidate.id === 'string' && typeof candidate.parked === 'boolean'
         ? { op: 'setParked', id: candidate.id, parked: candidate.parked }
+        : null
+    case 'setPermanent':
+      return typeof candidate.id === 'string' && typeof candidate.permanent === 'boolean'
+        ? { op: 'setPermanent', id: candidate.id, permanent: candidate.permanent }
         : null
     case 'setCommands':
       return typeof candidate.id === 'string' && isWorkspaceCommandArray(candidate.commands)
@@ -226,6 +233,10 @@ export function applyMutationDetailed(
     }
     case 'setParked': {
       const next = setParked(list, mutation.id, mutation.parked)
+      return next === null ? null : { list: next }
+    }
+    case 'setPermanent': {
+      const next = setPermanent(list, mutation.id, mutation.permanent)
       return next === null ? null : { list: next }
     }
     case 'setCommands': {

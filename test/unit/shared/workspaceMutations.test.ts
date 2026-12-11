@@ -13,6 +13,7 @@ import {
   setCommands,
   setGroup,
   setParked,
+  setPermanent,
   setWorkspaceSettings,
   setWorkStatus,
   unarchive,
@@ -48,6 +49,7 @@ describe('a setter given an id that is not in the list', () => {
     ['unarchive', () => unarchive(list, 'ghost')],
     ['rename', () => rename(list, 'ghost', 'New')],
     ['setParked', () => setParked(list, 'ghost', true)],
+    ['setPermanent', () => setPermanent(list, 'ghost', true)],
     ['setWorkStatus', () => setWorkStatus(list, 'ghost', 'waitingForCI')],
     ['setCommands', () => setCommands(list, 'ghost', [])],
     ['setWorkspaceSettings', () => setWorkspaceSettings(list, 'ghost', settings())],
@@ -352,6 +354,17 @@ describe('setParked', () => {
   it('sets and clears the flag', () => {
     expect(setParked([workspace({ id: 'a' })], 'a', true)?.[0]?.parked).toBe(true)
     expect(setParked([workspace({ id: 'a', parked: true })], 'a', false)?.[0]?.parked).toBe(false)
+  })
+
+  it('leaves a permanent workspace unparked', () => {
+    expect(setParked([workspace({ id: 'a', permanent: true })], 'a', true)?.[0]?.parked).toBe(false)
+  })
+})
+
+describe('setPermanent', () => {
+  it('sets the flag and unparks, and clearing it leaves the workspace unparked', () => {
+    expect(setPermanent([workspace({ id: 'a', parked: true })], 'a', true)?.[0]).toMatchObject({ permanent: true, parked: false })
+    expect(setPermanent([workspace({ id: 'a', permanent: true })], 'a', false)?.[0]).toMatchObject({ permanent: false, parked: false })
   })
 })
 

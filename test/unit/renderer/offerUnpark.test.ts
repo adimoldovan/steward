@@ -88,4 +88,20 @@ describe('SidebarView.offerUnpark', () => {
     answer(sidebar, 'Unpark')
     expect(mutations).toEqual([{ op: 'setParked', id: 'a', parked: false }])
   })
+
+  it('asks nothing in a permanent worktree of a parked workspace', async () => {
+    const sidebar = await sidebarFor([
+      workspace({ id: 'a', name: 'docs-site', parked: true }),
+      workspace({ id: 'a1', name: 'fix-nav', parentID: 'a', permanent: true }),
+      workspace({ id: 'a2', name: 'spike', parentID: 'a' }),
+    ])
+
+    sidebar.open('a1')
+    sidebar.offerUnpark('a1')
+    expect(prompt(sidebar)).toBeNull()
+
+    sidebar.open('a2')
+    sidebar.offerUnpark('a2')
+    expect(prompt(sidebar)?.textContent).toContain('Unpark “docs-site”?')
+  })
 })

@@ -155,11 +155,19 @@ export function setWorkStatus(list: readonly Workspace[], id: string, status: Wo
   return list.map((w, i) => (i === index ? { ...w, workStatus: status } : w))
 }
 
-/** Like `setWorkStatus`, only that `id` exists: re-saving the same value is harmless. */
+/** Like `setWorkStatus`, only that `id` exists: re-saving the same value is harmless. A permanent
+ * workspace stays unparked. */
 export function setParked(list: readonly Workspace[], id: string, parked: boolean): Workspace[] | null {
   const index = list.findIndex((w) => w.id === id)
   if (index === -1) return null
-  return list.map((w, i) => (i === index ? { ...w, parked } : w))
+  return list.map((w, i) => (i === index ? { ...w, parked: parked && !w.permanent } : w))
+}
+
+/** Like `setParked`. A permanent workspace cannot be parked, so making one permanent unparks it. */
+export function setPermanent(list: readonly Workspace[], id: string, permanent: boolean): Workspace[] | null {
+  const index = list.findIndex((w) => w.id === id)
+  if (index === -1) return null
+  return list.map((w, i) => (i === index ? { ...w, permanent, parked: w.parked && !permanent } : w))
 }
 
 /**

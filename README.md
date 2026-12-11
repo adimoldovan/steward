@@ -74,9 +74,15 @@ A workspace command can have its own shortcut. Set it in the workspace settings.
 
 A workspace is **active** when one of its panes runs, **idle** when nothing runs, and **parked**
 when you set it aside with the row menu's Park. A workspace starts its sessions only when you select
-it, so every workspace is idle at launch. A worktree that an agent's handover skill makes is the
-exception: it starts by itself once its `handover.md` is written. The sidebar's filter button shows
+it, so every workspace is idle at launch. There are two exceptions. A worktree that an agent's
+handover skill makes starts by itself once its `handover.md` is written. A permanent workspace
+starts at launch. The sidebar's filter button shows
 or hides each state; parked workspaces are hidden by default.
+
+Check **Permanent** in the row menu to keep a workspace running. A permanent workspace starts when
+you check it, when Steward starts and when you unarchive it. The idle timeout never stops it, and
+you cannot park it. A permanent worktree of a
+parked workspace is not parked.
 
 ### Claude status
 

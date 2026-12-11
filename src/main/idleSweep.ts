@@ -52,6 +52,7 @@ const systemClock: SweepClock = {
 export class IdleSweep {
   private config: IdleEvictionConfig = DISABLED
   private foreground: string | null = null
+  private permanent: ReadonlySet<string> = new Set()
   private readonly lastOutputAt = new Map<string, number>()
   private readonly leftForegroundAt = new Map<string, number>()
   private timer: unknown = null
@@ -93,6 +94,11 @@ export class IdleSweep {
     this.timer = config.enabled ? this.clock.setInterval(() => this.evaluate(), sweepIntervalMs()) : null
   }
 
+  /** Permanent workspaces are never idle. */
+  setPermanent(ids: ReadonlySet<string>): void {
+    this.permanent = ids
+  }
+
   /** `null` is the app in the background, which starts the last selected workspace's clock too. */
   setForeground(workspaceID: string | null): void {
     if (this.foreground !== null && this.foreground !== workspaceID) {
@@ -102,7 +108,7 @@ export class IdleSweep {
   }
 
   isIdle(workspaceID: string): boolean {
-    if (!this.config.enabled || workspaceID === this.foreground) return false
+    if (!this.config.enabled || workspaceID === this.foreground || this.permanent.has(workspaceID)) return false
     const leftForeground = this.leftForegroundAt.get(workspaceID)
     const lastOutput = this.lastOutputAt.get(workspaceID)
     if (leftForeground === undefined || lastOutput === undefined) return false

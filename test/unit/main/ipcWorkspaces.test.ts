@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MutateOutcome } from '../../../src/shared/workspaceMutate.ts'
 import type { PtyLike, SpawnPty } from '../../../src/main/pty.ts'
+import { toReferenceDate } from '../../../src/shared/configFile.ts'
+import { until } from '../helpers/wait.ts'
 
 /**
  * `workspaces:mutate` and the `config:changed` broadcast, split out of `ipc.test.ts` (as
@@ -352,6 +354,80 @@ describe('Set to Idle and the idle sweep', () => {
     }
 
     expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true, false, false])
+  })
+})
+
+describe('permanent workspaces', () => {
+  const SETTINGS = { claudeCommand: null, remoteCommand: 'orb -m new', archiveCommand: null, ghCommand: null, browserURL: null, autoPullOnActivate: true, issuesEnabled: true, issueSource: 'github', fizzyBoardID: null, pullRequestsFilter: 'mine' }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('starts a permanent workspace at launch, and not an archived one or one that is not permanent', async () => {
+    for (const id of ['a', 'b', 'c']) await mkdir(join(home, id))
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: join(home, 'a'), permanent: true },
+      { id: 'b', name: 'Beta', path: join(home, 'b'), parentID: 'a', permanent: true, archivedAt: toReferenceDate(Date.now()) },
+      { id: 'c', name: 'Gamma', path: join(home, 'c') },
+    ])
+    const cwds: string[] = []
+    const { registerHandlers } = await import('../../../src/main/ipc.ts')
+    registerHandlers((_file, _args, options) => {
+      cwds.push(options.cwd)
+      return new FakePty(2000 + cwds.length)
+    })
+
+    // The launch opens every permanent row in one tick, so all of them have spawned by now.
+    await until(() => cwds.length >= 2)
+    expect(cwds).toEqual([join(home, 'a'), join(home, 'a')])
+  })
+
+  it('reopens a permanent background workspace whose settings change', async () => {
+    await mkdir(join(home, 'a'))
+    await writeWorkspacesFile([{ id: 'a', name: 'Alpha', path: join(home, 'a'), permanent: true }])
+    await openWorkspace('a')
+
+    expect((await mutate({ op: 'setWorkspaceSettings', id: 'a', settings: SETTINGS })).outcome).toBe('written')
+    expect(recordedPtys.map((pty) => pty.killed)).toEqual([true, true, false, false])
+  })
+
+  it('starts a workspace when it is made permanent, and a permanent one when it is unarchived', async () => {
+    for (const id of ['a', 'b']) await mkdir(join(home, id))
+    await writeWorkspacesFile([
+      { id: 'a', name: 'Alpha', path: join(home, 'a') },
+      { id: 'b', name: 'Beta', path: join(home, 'b'), parentID: 'a', permanent: true, archivedAt: toReferenceDate(Date.now()) },
+    ])
+
+    await mutate({ op: 'setPermanent', id: 'a', permanent: false })
+    expect(recordedPtys).toHaveLength(0)
+    await mutate({ op: 'setPermanent', id: 'a', permanent: true })
+    expect(recordedPtys).toHaveLength(2)
+    await mutate({ op: 'unarchive', id: 'b' })
+    expect(recordedPtys).toHaveLength(4)
+  })
+
+  it('keeps the idle sweep off a workspace once it is made permanent', async () => {
+    for (const id of ['a', 'b', 'c']) await mkdir(join(home, id))
+    await writeFile(
+      workspacesFile(),
+      JSON.stringify({
+        idleEviction: { enabled: true, foregroundIdleMinutes: 0, outputQuietMinutes: 0 },
+        workspaces: ['a', 'b', 'c'].map((id) => ({ id, name: id, path: join(home, id) })),
+      }),
+    )
+    for (const id of ['a', 'b', 'c']) await openWorkspace(id)
+    handlers.get('terminals:setForeground')!({}, 'c')
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+
+    expect((await mutate({ op: 'setPermanent', id: 'a', permanent: true })).outcome).toBe('written')
+    for (let attempt = 0; attempt < 100 && !recordedPtys[2]!.killed; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      vi.advanceTimersByTime(30_000)
+    }
+
+    // `b` is the positive control: the sweep ran, and spared only `a`.
+    expect(recordedPtys.map((pty) => pty.killed)).toEqual([false, false, true, true, false, false])
   })
 })
 

@@ -28,7 +28,7 @@ import { workspace } from '../helpers/workspace.ts'
 // until it is listed — and then fails the snapshot tests until the builders copy it.
 type Settings = Omit<
   Workspace,
-  'id' | 'name' | 'path' | 'parentID' | 'group' | 'archivedAt' | 'plainWorktree' | 'workStatus' | 'parked' | 'displayPath'
+  'id' | 'name' | 'path' | 'parentID' | 'group' | 'archivedAt' | 'plainWorktree' | 'workStatus' | 'parked' | 'permanent' | 'displayPath'
 >
 
 const EVERY_SETTING: Settings = {

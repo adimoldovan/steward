@@ -208,7 +208,7 @@ const REVEAL = ['Open in VS Code', 'Open in iTerm2', 'Reveal in Finder', 'Copy P
 
 describe('the workspace row menu', () => {
   it('has exactly the ported items, in order, with Open on GitHub first on a git repo', async () => {
-    const items = [...REVEAL, '—', 'Set to Idle', 'Park', 'Rename…', 'Group ▸', 'Work Status ▸', 'Settings…', '—', 'Remove from Steward…']
+    const items = [...REVEAL, '—', 'Set to Idle', 'Park', 'Permanent', 'Rename…', 'Group ▸', 'Work Status ▸', 'Settings…', '—', 'Remove from Steward…']
     const plain = await sidebarFor([workspace()])
     rightClick(rowOf(plain, 'workspace'))
     expect(menuEntries()).toEqual(items)
@@ -267,6 +267,28 @@ describe('Park', () => {
   })
 })
 
+describe('Permanent', () => {
+  it('writes permanent, and a permanent row has no Park and a disabled Set to Idle', async () => {
+    const sidebar = await sidebarFor([workspace()])
+    rightClick(rowOf(sidebar, 'workspace'))
+    expect(menuItem('Park')).not.toBeNull()
+    pick('Permanent')
+    expect(spies.mutations).toEqual([{ op: 'setPermanent', id: 'a', permanent: true }])
+    sidebar.dispose()
+
+    spies.mutations.length = 0
+    runningIDs = ['a']
+    const permanent = await sidebarFor([workspace({ permanent: true })])
+    rightClick(rowOf(permanent, 'workspace'))
+    expect(menuItem('Park')).toBeNull()
+    expect(menuItem('Set to Idle')?.getAttribute('aria-disabled')).toBe('true')
+    expect(menuItem('Permanent')?.getAttribute('aria-checked')).toBe('true')
+    pick('Permanent')
+    expect(spies.mutations).toEqual([{ op: 'setPermanent', id: 'a', permanent: false }])
+    permanent.dispose()
+  })
+})
+
 describe('Set to Idle', () => {
   it.each([
     ['workspace', 'a'],
@@ -310,7 +332,7 @@ describe('the worktree row menu', () => {
 
     rightClick(rowOf(sidebar, 'worktree'))
 
-    expect(menuEntries()).toEqual([...REVEAL, '—', 'Set to Idle', 'Park', 'Work Status ▸', 'Rename…', 'Settings…', '—', 'Archive'])
+    expect(menuEntries()).toEqual([...REVEAL, '—', 'Set to Idle', 'Park', 'Permanent', 'Work Status ▸', 'Rename…', 'Settings…', '—', 'Archive'])
     sidebar.dispose()
   })
 
@@ -970,6 +992,7 @@ describe('the worktree row PR items', () => {
       '—',
       'Set to Idle',
       'Park',
+      'Permanent',
       'Work Status ▸',
       'Check PR State',
       'Rename…',
@@ -989,7 +1012,7 @@ describe('the worktree row PR items', () => {
   it('offers Check PR State with a known branch and no PR, and the PR links with a PR and no known branch', async () => {
     const noPR = await sidebarFor(fixture, [], { a1: 'fix' })
     rightClick(rowOf(noPR, 'worktree'))
-    expect(menuEntries().slice(5, 9)).toEqual(['Set to Idle', 'Park', 'Work Status ▸', 'Check PR State'])
+    expect(menuEntries().slice(5, 10)).toEqual(['Set to Idle', 'Park', 'Permanent', 'Work Status ▸', 'Check PR State'])
     noPR.dispose()
 
     const noBranch = await sidebarFor(fixture, [], {}, { pullRequests: { a1: pullRequest() } })

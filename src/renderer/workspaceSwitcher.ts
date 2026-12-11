@@ -1,5 +1,5 @@
 import { workspaceResults, type WorkspaceMatch } from '../shared/commandPalette.ts'
-import type { Workspace } from '../shared/workspace.ts'
+import { isParked, type Workspace } from '../shared/workspace.ts'
 import { h } from './dom.ts'
 import { mountOverlay } from './overlay.ts'
 
@@ -25,7 +25,7 @@ function toRows(workspaces: readonly Workspace[]): Row[] {
       id: workspace.id,
       name: workspace.name,
       detail: parent?.name ?? workspace.path,
-      parked: workspace.parked || parent?.parked === true,
+      parked: isParked(workspace, parent),
       worktree: parent !== undefined,
     }
   })

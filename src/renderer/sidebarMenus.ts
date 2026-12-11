@@ -10,8 +10,9 @@ import type { MenuEntry } from './fileTreeMenu.ts'
  * `canMutate` is the sidebar's *last read*, not a stored flag: while the config is
  * unparseable every mutating item is absent, not disabled, leaving only the two read-only ones.
  */
-/** `parentParked`: the row is parked through its root, so only the root's own menu can unpark it. */
-export type ParkState = 'unparked' | 'parked' | 'parentParked'
+/** `parentParked`: the row is parked through its root, so only the root's own menu can unpark it.
+ *  `permanent`: the row is never idle or parked, so it has no Park item and Set to Idle is disabled. */
+export type ParkState = 'unparked' | 'parked' | 'parentParked' | 'permanent'
 
 export interface RowMenuActions {
   readonly rename: () => void
@@ -30,6 +31,7 @@ export interface RowMenuActions {
   readonly checkPullRequestState: () => void
   readonly setToIdle: () => void
   readonly togglePark: () => void
+  readonly togglePermanent: () => void
 }
 
 /** What a worktree row's PR items are built from: the PR the row shows, and whether its branch is known. */
@@ -62,10 +64,16 @@ function revealEntries(actions: RowMenuActions): MenuEntry[] {
  * stops the workspace too: parked is idle and set aside.
  */
 function idleEntries(actions: RowMenuActions, canMutate: boolean, isRunning: boolean, park: ParkState): MenuEntry[] {
+  const permanent = park === 'permanent'
   const parkEntries: MenuEntry[] = canMutate
-    ? [{ label: park === 'unparked' ? 'Park' : 'Unpark', disabled: park === 'parentParked', run: actions.togglePark }]
+    ? [
+        ...(permanent
+          ? []
+          : [{ label: park === 'unparked' ? 'Park' : 'Unpark', disabled: park === 'parentParked', run: actions.togglePark }]),
+        { label: 'Permanent', checked: permanent, run: actions.togglePermanent },
+      ]
     : []
-  return [{ label: 'Set to Idle', disabled: !isRunning, run: actions.setToIdle }, ...parkEntries]
+  return [{ label: 'Set to Idle', disabled: !isRunning || permanent, run: actions.setToIdle }, ...parkEntries]
 }
 
 /** Sections Open, Reveal, Manage, then the way out. */

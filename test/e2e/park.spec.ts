@@ -12,7 +12,7 @@ async function pickMenu(window: Page, label: string): Promise<void> {
   await window.getByRole('menuitem', { name: label, exact: true }).click()
 }
 
-test('Park stops a workspace and hides it until the filter shows Parked, across a relaunch', async () => {
+test('Park stops a workspace and hides it until the filter shows Parked, across a relaunch, and Permanent starts one at launch', async () => {
   let launched = await launchApp()
   try {
     let { window } = launched
@@ -40,8 +40,13 @@ test('Park stops a workspace and hides it until the filter shows Parked, across 
     await prompt.getByRole('button', { name: 'Keep Parked' }).click()
     await expect(prompt).toHaveCount(0)
 
+    await workspaceRow(window, 'docs-site').click({ button: 'right' })
+    await pickMenu(window, 'Permanent')
+
     launched = await launched.relaunch()
     window = launched.window
+    // A permanent workspace starts at launch, with nothing selected.
+    await expect.poll(async () => (await terminalState(window)).running, { timeout: 20_000 }).toEqual(['alpha2'])
     // Positive control: the list rendered, so the missing row below is the filter, not an empty sidebar.
     await expect(workspaceRow(window, 'docs-site')).toHaveCount(1)
     await expect(workspaceRow(window, 'frontend')).toHaveCount(0)
