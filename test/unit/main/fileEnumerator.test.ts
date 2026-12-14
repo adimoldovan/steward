@@ -129,6 +129,23 @@ esac`,
     expect(matches.map((m) => m.relativePath).sort()).toEqual(['tracked.txt'])
   })
 
+  // The positive control is a plain `git ls-files` that does run the same fsmonitor command.
+  it("git tier does not run the repository's core.fsmonitor command", async () => {
+    await initRepo(root)
+    await writeFile(join(root, 'tracked.txt'), 'x')
+    execFileSync(GIT, ['add', 'tracked.txt'], { cwd: root })
+    const marker = join(bin, 'fsmonitor-ran')
+    const script = join(bin, 'fsmonitor.sh')
+    await writeFile(script, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 })
+    execFileSync(GIT, ['config', 'core.fsmonitor', script], { cwd: root })
+
+    await scan(root, { ripgrep: null, git: GIT, ignoredNames: NATIVE_WALK_IGNORED_NAMES, limit: 50 })
+    await expect(stat(marker)).rejects.toThrow()
+
+    execFileSync(GIT, ['ls-files'], { cwd: root })
+    expect((await stat(marker)).isFile()).toBe(true)
+  })
+
   it('git tier respects .gitignore', async () => {
     await initRepo(root)
     await writeFile(join(root, '.gitignore'), 'ignored.txt\n')

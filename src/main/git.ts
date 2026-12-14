@@ -5,6 +5,14 @@ import { SerialQueue } from './serialQueue.ts'
 /** The standard macOS shim that dispatches to the active developer-dir git (`GitProcess.swift:7`). Never a PATH lookup. */
 export const GIT = '/usr/bin/git'
 
+/**
+ * Put before every git run. `core.fsmonitor` names a program that git runs on each index refresh,
+ * which is most reads; an agent account that can write `.git/config` would have it run as this
+ * account. It only makes git faster, so nothing is lost. Hooks are another such path: see
+ * `addWorktree` and README, *Tasks*.
+ */
+export const FSMONITOR_OFF = ['-c', 'core.fsmonitor=false'] as const
+
 /** Generous default for a status/log/show read; the network commands supply their own. */
 export const DEFAULT_TIMEOUT_MS = 30_000
 
@@ -51,7 +59,7 @@ export interface GitResult {
 /**
  * Runs git as a plain argv array — `shell: false`, never `exec`, never a template string — so a path
  * beginning with `-` or carrying a shell metacharacter is a literal argument, never re-parsed. Callers
- * own their own flags (a `--` guard included): this takes the argv it's given and adds nothing to it.
+ * own their own flags (a `--` guard included): this adds only `FSMONITOR_OFF` in front of them.
  */
 export function runGit(args: readonly string[], cwd: string, options: RunGitOptions = {}): Promise<GitResult> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -65,8 +73,8 @@ export function runGit(args: readonly string[], cwd: string, options: RunGitOpti
   return new Promise((resolve) => {
     const [command, argv] =
       options.runAsUid === undefined
-        ? [GIT, [...args]]
-        : [SUDO, ['-n', '-H', '-u', `#${options.runAsUid}`, '/usr/bin/env', GIT, ...args]]
+        ? [GIT, [...FSMONITOR_OFF, ...args]]
+        : [SUDO, ['-n', '-H', '-u', `#${options.runAsUid}`, '/usr/bin/env', GIT, ...FSMONITOR_OFF, ...args]]
     const child = spawn(command, argv, {
       cwd,
       env: { ...process.env, ...options.env },

@@ -43,6 +43,15 @@ function words(base: string): string[] {
 }
 
 /**
+ * Whether the command runs Claude itself, as this account: its first word, after any `NAME=value`, is
+ * `claude` or a path to it. Fail-closed where `isWrapped` is not: a wrapper that names Claude by path
+ * (`sv /opt/homebrew/bin/claude`) or not at all reads `false` here.
+ */
+export function runsClaudeDirectly(base: string): boolean {
+  return words(base)[0]?.split('/').pop() === 'claude'
+}
+
+/**
  * Whether `claude` runs under a wrapper — `sv claude`, and anything else that takes it as an
  * argument. A wrapper is the sandbox case: Claude runs as another account, whose transcript store
  * and config directory this process cannot read, so nothing that needs them (the pin, the hook,

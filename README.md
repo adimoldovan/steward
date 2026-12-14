@@ -152,6 +152,37 @@ and a file moved in with `mv` does not.
 Do not put a shared folder's `bin` on your own `PATH`: the other account can replace the tool
 there.
 
+An agent that runs as another account can often write its repository's `.git/config` and hooks
+too, and git runs commands those name. Steward turns off `core.fsmonitor` for every git command it
+runs. It turns off hooks when the **+** makes a worktree, except from a pull request, so a
+`post-checkout` hook does not run there.
+
+Steward does not auto-pull a workspace when its Claude command or the default is not plain `claude`.
+The same holds when such a command belongs to another workspace that shares the repository, sits
+inside it or holds it. While any workspace has such a command, Steward also does not auto-pull a
+submodule, or a repository that has submodules, a git folder not named `.git`, or worktrees with
+relative paths.
+
+This does not close every path:
+
+- The auto-pull check compares folders, not permissions. If the agent's account can write other
+  repositories too, for example in a shared folder, Steward still auto-pulls those. To stop that,
+  set the default Claude command to the wrapper, or turn auto-pull off for those workspaces.
+- Steward reads only the command's text. A shell alias or script named `claude` that runs a wrapper
+  gets past the auto-pull check.
+- Steward finds a repository's worktrees from the records in its `.git` folder. An agent that edits
+  those records can hide a worktree from the check.
+- If a repository's `.git` folder is kept outside its main folder, an agent that deletes the link to
+  it can hide the main folder from the check.
+- The auto-pull check sees only the workspaces you have now. If you delete a wrapped workspace, or
+  change its command to `claude`, hooks and config that its agent wrote stay in the repository, and
+  the next auto-pull runs them.
+- Other keys still run: `filter.*.clean` during a status poll, and `filter.*.smudge` when the **+**
+  makes a worktree. So does a hook that an `includeIf` adds only in the new worktree, or one whose
+  name is not valid UTF-8.
+- Hooks and `core.sshCommand` still run for the other git actions you start, such as stage, commit,
+  rename a branch, fetch, pull, push and make a worktree from a pull request.
+
 Any agent can add a task to any project, and Implement gives the task's text to Claude. Read a task
 before you start it.
 

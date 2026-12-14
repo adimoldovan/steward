@@ -84,6 +84,7 @@ import { readRepoWorkspaces, readWorkspaceLogos, repoURL } from './githubRemote.
 import { fetchBranch, pullBranch, pushBranch } from './gitNetwork.ts'
 import { readGitStatus, RepositoryRootCache } from './gitStatus.ts'
 import { discard, stage, unstage } from './gitWrite.ts'
+import { overlapsRepository } from './gitWorktree.ts'
 import type { DiffSide, GitDiffResult } from '../shared/gitDiff.ts'
 import { EMPTY_LOG, MAX_COMMIT_LIMIT, isCommitHash } from '../shared/gitLog.ts'
 import type { GitLog } from '../shared/gitLog.ts'
@@ -409,11 +410,13 @@ export function registerHandlers(
   // `workspaces:activated` send below and the foreground refresher that follows.
   const autoPull = new AutoPullCoordinator({
     home: homedir(),
-    workspace: async (id) => {
+    workspaces: async () => {
       const result = await readWorkspaces()
-      return result.ok ? (result.workspaces.find((candidate) => candidate.id === id) ?? null) : null
+      return result.ok ? result.workspaces : []
     },
     gitRepoIDs: () => readGitRepoIDs(),
+    defaultClaudeCommand: readDefaultClaudeCommand,
+    overlapsRepository,
     // Queued like the manual `git:pull`: an unqueued pull would contend with a worktree add or a
     // stage on the same `.git/index.lock`.
     pull: (repo) => gitQueue.run(() => pullBranch(repo)),

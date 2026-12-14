@@ -41,7 +41,7 @@ interface Harness {
 }
 
 function harness(
-  options: { workspaces?: Workspace[]; gitRepoIDs?: string[]; minIntervalMs?: number } = {},
+  options: { workspaces?: Workspace[]; gitRepoIDs?: string[]; minIntervalMs?: number; defaultClaudeCommand?: string; overlapping?: string[] } = {},
 ): Harness {
   const workspaces = options.workspaces ?? [workspace()]
   const repoIDs = [...(options.gitRepoIDs ?? ['w1'])]
@@ -65,11 +65,14 @@ function harness(
   const coordinator = new AutoPullCoordinator(
     {
       home: '/Users/test',
-      workspace: (id) => {
+      workspaces: () => {
         state.workspaceCalls += 1
-        return Promise.resolve(workspaces.find((candidate) => candidate.id === id) ?? null)
+        return Promise.resolve(workspaces)
       },
       gitRepoIDs: () => Promise.resolve([...repoIDs]),
+      defaultClaudeCommand: () => options.defaultClaudeCommand ?? 'claude',
+      // Only the folders a test names overlap, so the parent and worktree rows below rest on the ids alone.
+      overlapsRepository: (_repo, paths) => Promise.resolve(paths.some((path) => options.overlapping?.includes(path))),
       pull: (repo) => {
         state.pulls.push(repo)
         if (!state.hold) return Promise.resolve(state.outcome)
@@ -101,6 +104,32 @@ describe('eligibility', () => {
   it.each<[string, Parameters<typeof harness>[0], string]>([
     ['a workspace whose auto-pull setting is off', { workspaces: [workspace({ autoPullOnActivate: false })] }, 'w1'],
     ['a remote workspace', { workspaces: [workspace({ remoteCommand: 'orb -m dev-vm' })] }, 'w1'],
+    ['a workspace whose Claude command is wrapped', { workspaces: [workspace({ claudeCommand: 'sv claude' })] }, 'w1'],
+    ['a workspace whose own command is plain while the default is wrapped', { workspaces: [workspace({ claudeCommand: 'claude' })], defaultClaudeCommand: 'sv claude' }, 'w1'],
+    ['a wrapper that names Claude by path', { workspaces: [workspace({ claudeCommand: 'sv /opt/homebrew/bin/claude' })] }, 'w1'],
+    ['a parent whose worktree runs a wrapped Claude command', { workspaces: [workspace({ claudeCommand: 'claude' }), workspace({ id: 'c', parentID: 'w1', claudeCommand: 'sv claude' })] }, 'w1'],
+    ['a worktree whose sibling runs a wrapped Claude command', { workspaces: [workspace({ parentID: 'p' }), workspace({ id: 'p' }), workspace({ id: 's', parentID: 'p', claudeCommand: 'sv claude' })] }, 'w1'],
+    [
+      'a workspace whose repository overlaps another workspace with a wrapped command',
+      {
+        workspaces: [workspace(), workspace({ id: 'o', path: '~/code/other', claudeCommand: 'sv claude' })],
+        overlapping: ['/Users/test/code/other'],
+      },
+      'w1',
+    ],
+    [
+      "a workspace whose repository overlaps the parent of a wrapped worktree",
+      {
+        workspaces: [
+          workspace(),
+          workspace({ id: 'o', path: '~/code/other' }),
+          workspace({ id: 'c', parentID: 'o', path: '~/code/gone', claudeCommand: 'sv claude' }),
+        ],
+        overlapping: ['/Users/test/code/other'],
+      },
+      'w1',
+    ],
+    ['a worktree whose parent runs a wrapped Claude command', { workspaces: [workspace({ parentID: 'p', claudeCommand: 'claude' }), workspace({ id: 'p', claudeCommand: 'sv claude' })] }, 'w1'],
     ['a workspace that is not a git repository', { gitRepoIDs: [] }, 'w1'],
     ['an archived worktree', { workspaces: [workspace({ parentID: 'p', archivedAt: 1 })] }, 'w1'],
     ['an id that names no workspace', {}, 'gone'],
@@ -110,6 +139,32 @@ describe('eligibility', () => {
     await h.coordinator.activate(id)
 
     expect(h.pulls).toEqual([])
+  })
+
+  it.each(['claude --model opus', 'FOO=1 /usr/local/bin/claude'])('pulls a workspace whose command runs Claude directly: %s', async (claudeCommand) => {
+    const h = harness({ workspaces: [workspace({ claudeCommand })] })
+
+    await h.coordinator.activate('w1')
+
+    expect(h.pulls).toEqual(['/Users/test/code/steward'])
+  })
+
+  it('pulls a workspace when the wrapped workspace is in another repository', async () => {
+    const h = harness({ workspaces: [workspace(), workspace({ id: 'o', path: '~/code/other', claudeCommand: 'sv claude' })] })
+
+    await h.coordinator.activate('w1')
+
+    expect(h.pulls).toEqual(['/Users/test/code/steward'])
+  })
+
+  it('pulls a worktree when it, its parent and its sibling all run Claude directly', async () => {
+    const h = harness({
+      workspaces: [workspace({ parentID: 'p' }), workspace({ id: 'p' }), workspace({ id: 's', parentID: 'p', claudeCommand: 'claude' })],
+    })
+
+    await h.coordinator.activate('w1')
+
+    expect(h.pulls).toEqual(['/Users/test/code/steward'])
   })
 
   /**

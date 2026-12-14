@@ -1560,6 +1560,22 @@ describe('isLocalHandover', () => {
     return path
   }
 
+  // The positive control is a plain `git ls-files` that does run the same fsmonitor command.
+  it("does not run the repository's core.fsmonitor command", async () => {
+    const path = repo()
+    const marker = join(temp, 'fsmonitor-ran')
+    const script = join(temp, 'fsmonitor.sh')
+    writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 })
+    git(path, 'config', 'core.fsmonitor', script)
+    writeFileSync(join(path, 'handover.md'), '# Handover\n')
+
+    expect(await isLocalHandover(path)).toBe(true)
+    expect(existsSync(marker)).toBe(false)
+
+    git(path, 'ls-files')
+    expect(existsSync(marker)).toBe(true)
+  })
+
   it('answers yes for an untracked handover.md, an excluded one included', async () => {
     const path = repo()
     writeFileSync(join(path, 'handover.md'), '# Handover\n')

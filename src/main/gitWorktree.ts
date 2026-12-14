@@ -1,8 +1,9 @@
 import { constants } from 'node:fs'
-import { access, mkdir, readdir, readFile, realpath, rmdir, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { access, mkdir, readdir, readFile, readlink, realpath, rmdir, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { GitWriteOutcome } from '../shared/gitNetwork.ts'
 import type { ExistingWorktreeEntry, ExistingWorktreesResult } from '../shared/gitWorktree.ts'
+import { isWithin } from '../shared/filePath.ts'
 import { firstNonEmptyLine, type GhCliOutcome } from '../shared/githubCliResult.ts'
 import { script } from '../shared/remoteShell.ts'
 import { singleQuoted } from '../shared/shellQuoting.ts'
@@ -31,6 +32,31 @@ async function removeContainerIfEmpty(container: string): Promise<void> {
 }
 
 /**
+ * The environment that turns off every hook named in config (`hook.<name>.command`, git 2.54), which
+ * `core.hooksPath` does not cover. Not `-c`: it cuts a name that holds `=` short, and misses the hook.
+ */
+async function configHooksOff(repo: string): Promise<NodeJS.ProcessEnv> {
+  const found = await runGit(['config', '--null', '--name-only', '--get-regexp', '^hook\\.'], repo)
+  // A name may hold dots, so it ends at the last one.
+  const names = new Set(
+    found.stdout
+      .toString('utf8')
+      .split('\0')
+      .flatMap((key) => /^hook\.(.*)\.[^.]+$/su.exec(key)?.[1] ?? []),
+  )
+  // Numbered after the entries Steward inherited, or these would replace them.
+  let count = Number(process.env['GIT_CONFIG_COUNT']) || 0
+  const env: NodeJS.ProcessEnv = {}
+  for (const name of names) {
+    env[`GIT_CONFIG_KEY_${count}`] = `hook.${name}.enabled`
+    env[`GIT_CONFIG_VALUE_${count}`] = 'false'
+    count += 1
+  }
+  if (names.size > 0) env['GIT_CONFIG_COUNT'] = String(count)
+  return env
+}
+
+/**
  * Create a worktree at `worktreePath` on `branch`, from the repo at `repo`. `newBranch` (default
  * true) runs `git worktree add -b <branch> <path>` — `branch` must not already exist. `false` runs
  * `git worktree add <path> <branch>`, attaching to a branch that already exists — one that
@@ -50,10 +76,12 @@ export async function addWorktree(
 ): Promise<GitWriteOutcome> {
   const container = dirname(worktreePath)
   await mkdir(container, { recursive: true }).catch(() => undefined)
+  // No hooks: an agent account that can write the repository's hooks would have them run as this account.
+  const noHookFiles = ['-c', 'core.hooksPath=/dev/null']
   const args = newBranch
-    ? ['worktree', 'add', '-b', branch, worktreePath]
-    : ['worktree', 'add', worktreePath, branch]
-  const result = await runGit(args, repo)
+    ? [...noHookFiles, 'worktree', 'add', '-b', branch, worktreePath]
+    : [...noHookFiles, 'worktree', 'add', worktreePath, branch]
+  const result = await runGit(args, repo, { env: await configHooksOff(repo) })
   const message = gitFailureMessage(result, 'Could not create worktree')
   if (message !== null) {
     await removeContainerIfEmpty(container)
@@ -230,6 +258,132 @@ async function firstUndeletable(root: string): Promise<string | null> {
 }
 
 /**
+ * The real path of the `.git` folder that `path`'s repository and all its worktrees share, or `null`
+ * when git fails there. Real, so a relative record resolves from where git resolves it, and two
+ * paths through different symlinks compare equal.
+ */
+async function gitCommonDir(path: string): Promise<string | null> {
+  const common = await runGit(['rev-parse', '--git-common-dir'], path)
+  if (common.status !== 0) return null
+  return realpath(resolve(path, common.stdout.toString('utf8').trim())).catch(() => null)
+}
+
+/** Far above any real path's count; only a symlink loop reaches it. */
+const MAX_SPELLINGS = 200
+
+/**
+ * `path` as written, and again for each symlink on the way, one hop at a time. Two spellings of one
+ * place then meet even when a folder between them is gone or was swapped for a symlink. `null` when
+ * the symlinks loop.
+ */
+async function spellings(path: string): Promise<readonly string[] | null> {
+  const found = new Set([path])
+  // Not a snapshot: a spelling found here is itself walked.
+  for (const spelling of found) {
+    if (found.size > MAX_SPELLINGS) return null
+    for (let ancestor = spelling; dirname(ancestor) !== ancestor; ancestor = dirname(ancestor)) {
+      const rest = relative(ancestor, spelling)
+      const link = await readlink(ancestor).catch(() => null)
+      if (link !== null) found.add(join(resolve(dirname(ancestor), link), rest))
+      const real = await realpath(ancestor).catch(() => null)
+      if (real !== null) found.add(join(real, rest))
+    }
+  }
+  return [...found]
+}
+
+/** The nearest `.git`, file or folder, at or above `path`. */
+async function nearestDotGit(path: string): Promise<string | null> {
+  for (let folder = path; ; folder = dirname(folder)) {
+    if (await exists(join(folder, '.git'))) return join(folder, '.git')
+    if (dirname(folder) === folder) return null
+  }
+}
+
+/** The git folder that a `.git` *file* names, unresolved; `null` for a `.git` folder. */
+async function writtenGitDir(dotGit: string): Promise<string | null> {
+  // Only a regular file: reading a named pipe would hold one of Node's few file threads for good.
+  const isFile = await stat(dotGit).then((entry) => entry.isFile(), () => false)
+  if (!isFile) return null
+  const named = valueAfter((await readFile(dotGit, 'utf8').catch(() => '')).trim(), 'gitdir: ')
+  return named === null ? null : resolve(dirname(dotGit), named)
+}
+
+/** Where `path`'s git data is, read without git, which would run there under an agent's config. */
+async function gitDirWithoutGit(path: string): Promise<string | null> {
+  const dotGit = await nearestDotGit(path)
+  if (dotGit === null) return null
+  return (await writtenGitDir(dotGit)) ?? realpath(dotGit).catch(() => null)
+}
+
+/** `fallback` when the file or folder is not there; any other failure throws. */
+function orIfMissing<T>(fallback: T): (error: NodeJS.ErrnoException) => T {
+  return (error) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return fallback
+    throw error
+  }
+}
+
+/**
+ * Whether git cannot name, from `repo`, every folder that may write its git data. Submodules keep
+ * theirs in other repositories, a git folder not named `.git` does not say where its main worktree
+ * is, and a relative worktree record names another folder once its `.git` is moved.
+ */
+async function hasUnlistedFolders(repo: string, commonDir: string, gitDir: string | null): Promise<boolean> {
+  if (basename(commonDir) !== '.git') return true
+  if (await exists(join(commonDir, 'modules'))) return true
+  if (gitDir !== null && (await exists(join(gitDir, 'modules')))) return true
+  const index = await runGit(['ls-files', '--stage', '-z', '--', ':/'], repo)
+  // 160000 is the mode of a submodule's entry.
+  if (index.status !== 0 || /(?:^|\0)160000 /u.test(index.stdout.toString('latin1'))) return true
+  const records = join(commonDir, 'worktrees')
+  try {
+    for (const id of await readdir(records).catch(orIfMissing([]))) {
+      const named = await readFile(join(records, id, 'gitdir'), 'utf8').catch(orIfMissing(null))
+      if (named !== null && !isAbsolute(named)) return true
+    }
+  } catch {
+    // Git leaves a record it cannot read out of its list without a word.
+    return true
+  }
+  return false
+}
+
+/**
+ * Whether any of `paths` is inside `repo`'s repository or holds it: its `.git` folder, its main
+ * worktree or a linked one. An agent account may own `paths`, and could delete, move or replace the
+ * `.git` there to look unrelated, so what is found in them can only add a yes. Answers yes when git
+ * fails, and where `hasUnlistedFolders`.
+ */
+export async function overlapsRepository(repo: string, paths: readonly string[]): Promise<boolean> {
+  const [commonDir, list, gitDir] = await Promise.all([
+    gitCommonDir(repo),
+    runGit(['worktree', 'list', '--porcelain', '-z'], repo),
+    nearestDotGit(repo).then((dotGit) => (dotGit === null ? null : writtenGitDir(dotGit))),
+  ])
+  if (commonDir === null || list.status !== 0) return true
+  if (await hasUnlistedFolders(repo, commonDir, gitDir)) return true
+  // Prunable records count too: the folder is gone, but its agent may have written the shared `.git`.
+  const listed = list.stdout
+    .toString('utf8')
+    .split('\0')
+    .flatMap((line) => valueAfter(line, 'worktree ') ?? [])
+  // `<main>/.git/worktrees/<id>` as written: git reports a moved and symlinked `.git` only where it is now.
+  const main = gitDir === null ? [] : [dirname(dirname(dirname(gitDir)))]
+  const theirGitDirs = (await Promise.all(paths.map(gitDirWithoutGit))).filter((path) => path !== null)
+  const folders = await Promise.all([repo, ...main, ...listed].map(spellings))
+  const candidates = await Promise.all([...paths, ...theirGitDirs].map(spellings))
+  return candidates.some((ours) =>
+    folders.some(
+      (theirs) =>
+        ours === null ||
+        theirs === null ||
+        ours.some((path) => theirs.some((folder) => isWithin(path, folder) || isWithin(folder, path))),
+    ),
+  )
+}
+
+/**
  * A remove killed partway can take the worktree's `.git` file before the rest of the folder, and
  * git then refuses every later `remove --force` of it ("'<path>/.git' does not exist"). This writes
  * the file back from the worktree's own record in `<common-dir>/worktrees/`, so the retried remove
@@ -242,10 +396,7 @@ async function restoreDotGit(worktreePath: string, repo: string): Promise<boolea
   if (resolved === null) return false
   const dotGit = join(resolved, '.git')
   if (await exists(dotGit)) return false
-  const common = await runGit(['rev-parse', '--git-common-dir'], repo)
-  if (common.status !== 0) return false
-  // Real, so a relative record resolves from where git resolves it, not through a symlinked `repo`.
-  const commonDir = await realpath(resolve(repo, common.stdout.toString('utf8').trim())).catch(() => null)
+  const commonDir = await gitCommonDir(repo)
   if (commonDir === null) return false
   const records = join(commonDir, 'worktrees')
   for (const id of await readdir(records).catch(() => [])) {

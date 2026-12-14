@@ -47,6 +47,21 @@ afterEach(async () => {
 })
 
 describe('readGitStatus', () => {
+  // The positive control is a plain `git status` that does run the same fsmonitor command.
+  it("does not run the repository's core.fsmonitor command", async () => {
+    await committedRepo()
+    const marker = join(plain, 'fsmonitor-ran')
+    const script = join(plain, 'fsmonitor.sh')
+    await writeFile(script, `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 })
+    git(['config', 'core.fsmonitor', script])
+
+    await readGitStatus(repo)
+    await expect(stat(marker)).rejects.toThrow()
+
+    git(['status'])
+    expect((await stat(marker)).isFile()).toBe(true)
+  })
+
   it('reports a non-repository directory as notARepositoryStatus', async () => {
     expect(await readGitStatus(plain)).toEqual(notARepositoryStatus)
   })

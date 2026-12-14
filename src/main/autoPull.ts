@@ -1,3 +1,4 @@
+import { runsClaudeDirectly } from '../shared/claudeCommand.ts'
 import type { AutoPullStatus, AutoPullStatusMap } from '../shared/autoPull.ts'
 import type { GitNetworkOutcome } from '../shared/gitNetwork.ts'
 import { autoPullsOnActivate, expandTilde, isArchived, type Workspace } from '../shared/workspace.ts'
@@ -18,10 +19,14 @@ import { autoPullsOnActivate, expandTilde, isArchived, type Workspace } from '..
 
 export interface AutoPullDeps {
   readonly home: string
-  /** The workspace as stored (`path` tilde-abbreviated), or `null` when the id names none. */
-  readonly workspace: (id: string) => Promise<Workspace | null>
+  /** The workspaces as stored (`path` tilde-abbreviated). */
+  readonly workspaces: () => Promise<readonly Workspace[]>
   /** `configStore.readGitRepoIDs` — the one main-side git-repository predicate, not a second one. */
   readonly gitRepoIDs: () => Promise<readonly string[]>
+  /** `configStore.readDefaultClaudeCommand`, for a workspace that names no Claude command of its own. */
+  readonly defaultClaudeCommand: () => string
+  /** `gitWorktree.overlapsRepository`: whether any of `paths` is inside `repo`'s repository or holds it. */
+  readonly overlapsRepository: (repo: string, paths: readonly string[]) => Promise<boolean>
   readonly pull: (repo: string) => Promise<GitNetworkOutcome>
   /** Nudge the branch cache after a pull moved HEAD, rather than waiting for the watcher to tick. */
   readonly onDidPull: () => void
@@ -57,8 +62,10 @@ export class AutoPullCoordinator {
   /**
    * Auto-pull the workspace `id` names, if it is eligible and not throttled. No-op for an unknown
    * id, the setting off, a remote workspace (a Mac-side pull with the Mac's credentials against the
-   * VM's repo — "Deliberate limits" in docs/implementation-notes.md), a non-repository, an archived worktree, one
-   * already pulling, or one pulled within the interval.
+   * VM's repo — "Deliberate limits" in docs/implementation-notes.md), a repository that an agent
+   * account may be able to write (`sharesGitWithWrapper`: a pull would run its hooks and config as
+   * this account), a non-repository, an archived worktree, one already pulling, or one pulled within
+   * the interval.
    */
   async activate(id: string): Promise<void> {
     this.lastActivatedID = id
@@ -66,12 +73,14 @@ export class AutoPullCoordinator {
     // config, so it skips the workspace/repo-list read on the common hot-path case (flicking
     // between two workspaces well inside the interval) without reopening the in-flight window.
     if (this.throttled(id)) return
-    const workspace = await this.deps.workspace(id)
-    if (workspace === null) return
+    const all = await this.deps.workspaces()
+    const workspace = all.find((candidate) => candidate.id === id)
+    if (workspace === undefined) return
     if (!autoPullsOnActivate(workspace)) return
     if (workspace.remoteCommand !== null) return
     if (isArchived(workspace)) return
     if (!(await this.deps.gitRepoIDs()).includes(id)) return
+    if (await this.sharesGitWithWrapper(workspace, all)) return
 
     // Nothing below this line may `await` before both writes: a second activation resuming between
     // the guard and the stamp would pass both.
@@ -120,6 +129,25 @@ export class AutoPullCoordinator {
     if (kept.length === Object.keys(this.statusByID).length) return
     this.statusByID = Object.fromEntries(kept)
     this.notify()
+  }
+
+  /**
+   * Whether an agent account may be able to write the `.git` this workspace pulls in: the default
+   * Claude command, or that of any workspace that overlaps its repository, does not run Claude
+   * directly. A wrapped worktree's parent path counts as well, since git forgets a worktree once it
+   * is pruned.
+   */
+  private async sharesGitWithWrapper(workspace: Workspace, all: readonly Workspace[]): Promise<boolean> {
+    if (!runsClaudeDirectly(this.deps.defaultClaudeCommand())) return true
+    const wrapped = all.filter((candidate) => candidate.claudeCommand !== null && !runsClaudeDirectly(candidate.claudeCommand))
+    if (wrapped.length === 0) return false
+    const root = workspace.parentID ?? workspace.id
+    if (wrapped.some((candidate) => candidate.id === root || candidate.parentID === root)) return true
+    const parentIDs = new Set(wrapped.map((candidate) => candidate.parentID))
+    const paths = [...wrapped, ...all.filter((candidate) => parentIDs.has(candidate.id))].map((candidate) =>
+      expandTilde(candidate.path, this.deps.home),
+    )
+    return this.deps.overlapsRepository(expandTilde(workspace.path, this.deps.home), paths)
   }
 
   /** The throttle, read without the config: a pre-check that skips the config read on the hot path. */

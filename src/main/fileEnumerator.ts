@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path'
 import type { PaletteFileMatch } from '../shared/commandPalette.ts'
 import { displayName, relativeTo } from '../shared/filePath.ts'
 import { DEFAULT_IGNORED_NAMES } from '../shared/fileTree.ts'
-import { DEFAULT_TIMEOUT_MS, GIT } from './git.ts'
+import { DEFAULT_TIMEOUT_MS, FSMONITOR_OFF, GIT } from './git.ts'
 
 /**
  * Flattens a workspace's file tree into the palette's file matches (port of
@@ -170,7 +170,7 @@ async function gitMatches(
   limit: number,
   timeoutMs: number,
 ): Promise<PaletteFileMatch[] | null> {
-  const args = ['ls-files', '--cached', '--others', '--exclude-standard', '--deduplicate', '-z']
+  const args = [...FSMONITOR_OFF, 'ls-files', '--cached', '--others', '--exclude-standard', '--deduplicate', '-z']
   const paths = await nulSeparatedOutput(executable, args, root, limit, timeoutMs)
   return paths === null ? null : fileMatches(root, paths)
 }
