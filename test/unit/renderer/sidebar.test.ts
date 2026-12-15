@@ -917,7 +917,7 @@ async function sidebarWith(
   workspaces: Workspace[],
   mutations: Mutation[],
   onSelect: (workspace: Workspace | null) => void = () => {},
-  // Every state by default: a filtered list refuses drags, and most specs here are about something else.
+  // Every state by default: most specs here are not about the filter.
   shownStates: readonly RowState[] | null = ROW_STATES,
 ): Promise<SidebarView> {
   vi.stubGlobal(
@@ -998,14 +998,6 @@ describe('SidebarView state filter', () => {
     expect(queryByText(sidebar.el, FILTER_EMPTY)).not.toBeNull()
     sidebar.dispose()
   })
-
-  it('refuses drags at launch, and allows them once every state is shown', async () => {
-    const sidebar = await sidebarWith(three().slice(0, 2), [], () => {}, null)
-    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, null])
-    toggleFilter(sidebar, 'Parked')
-    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual(['true', 'true'])
-    sidebar.dispose()
-  })
 })
 
 describe('SidebarView reordering', () => {
@@ -1081,33 +1073,33 @@ describe('SidebarView reordering', () => {
     sidebar.dispose()
   })
 
-  // An order resolved against a filtered list anchors to rows that are not all rendered, and
-  // would write a wrong order into the config.
-  it('refuses the gesture entirely while the state filter hides a state', async () => {
+  it('reorders while the filter hides a row', async () => {
     const mutations: Mutation[] = []
-    // Grouped, so the group header is under the filter too — and a filter that hides no member
-    // leaves `buildSidebarItems` returning a header deep-equal to the one already rendered, which
-    // is only re-rendered at all because `canDrag()` is one of its row-key inputs.
     const sidebar = await sidebarWith(
       [
+        workspace({ id: 'h', name: 'h', path: '~/h', group: 'Work', parked: true }),
         workspace({ id: 'a', name: 'a', group: 'Work' }),
-        workspace({ id: 'b', name: 'b', path: '~/b', group: 'Work' }),
-        workspace({ id: 'c', name: 'c', path: '~/c' }),
+        workspace({ id: 'b', name: 'b', path: '~/b' }),
+        workspace({ id: 'b1', name: 'b1', path: '~/b/1', parentID: 'b' }),
+        workspace({ id: 'b2', name: 'b2', path: '~/b/2', parentID: 'b' }),
+        workspace({ id: 'b3', name: 'b3', path: '~/b/3', parentID: 'b', parked: true }),
       ],
       mutations,
+      () => {},
+      null,
     )
-
-    // Running, so the filter keeps every row on screen: the refusal is the draggability, not the
-    // rows disappearing.
-    pushState({ running: ['a', 'b', 'c'], attention: [], working: [], done: [], messages: {} })
-    sidebar.setShownStates(["active"])
+    // Rows: [Work header, a, b, b1, b2].
     stubRects(sidebar)
-    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual([null, null, null, null])
+    expect(rowLabels(sidebar)).toHaveLength(5)
 
-    // Both gestures: a workspace row, and the group header the attribute has just come off.
-    dragRow(sidebar, 3, 0, 'top')
-    dragRow(sidebar, 0, 3, 'bottom')
-    expect(mutations).toEqual([])
+    dragRow(sidebar, 2, 0, 'top')
+    dragRow(sidebar, 0, 4, 'bottom')
+    dragRow(sidebar, 3, 4, 'bottom')
+    expect(mutations).toEqual([
+      { op: 'moveRoots', ids: ['b'], beforeID: 'h', group: null },
+      { op: 'moveRoots', ids: ['h', 'a'], beforeID: null, group: 'Work' },
+      { op: 'moveWorktree', id: 'b1', beforeID: null },
+    ])
     sidebar.dispose()
   })
 
@@ -1581,7 +1573,7 @@ describe('the sidebar "+" (worktree creation)', () => {
     sidebar.dispose()
   })
 
-  // The "+"'s presence entry in rowKey is nearly redundant with canDrag()/gitRepoIDs — it is
+  // The "+"'s presence entry in rowKey is nearly redundant with canMutate/gitRepoIDs — it is
   // load-bearing only for a config edit that flips `remoteCommand` alone, with the git status and
   // canMutate unchanged, which is the case this drives.
   it('updates the "+" when a reload changes only remoteCommand, with git status and canMutate unchanged', async () => {

@@ -17,7 +17,7 @@ function worktree(id: string, of: string): SidebarItem {
 }
 
 function header(name: string, ...rootIDs: string[]): SidebarItem {
-  return { kind: 'group', name, rootIDs, needsAttention: false, id: `steward.group:${name}` }
+  return { kind: 'group', name, rootIDs, shownCount: rootIDs.length, needsAttention: false, id: `steward.group:${name}` }
 }
 
 describe('resolveDrop', () => {
@@ -109,6 +109,25 @@ describe('resolveDrop', () => {
       expect(resolveDrop(items, [2], 6)).toBeNull()
       expect(resolveDrop(items, [5], 4)).toBeNull()
     })
+  })
+
+  it('refuses a workspace dropped among or right under its own worktrees', () => {
+    const items = [root('a'), worktree('a1', 'a'), worktree('a2', 'a'), root('b')]
+    expect(resolveDrop(items, [0], 2)).toBeNull()
+    expect(resolveDrop(items, [0], 3)).toBeNull()
+    expect(resolveDrop(items, [0], 4)).toEqual({ ids: ['a'], before: null, group: null, at: 4 })
+  })
+
+  it('refuses a workspace dropped under its own On Hold group', () => {
+    const onHold: SidebarItem = { kind: 'onHold', rootID: 'a', count: 1, needsAttention: false, id: 'steward.onHold:a' }
+    const items = [root('a'), worktree('a1', 'a'), onHold, worktree('a2', 'a'), root('b')]
+    expect(resolveDrop(items, [0], 3)).toBeNull()
+    expect(resolveDrop(items, [0], 4)).toBeNull()
+  })
+
+  it('lands the selected first member of a collapsed group above its own header', () => {
+    const items = [header('Work', 'a', 'b'), root('a', 'Work'), root('c')]
+    expect(resolveDrop(items, [1], 0)).toEqual({ ids: ['a'], before: 'b', group: null, at: 0 })
   })
 
   it('refuses a worktree row inside a multi-row selection, an out-of-range index, and an empty selection', () => {

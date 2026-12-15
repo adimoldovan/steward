@@ -62,7 +62,8 @@ A workspace command can have its own shortcut. Set it in the workspace settings.
 - **Groups.** Right-click a workspace ▸ Group to put it in a collapsible sidebar group, or drag it
   onto a group. Drag a group's header to move the whole group.
 - **Order.** Drag a workspace up or down the sidebar, or a worktree among the worktrees of its
-  workspace. You can drag only while the sidebar's filter shows all three states.
+  workspace. A row lands directly above the next row you can see, and rows that the filter hides
+  keep their order.
 - **Details.** Rest the pointer on a worktree row for one second to see what Claude asks or does,
   its branch, pull request, checks and reviewers.
 - **Pull request.** A workspace with a pull request opens on its Pull Request tab the first time

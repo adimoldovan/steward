@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { buildSidebarItems, ROW_STATES, selectableRowIDs, type RowState } from '../../../src/shared/sidebarItems.ts'
+import { resolveDrop } from '../../../src/shared/sidebarDrop.ts'
 import type { Workspace } from '../../../src/shared/workspace.ts'
+import { moveRoots } from '../../../src/shared/workspaceMutations.ts'
 import { workspace } from '../helpers/workspace.ts'
 
 function root(id: string, group: string | null = null): Workspace {
@@ -77,18 +79,50 @@ describe('buildSidebarItems', () => {
     expect(build({ workspaces, shownStates: ['parked'] }).map((i) => i.id)).toEqual(['p', 'p1', 'p2'])
   })
 
-  // section 4, rule 2: the filter runs before grouping — an inactive root's group never appears.
-  it('runs the active filter before grouping, so a filtered-out root drops its group header too', () => {
-    const workspaces = [root('a', 'Work'), root('b', 'Work')]
+  it('drops the header of a group with no shown member, and keeps hidden members in rootIDs', () => {
+    const workspaces = [root('a', 'Work'), root('b', 'Work'), root('c', 'Home')]
     const items = build({
       workspaces,
       shownStates: ['active'],
       runningWorkspaceIDs: new Set(['a']),
     })
     expect(items).toEqual([
-      { kind: 'group', name: 'Work', rootIDs: ['a'], needsAttention: false, id: 'steward.group:Work' },
+      { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], shownCount: 1, needsAttention: false, id: 'steward.group:Work' },
       { kind: 'workspace', workspace: workspaces[0], id: 'a', worktreeCount: 0, hiddenAttention: false },
     ])
+  })
+
+  describe('a drop with hidden rows', () => {
+    const hidden = { ...root('h', 'Work'), parked: true }
+    const rows = (workspaces: Workspace[]) => build({ workspaces, shownStates: ['active', 'idle'] })
+    const ids = (workspaces: Workspace[]) => build({ workspaces }).map((i) => i.id)
+
+    function drop(workspaces: Workspace[], id: string, to: number): Workspace[] {
+      const items = rows(workspaces)
+      const move = resolveDrop(items, [items.findIndex((i) => i.id === id)], to)!
+      return moveRoots(workspaces, move.ids, move.before, move.group)!
+    }
+
+    it('moves the hidden members of a dragged group', () => {
+      const workspaces = [hidden, root('g', 'Work'), root('a'), root('b')]
+      expect(ids(drop(workspaces, 'steward.group:Work', 4))).toEqual(['a', 'b', 'steward.group:Work', 'h', 'g'])
+    })
+
+    it('lands above a group whose first member is hidden', () => {
+      const workspaces = [hidden, root('g', 'Work'), root('a'), root('b')]
+      expect(ids(drop(workspaces, 'b', 0))).toEqual(['b', 'steward.group:Work', 'h', 'g', 'a'])
+    })
+
+    it('lands a group’s first member above its own header when the next member is hidden', () => {
+      const workspaces = [root('a', 'Work'), hidden, root('b', 'Work'), root('c')]
+      expect(ids(drop(workspaces, 'a', 0))).toEqual(['a', 'steward.group:Work', 'h', 'b', 'c'])
+    })
+
+    it('leaves a group in place when its stored members are apart', () => {
+      const workspaces = [hidden, root('a'), root('b'), root('g', 'Work')]
+      expect(rows(workspaces).map((i) => i.id)).toEqual(['steward.group:Work', 'g', 'a', 'b'])
+      expect(rows(drop(workspaces, 'b', 2)).map((i) => i.id)).toEqual(['steward.group:Work', 'g', 'b', 'a'])
+    })
   })
 
   // section 4, rule 4: a named group emits one header, then each member's rows.

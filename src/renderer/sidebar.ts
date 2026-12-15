@@ -467,10 +467,10 @@ export class SidebarView implements View {
       return JSON.stringify([
         'group',
         item.name,
-        item.rootIDs.length,
+        item.shownCount,
         item.needsAttention,
         this.collapsedGroups.has(item.name),
-        this.canDrag(),
+        this.canMutate,
       ])
     }
     if (item.kind === 'onHold') {
@@ -487,7 +487,7 @@ export class SidebarView implements View {
       nameStyle(item.id, this.runningWorkspaceIDs, this.attentionWorkspaceIDs, this.doneWorkspaceIDs),
       this.gitRepoIDs.has(item.id),
       item.kind === 'workspace' ? this.logos[item.id] ?? null : null,
-      this.canDrag(),
+      this.canMutate,
       this.branches[item.id] ?? null,
       // The auto-pull glyph, message included: a failure whose message changed is a different
       // tooltip, and a key that stopped at the kind would keep showing the stale one.
@@ -552,7 +552,7 @@ export class SidebarView implements View {
       return groupHeaderRow(item, {
         collapsed: this.collapsedGroups.has(item.name),
         needsAttention: item.needsAttention,
-        draggable: this.canDrag(),
+        draggable: this.canMutate,
         onToggle: () => this.toggleGroup(item.name),
       })
     }
@@ -575,7 +575,7 @@ export class SidebarView implements View {
           onSelect,
           onContextMenu,
           isGitRepo: this.gitRepoIDs.has(item.id),
-          draggable: this.canDrag(),
+          draggable: this.canMutate,
           onAddWorktree:
             this.canMutate && this.canAddWorktree(item.workspace)
               ? (shiftHeld) => this.onAddWorktreeClick(item.workspace, shiftHeld)
@@ -589,7 +589,7 @@ export class SidebarView implements View {
       : worktreeRow(item, {
           selected,
           style,
-          draggable: this.canDrag(),
+          draggable: this.canMutate,
           onSelect,
           onContextMenu,
           branch: this.branches[item.id] ?? null,
@@ -905,10 +905,7 @@ export class SidebarView implements View {
     this.el.append(this.filterEmptyEl)
   }
 
-  /**
-   * The state filter (f-102), picked from the filter button's menu. It lives here rather than as a
-   * `rebuild()` constant because reordering has to be refused while any state is hidden.
-   */
+  /** The state filter (f-102), picked from the filter button's menu. */
   setShownStates(states: Iterable<RowState>): void {
     this.shownStates = new Set(states)
     // `aria-pressed` is the whole of the lit state: the stylesheet keys the chip off it too, so
@@ -936,15 +933,6 @@ export class SidebarView implements View {
         },
       })),
     )
-  }
-
-  /**
-   * A drop resolved against a filtered list anchors to rows that are not all rendered, and
-   * a list that would not parse cannot be written at all. The gesture is refused outright in both
-   * cases rather than corrected.
-   */
-  private canDrag(): boolean {
-    return this.canMutate && !this.isFiltering()
   }
 
   /**
@@ -1000,7 +988,7 @@ export class SidebarView implements View {
   private onDragStart(event: Event): void {
     const row = this.rowAt(event.target)
     const item = row === null ? undefined : this.items[row.index]
-    if (!this.canDrag() || item === undefined) {
+    if (!this.canMutate || item === undefined) {
       event.preventDefault()
       return
     }

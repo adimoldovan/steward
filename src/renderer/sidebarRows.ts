@@ -140,7 +140,7 @@ export function groupHeaderRow(
   options: GroupHeaderOptions,
 ): View {
   const style: NameStyle = options.needsAttention ? 'attention' : 'idle'
-  const label = `${item.name} (${String(item.rootIDs.length)})`
+  const label = `${item.name} (${String(item.shownCount)})`
   const el = h(
     'div',
     {

@@ -1,14 +1,16 @@
 import { visible } from './activeFilter.ts'
-import { sections } from './grouping.ts'
-import { isParked, rootWorkspaces, worktreesOf, type Workspace } from './workspace.ts'
+import { displayOrder, sections } from './grouping.ts'
+import { isParked, resolvedGroup, rootWorkspaces, worktreesOf, type Workspace } from './workspace.ts'
 
 export type SidebarItem =
   | {
       kind: 'group'
       name: string
-      /** Every member root, in display order — not just the rendered ones: a collapsed group shows
-       * only its header, and a drag of that header moves all of them. */
+      /** Every member root, in display order — the ones a collapse or the state filter hides too:
+       * a drag of the header moves all of them, and a drop above it lands before the first. */
       rootIDs: readonly string[]
+      /** Member roots left after the state filter: the number on the header. */
+      shownCount: number
       needsAttention: boolean
       id: string
     }
@@ -57,9 +59,9 @@ export interface BuildSidebarItemsInput {
 }
 
 /**
- * Ported from `WorkspaceListView.sidebarItems`: the state filter runs first,
- * grouping runs on the filtered roots, and a collapsed group still shows the row holding the
- * selection.
+ * Ported from `WorkspaceListView.sidebarItems`: the state filter runs on the roots in display
+ * order, so it hides rows but never moves one; grouping runs on the filtered roots, and a
+ * collapsed group still shows the row holding the selection.
  */
 export function buildSidebarItems(input: BuildSidebarItemsInput): SidebarItem[] {
   const {
@@ -84,7 +86,8 @@ export function buildSidebarItems(input: BuildSidebarItemsInput): SidebarItem[] 
           return shownStates.has(rowState(workspace, parent, runningWorkspaceIDs, attentionWorkspaceIDs))
         }
 
-  const entries = visible(rootWorkspaces(workspaces), (rootID) => worktreesOf(workspaces, rootID), isShown)
+  const roots = displayOrder(rootWorkspaces(workspaces))
+  const entries = visible(roots, (rootID) => worktreesOf(workspaces, rootID), isShown)
 
   const worktreesByRoot = new Map<string, Workspace[]>()
   for (const { root, worktrees } of entries) {
@@ -156,7 +159,8 @@ export function buildSidebarItems(input: BuildSidebarItemsInput): SidebarItem[] 
     items.push({
       kind: 'group',
       name: section.name,
-      rootIDs: section.roots.map((root) => root.id),
+      rootIDs: roots.filter((root) => resolvedGroup(root) === section.name).map((root) => root.id),
+      shownCount: section.roots.length,
       needsAttention: memberIDs.some((id) => attentionWorkspaceIDs.has(id)),
       id: `steward.group:${section.name}`,
     })

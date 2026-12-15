@@ -1,7 +1,7 @@
 /**
  * Ported from `Steward/Views/SidebarDrop.swift`, and kept pure for the same reason the
  * original is: it resolves against the *rendered* rows — `buildSidebarItems`'s own array — so the
- * anchor it returns is a row the user can actually see.
+ * anchor it returns is a row the user can actually see, or the first member of a group whose header is.
  */
 import type { SidebarItem } from './sidebarItems.ts'
 import { resolvedGroup } from './workspace.ts'
@@ -18,10 +18,11 @@ export interface SidebarMove {
   readonly at: number
 }
 
-/** A workspace row's anchor is its own id; a collapsed group's is the member it is standing in for. */
-function anchorID(item: SidebarItem): string | null {
-  if (item.kind === 'workspace') return item.id
-  if (item.kind === 'group') return item.rootIDs[0] ?? null
+/** A workspace row's anchor is its own id; a group header's is its first member that stays put, on
+ * screen or not. `null` for a row that cannot be one: a worktree, or a row being dragged. */
+function anchorID(item: SidebarItem, dragged: ReadonlySet<string>): string | null {
+  if (item.kind === 'workspace') return dragged.has(item.id) ? null : item.id
+  if (item.kind === 'group') return item.rootIDs.find((id) => !dragged.has(id)) ?? null
   return null
 }
 
@@ -71,7 +72,8 @@ function resolveGroupDrop(items: readonly SidebarItem[], from: number, to: numbe
   // Its own header and the boundary that ends its span are both zero-distance.
   if (at === from || at === sectionStartFrom(items, from + 1)) return null
   const target = items[at]
-  return { ids: item.rootIDs, before: target === undefined ? null : anchorID(target), group: item.name, at }
+  const before = target === undefined ? null : anchorID(target, new Set(item.rootIDs))
+  return { ids: item.rootIDs, before, group: item.name, at }
 }
 
 /**
@@ -103,11 +105,14 @@ export function resolveDrop(
   if (from.length === 1 && items[from[0]!]!.kind === 'worktree') return resolveWorktreeDrop(items, from[0]!, to)
   if (from.some((index) => items[index]!.kind !== 'workspace')) return null
 
-  // A contiguous block dropped anywhere inside itself — the gap right after it included — is a
-  // zero-distance drag, and must not be mistaken for a request to join the group above.
+  // A contiguous block dropped anywhere inside itself — its last row's worktrees, their On Hold
+  // header and the gap right after them included — is a zero-distance drag, and must not be mistaken
+  // for a request to join the group above, or to pass the hidden rows below.
   const first = from[0]!
   const last = from[from.length - 1]!
-  if (last - first + 1 === from.length && to >= first && to <= last + 1) return null
+  let end = last + 1
+  while (items[end]?.kind === 'worktree' || items[end]?.kind === 'onHold') end += 1
+  if (last - first + 1 === from.length && to >= first && to <= end) return null
 
   let group: string | null = null
   for (let index = to - 1; index >= 0; index -= 1) {
@@ -123,8 +128,8 @@ export function resolveDrop(
   const dragged = new Set(ids)
   let before: string | null = null
   for (let index = to; index < items.length; index += 1) {
-    const anchor = anchorID(items[index]!)
-    if (anchor === null || dragged.has(anchor)) continue
+    const anchor = anchorID(items[index]!, dragged)
+    if (anchor === null) continue
     before = anchor
     break
   }

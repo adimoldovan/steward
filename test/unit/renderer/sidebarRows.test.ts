@@ -57,7 +57,7 @@ function wtRow(item: WorktreeItem = wtItem(), options: Partial<WorktreeRowOption
   }).el
 }
 
-const groupItem: SidebarItem = { kind: 'group', name: 'Work', rootIDs: ['a', 'b'], needsAttention: false, id: 'steward.group:Work' }
+const groupItem: SidebarItem = { kind: 'group', name: 'Work', rootIDs: ['a', 'b', 'hidden'], shownCount: 2, needsAttention: false, id: 'steward.group:Work' }
 
 describe('groupHeaderRow', () => {
   // The title names the row in the collapsed rail, where it is otherwise a bare chevron.
