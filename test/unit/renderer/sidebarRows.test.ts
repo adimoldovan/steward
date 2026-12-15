@@ -179,6 +179,11 @@ describe('worktreeRow', () => {
     getByRole(wtRow(wtItem({ workStatus: 'workOnItLater' })), 'img', { name: 'Work on It Later' })
   })
 
+  it('shows the pin only for a permanent worktree', () => {
+    expect(queryByRole(wtRow(), 'img', { name: 'Permanent' })).toBeNull()
+    getByRole(wtRow(wtItem({ permanent: true })), 'img', { name: 'Permanent' })
+  })
+
   // A column-flex row stacks its direct children, so the glyph and the name must share
   // `.sidebar-row__main`. happy-dom does no layout, so only the structure can show it.
   it('wraps the icon and name in a shared .sidebar-row__main container', () => {

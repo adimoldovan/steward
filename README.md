@@ -85,7 +85,7 @@ or hides each state; parked workspaces are hidden by default.
 Check **Permanent** in the row menu to keep a workspace running. A permanent workspace starts when
 you check it, when Steward starts and when you unarchive it. The idle timeout never stops it, and
 you cannot park it. A permanent worktree of a
-parked workspace is not parked.
+parked workspace is not parked. A permanent worktree has a pin on its sidebar row.
 
 ### Claude status
 

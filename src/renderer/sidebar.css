@@ -276,6 +276,7 @@
 .app-layout--sidebar-collapsed .sidebar-add-worktree,
 .app-layout--sidebar-collapsed .sidebar-fold,
 .app-layout--sidebar-collapsed .sidebar-work-status-badge,
+.app-layout--sidebar-collapsed .sidebar-permanent-badge,
 .app-layout--sidebar-collapsed .sidebar-auto-pull-badge,
 .app-layout--sidebar-collapsed .sidebar-approval-badge,
 .app-layout--sidebar-collapsed .sidebar-banner__message,
@@ -759,6 +760,11 @@
   align-items: center;
   justify-content: center;
   background: var(--scrim);
+}
+
+.sidebar-permanent-badge {
+  flex: none;
+  color: var(--fg-muted);
 }
 
 /* Auto-pull's passive marker (f-171): beside the name, never pushed to the trailing edge like the

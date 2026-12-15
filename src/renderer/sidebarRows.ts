@@ -39,6 +39,16 @@ function workStatusBadge(status: WorkStatus | null): HTMLElement | null {
   })
 }
 
+function permanentBadge(permanent: boolean): HTMLElement | null {
+  if (!permanent) return null
+  return h('i', {
+    class: 'codicon codicon-pinned sidebar-permanent-badge',
+    role: 'img',
+    title: 'Permanent',
+    'aria-label': 'Permanent',
+  })
+}
+
 /**
  * Auto-pull's passive marker (f-171, `AutoPullStatusIndicator`), beside the name: a spinning sync
  * glyph while a pull runs, a warning carrying git's own message in its tooltip after one fails, and
@@ -452,6 +462,7 @@ export function worktreeRow(
       { class: 'sidebar-row__main' },
       worktreeIcon(item.workspace.plainWorktree, pr, options.ciStatus),
       h('span', { class: `sidebar-name name-${options.style}`, 'data-state': options.style }, labels.primary),
+      permanentBadge(item.workspace.permanent),
       autoPullBadge(options.autoPullStatus),
       approvalBadge(options.approval),
       // My own approval discharges the reminder; an approval of my own PR does not.

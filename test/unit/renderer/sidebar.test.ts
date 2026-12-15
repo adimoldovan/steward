@@ -2169,6 +2169,25 @@ describe('the worktree row pull request', () => {
     sidebar.dispose()
   })
 
+  it('re-renders when only Permanent changes', async () => {
+    let list = fixture
+    const changed = new Set<() => void>()
+    const sidebar = await open({
+      read: () => Promise.resolve({ ok: true, workspaces: list }),
+      onChanged: (cb) => {
+        changed.add(cb)
+        return () => changed.delete(cb)
+      },
+    })
+    expect(queryByRole(worktreeRowEl(sidebar), 'img', { name: 'Permanent' })).toBeNull()
+
+    list = fixture.map((entry) => (entry.id === 'a1' ? { ...entry, permanent: true } : entry))
+    for (const cb of [...changed]) cb()
+    await tick()
+    expect(queryByRole(worktreeRowEl(sidebar), 'img', { name: 'Permanent' })).not.toBeNull()
+    sidebar.dispose()
+  })
+
   it('shows the recheck spinner while Check PR State runs, and clears it when it resolves', async () => {
     let finish!: () => void
     const recheckPullRequest = vi.fn((_id: string) => new Promise<void>((resolve) => (finish = resolve)))

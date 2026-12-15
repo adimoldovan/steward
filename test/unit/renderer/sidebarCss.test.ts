@@ -125,6 +125,7 @@ describe('sidebar.css row marks', () => {
     '.sidebar-row__icon.sidebar-ci-icon--passed',
     '.sidebar-row__icon.sidebar-ci-icon--running',
     '.sidebar-row__icon.sidebar-ci-icon--failed',
+    '.sidebar-permanent-badge',
     '.sidebar-approval-badge--byViewer',
     '.sidebar-approval-badge--ofViewersPullRequest',
     ...WORK_STATUSES.map((status) => `.sidebar-work-status-badge--${status}`),

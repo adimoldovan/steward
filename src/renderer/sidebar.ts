@@ -501,6 +501,7 @@ export class SidebarView implements View {
       this.isWorktreeBusy(item.id),
       // The work-status glyph: an approval auto-clear, or a Work Status ▸ pick, changes only this.
       item.workspace.workStatus,
+      item.workspace.permanent,
       pr?.pullRequest ?? null,
       pr?.ciStatus ?? null,
       pr?.approval ?? null,
