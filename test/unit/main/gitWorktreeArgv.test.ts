@@ -82,7 +82,7 @@ describe('addPullRequestWorktree, remote workspace', () => {
     }) as unknown as Spawn
     const path = '/Users/me/OrbStack/vm/srv/repo-worktrees/pr-12'
 
-    expect(await addPullRequestWorktree(12, path, '/Users/me/OrbStack/vm/srv/repo', 'gh', 'orb -m vm', { spawn })).toEqual({ ok: true })
+    expect(await addPullRequestWorktree(12, path, '/Users/me/OrbStack/vm/srv/repo', 'gh', 'orb -m vm', null, { spawn })).toEqual({ ok: true })
 
     expect(runGitCalls.map((c) => [c.args, c.cwd])).toEqual([[['worktree', 'add', '--detach', path], '/Users/me/OrbStack/vm/srv/repo']])
     expect(shells).toEqual([{ line: "orb -m vm sh -c 'cd '\\''/srv/repo-worktrees/pr-12'\\'' && exec gh pr checkout 12'", cwd: path }])

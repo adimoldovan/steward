@@ -86,7 +86,7 @@ interface Harness {
   events: string[]
   rec: {
     addWorktree: { branch: string; path: string; repo: string; newBranch: boolean }[]
-    addPullRequestWorktree: { number: number; path: string; repo: string; gh: string; remote: string | null }[]
+    addPullRequestWorktree: { number: number; path: string; repo: string; gh: string; remote: string | null; repository: string | null }[]
     removeWorktree: { path: string; repo: string; force: boolean }[]
     rename: { from: string; to: string; repo: string }[]
     dirtyChecks: string[]
@@ -167,8 +167,8 @@ function harness(list: Workspace[], options: HarnessOptions = {}): Harness {
         await git.holdAdd
         return git.addResult ?? { ok: true }
       },
-      async addPullRequestWorktree(number, path, repo, gh, remote) {
-        rec.addPullRequestWorktree.push({ number, path, repo, gh, remote })
+      async addPullRequestWorktree(number, path, repo, gh, remote, repository) {
+        rec.addPullRequestWorktree.push({ number, path, repo, gh, remote, repository })
         await git.holdPullRequest
         return git.pullRequestResult ?? { ok: true }
       },
@@ -1795,10 +1795,10 @@ describe('openPullRequestInWorktree', () => {
     const remote = workspace({ id: 'repo', path: '~/OrbStack/vm/repo', remoteCommand: 'orb -m vm', ghCommand: '  ghe  ' })
     const { flows, rec } = harness([remote])
 
-    await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12' }, remote)
+    await flows.openPullRequestInWorktree({ number: 12, worktreeName: 'pr-12', repository: 'acme/app' }, remote)
 
     expect(rec.addPullRequestWorktree).toEqual([
-      { number: 12, path: '/Users/me/OrbStack/vm/repo-worktrees/pr-12', repo: '/Users/me/OrbStack/vm/repo', gh: 'ghe', remote: 'orb -m vm' },
+      { number: 12, path: '/Users/me/OrbStack/vm/repo-worktrees/pr-12', repo: '/Users/me/OrbStack/vm/repo', gh: 'ghe', remote: 'orb -m vm', repository: 'acme/app' },
     ])
     expect(rec.addWorktree).toEqual([])
   })

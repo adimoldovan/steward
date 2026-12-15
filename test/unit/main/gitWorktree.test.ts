@@ -15,6 +15,7 @@ import {
   hasUncommittedChanges,
   overlapsRepository,
   parseWorktreeList,
+  pullRequestCheckoutCommand,
   pullRequestCheckoutFailure,
   readBranch,
   removeWorktree,
@@ -85,6 +86,15 @@ describe('renameBranch guards', () => {
     ['an unchanged name', 'same', 'same', { ok: true }],
   ])('%s is answered without git', async (_name, oldName, newName, expected) => {
     expect(await renameBranch(oldName, newName, '/no/such/repo')).toEqual(expected)
+  })
+})
+
+describe('pullRequestCheckoutCommand', () => {
+  it('names the repository by URL when it is known, so gh does not choose between remotes', () => {
+    expect(pullRequestCheckoutCommand(12, 'ghe', 'WordPress/wordpress-develop')).toBe(
+      'ghe pr checkout https://github.com/WordPress/wordpress-develop/pull/12',
+    )
+    expect(pullRequestCheckoutCommand(12, 'ghe', null)).toBe('ghe pr checkout 12')
   })
 })
 
@@ -421,7 +431,7 @@ describe(
       cleanupDirs.push(dirname(path))
       const launched: unknown[][] = []
 
-      const outcome = await addPullRequestWorktree(12, path, repo, 'ghe', null, { spawn: fakeGh(0, launched) })
+      const outcome = await addPullRequestWorktree(12, path, repo, 'ghe', null, null, { spawn: fakeGh(0, launched) })
 
       expect(outcome).toEqual({ ok: true })
       expect(launched).toEqual([['ghe pr checkout 12', path]])
@@ -435,7 +445,7 @@ describe(
       cleanupDirs.push(dirname(path))
       const launched: unknown[][] = []
 
-      const outcome = await addPullRequestWorktree(12, path, repo, 'gh', null, { spawn: fakeGh(0, launched) })
+      const outcome = await addPullRequestWorktree(12, path, repo, 'gh', null, null, { spawn: fakeGh(0, launched) })
 
       expect(outcome.ok).toBe(false)
       await expect(stat(dirname(path))).rejects.toThrow()
@@ -447,7 +457,7 @@ describe(
       const path = worktreePath('pr-12')
       cleanupDirs.push(dirname(path))
 
-      const outcome = await addPullRequestWorktree(12, path, repo, 'gh', null, { spawn: fakeGh(1) })
+      const outcome = await addPullRequestWorktree(12, path, repo, 'gh', null, null, { spawn: fakeGh(1) })
 
       expect(outcome).toEqual({ ok: false, message: 'Could not check out PR #12:\ngh pr checkout exited with an error.' })
       await expect(stat(dirname(path))).rejects.toThrow()

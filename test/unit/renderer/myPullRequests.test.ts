@@ -630,7 +630,7 @@ describe('the header and row buttons', () => {
     expect(buttons.map((button) => rowTitles(button.closest<HTMLElement>('[role="link"]')!)[0]!.textContent)).toEqual(['mapped'])
 
     buttons[0]!.click()
-    expect(creates).toEqual([['ws-1', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: expect.any(String) } }, '', true, true]])
+    expect(creates).toEqual([['ws-1', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: expect.any(String), repository: 'O/R' } }, '', true, true]])
     expect(opened).toEqual([])
   })
 

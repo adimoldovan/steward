@@ -70,18 +70,17 @@ export async function readWorkspaceLogos(): Promise<Record<string, string>> {
 }
 
 /**
- * `owner/repo`, lower-cased, to the first top-level workspace whose one remote is `origin` on that
- * github.com repository: the Pull Requests screen's worktree actions need a workspace to put the
- * worktree in. A clone with a second remote is left out: `gh pr checkout <number>` then picks its
- * own base repository (an `upstream` before `origin`), and could check out another repository's
- * pull request with the same number.
+ * `owner/repo`, lower-cased, to the first top-level workspace whose `origin` is that github.com
+ * repository: the Pull Requests screen's worktree actions need a workspace to put the worktree in.
+ * Other remotes do not matter, because the checkout names the repository
+ * (`pullRequestCheckoutCommand`).
  */
 export async function readRepoWorkspaces(): Promise<Record<string, string>> {
   const read = await readWorkspaces()
   if (!read.ok) return {}
   const home = homedir()
   const candidates = rootWorkspaces(read.workspaces).filter((workspace) => !isArchived(workspace))
-  const remotes = await Promise.all(candidates.map((workspace) => soleOriginRemote(expandTilde(workspace.path, home))))
+  const remotes = await Promise.all(candidates.map((workspace) => currentOriginRemote(expandTilde(workspace.path, home))))
   const map: Record<string, string> = {}
   candidates.forEach(({ id }, index) => {
     const remote = remotes[index]
@@ -115,19 +114,11 @@ function memoisedGit<T>(args: readonly string[], decode: (stdout: string) => T):
 }
 
 const originRemote = memoisedGit(['remote', 'get-url', 'origin'], parse)
-/**
- * Not memoised, unlike `originRemote`: it guards against checking out the wrong repository, and
- * `git remote add` or `set-url` can change the answer at any time. `git remote -v` prints one
- * `<name>\t<url> (fetch)` and one `(push)` line per remote; a partial clone adds `[blob:none]` after
- * `(fetch)`.
- */
-async function soleOriginRemote(root: string): Promise<GitHubRemote | null> {
-  const result = await runGit(['remote', '-v'], root)
-  if (result.status !== 0) return null
-  const lines = result.stdout.toString('utf8').split('\n').filter((line) => line.trim() !== '')
-  if (lines.some((line) => !line.startsWith('origin\t'))) return null
-  const url = lines.map((line) => /^origin\t(\S+) \(fetch\)/.exec(line)?.[1]).find((match) => match !== undefined)
-  return url === undefined ? null : parse(url)
+
+/** Not memoised, unlike `originRemote`: `git remote set-url` can change which repository a worktree belongs in. */
+async function currentOriginRemote(root: string): Promise<GitHubRemote | null> {
+  const result = await runGit(['remote', 'get-url', 'origin'], root)
+  return result.status === 0 ? parse(result.stdout.toString('utf8')) : null
 }
 
 async function avatarURL(root: string): Promise<string | null> {

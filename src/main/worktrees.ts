@@ -183,8 +183,8 @@ export function queuedWorktreeGit(): WorktreeGit {
       gitQueue.run(() => addWorktree(branch, worktreePath, repo, newBranch)),
     // Queued whole, `gh` step included: `gh pr checkout` fetches and writes refs in the shared repo,
     // the same class of write `ipc.ts` already queues for fetch and pull.
-    addPullRequestWorktree: (number, worktreePath, repo, gh, remoteCommand) =>
-      gitQueue.run(() => addPullRequestWorktree(number, worktreePath, repo, gh, remoteCommand)),
+    addPullRequestWorktree: (number, worktreePath, repo, gh, remoteCommand, repository) =>
+      gitQueue.run(() => addPullRequestWorktree(number, worktreePath, repo, gh, remoteCommand, repository)),
     // Not queued: a remove can run for minutes (`REMOVE_TIMEOUT_MS`), and every other write in the
     // app would wait behind it. It never takes the shared `.git/index.lock` — it deletes the
     // worktree's folder and its own `.git/worktrees/<name>` — and nothing else writes to a worktree
@@ -230,10 +230,20 @@ function isWorktreeIssue(value: unknown): value is WorktreeIssue {
   return typeof value === 'object' && value !== null && isName((value as Record<string, unknown>).worktreeName)
 }
 
+/** Strict, because it goes into a shell line (`pullRequestCheckoutCommand`). */
+function isRepository(value: unknown): value is string {
+  return typeof value === 'string' && /^[\w-]+\/[\w.-]+$/.test(value)
+}
+
 function isWorktreePullRequest(value: unknown): value is WorktreePullRequest {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Record<string, unknown>
-  return Number.isSafeInteger(candidate.number) && (candidate.number as number) > 0 && isName(candidate.worktreeName)
+  return (
+    Number.isSafeInteger(candidate.number) &&
+    (candidate.number as number) > 0 &&
+    isName(candidate.worktreeName) &&
+    (candidate.repository === undefined || isRepository(candidate.repository))
+  )
 }
 
 function isExistingWorktreeChoice(value: unknown): value is ExistingWorktreeChoice {

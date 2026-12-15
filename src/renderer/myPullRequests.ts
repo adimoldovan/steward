@@ -132,7 +132,8 @@ function reasonRow(pullRequest: MyPullRequest, section: MyPullRequestsSection): 
 
 /** Resolves once the worktree is made or refused. */
 function createWorktree(pullRequest: MyPullRequest, workspaceID: string, onRefusal: (message: string) => void, background: boolean, start: boolean): Promise<void> {
-  const source = { kind: 'pullRequest', pullRequest: { number: pullRequest.number, worktreeName: pullRequestWorktreeName(pullRequest) } } as const
+  const { number, repository } = pullRequest
+  const source = { kind: 'pullRequest', pullRequest: { number, worktreeName: pullRequestWorktreeName(pullRequest), repository } } as const
   return window.steward.worktrees.create(workspaceID, source, '', background, start).then((refusal) => {
     if (refusal !== null) onRefusal(refusal)
   })

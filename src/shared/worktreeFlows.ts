@@ -56,6 +56,8 @@ export interface WorktreePullRequest {
   readonly number: number
   /** `pr-<n>` — the folder only. The checked-out branch is the PR's own head branch. */
   readonly worktreeName: string
+  /** `owner/repo` on github.com. Without it, `gh` picks the repository from the clone's remotes. */
+  readonly repository?: string
 }
 
 /** What the New Worktree sheet hands back. All five cases exist so none can be dropped silently. */
@@ -100,6 +102,7 @@ export interface WorktreeGit {
     repo: string,
     gh: string,
     remoteCommand: string | null,
+    repository: string | null,
   ): Promise<GitWriteOutcome>
   removeWorktree(worktreePath: string, repo: string, force: boolean): Promise<GitWriteOutcome>
   hasUncommittedChanges(worktreePath: string): Promise<boolean>
@@ -530,6 +533,7 @@ export class WorktreeFlows {
         repo,
         resolvedGhCommand(parent),
         resolveCommand(parent.remoteCommand),
+        pullRequest.repository ?? null,
       )
       const child = await this.insertWorktree(result, name, parent, worktreePath, background)
       if (child !== null) onCreated?.(child)

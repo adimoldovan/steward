@@ -246,6 +246,14 @@ describe('validateNewWorktreeSource', () => {
     }
   })
 
+  it('takes a pull request repository only as a plain owner/repo, since it reaches a shell', () => {
+    const source = (repository: unknown): unknown => ({ kind: 'pullRequest', pullRequest: { number: 1, worktreeName: 'pr-1', repository } })
+    expect(validateNewWorktreeSource(source('WordPress/wordpress-develop'))).toEqual(source('WordPress/wordpress-develop'))
+    for (const repository of ['', 'a', 'a/b/c', 'a/b;id', 'a/$(id)', 'a/b c', 'a/b\n', 'a/b?x', 7, null]) {
+      expect(validateNewWorktreeSource(source(repository)), String(repository)).toBeNull()
+    }
+  })
+
   it('accepts every name the app itself produces', () => {
     const linearNames = [
       deriveLinearWorktreeName('adi/eng-123-fix-login-bug', 'ENG-123'),
@@ -295,7 +303,7 @@ describe('queuedWorktreeGit', () => {
     ['renameBranch', (git: ReturnType<typeof queuedWorktreeGit>) => git.renameBranch('old', 'new', '/tmp/repo'), gitFns.renameBranch],
     [
       'addPullRequestWorktree',
-      (git: ReturnType<typeof queuedWorktreeGit>) => git.addPullRequestWorktree(7, '/tmp/repo-worktrees/pr-7', '/tmp/repo', 'gh', null),
+      (git: ReturnType<typeof queuedWorktreeGit>) => git.addPullRequestWorktree(7, '/tmp/repo-worktrees/pr-7', '/tmp/repo', 'gh', null, null),
       gitFns.addPullRequestWorktree,
     ],
   ] as const)('queues %s on the shared gitQueue behind a write already in flight', async (_name, call, mock) => {
@@ -395,7 +403,7 @@ describe('worktrees:create', () => {
 
     expect(await create({}, 'parent', { kind: 'pullRequest', pullRequest: { number: 7, worktreeName: 'pr-7' } }, '', false)).toBeNull()
 
-    expect(gitFns.addPullRequestWorktree).toHaveBeenCalledWith(7, join(home, 'repo-worktrees', 'pr-7'), join(home, 'repo'), 'ghe', null)
+    expect(gitFns.addPullRequestWorktree).toHaveBeenCalledWith(7, join(home, 'repo-worktrees', 'pr-7'), join(home, 'repo'), 'ghe', null, null)
     expect(flows.errors).toEqual([])
     const stored = JSON.parse(await readFile(join(process.env.STEWARD_CONFIG_DIR!, 'workspaces.json'), 'utf8')) as {
       workspaces: Array<{ name: string; ghCommand?: string }>

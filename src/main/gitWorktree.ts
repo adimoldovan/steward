@@ -100,9 +100,13 @@ export async function addWorktree(
  * `gh` names the local branch after the PR's own head ref. It runs through a shell: `number` is typed
  * `number` so it can carry no metacharacter, and `gh` is the workspace's trusted tool word,
  * interpolated unquoted so an alias like `ghe` resolves.
+ *
+ * With a `repository` the argument is the pull request's URL: given only a number, `gh` picks a base
+ * repository from the clone's remotes, and could check out another one's pull request with the same
+ * number. `validateNewWorktreeSource` keeps shell metacharacters out of it.
  */
-export function pullRequestCheckoutCommand(number: number, gh = 'gh'): string {
-  return `${gh} pr checkout ${number}`
+export function pullRequestCheckoutCommand(number: number, gh = 'gh', repository: string | null = null): string {
+  return `${gh} pr checkout ${repository === null ? number : `https://github.com/${repository}/pull/${number}`}`
 }
 
 /** The message for a failed `gh pr checkout`, or `null` when it succeeded. */
@@ -132,6 +136,7 @@ export async function addPullRequestWorktree(
   repo: string,
   gh: string,
   remoteCommand: string | null,
+  repository: string | null,
   options: RunCliOptions = {},
 ): Promise<GitWriteOutcome> {
   const container = dirname(worktreePath)
@@ -143,7 +148,7 @@ export async function addPullRequestWorktree(
     return { ok: false, message: addFailure }
   }
 
-  const line = workspaceCommandLine(pullRequestCheckoutCommand(number, gh), remoteCommand, worktreePath)
+  const line = workspaceCommandLine(pullRequestCheckoutCommand(number, gh, repository), remoteCommand, worktreePath)
   const failure = pullRequestCheckoutFailure(number, await runCli(line, worktreePath, options))
   if (failure === null) return { ok: true }
   await removeWorktree(worktreePath, repo, true)

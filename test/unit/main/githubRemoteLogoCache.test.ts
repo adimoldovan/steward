@@ -96,7 +96,7 @@ describe('the avatar URL memo', () => {
 })
 
 describe('the Pull Requests screen\'s repository map', () => {
-  async function workspaces(remotes: Record<string, { names: string; origin: string; filter?: string }>): Promise<Record<string, string>> {
+  async function workspaces(remotes: Record<string, { origin: string | null }>): Promise<Record<string, string>> {
     const paths: Record<string, string> = {}
     for (const id of Object.keys(remotes)) paths[id] = await mkdtemp(join(root, `${id}-`))
     await writeFile(
@@ -105,39 +105,32 @@ describe('the Pull Requests screen\'s repository map', () => {
     )
     answer = (args, cwd) => {
       const id = Object.keys(paths).find((key) => paths[key] === cwd)!
-      const remote = remotes[id]!
-      if (args[1] !== '-v') return gitResult({ stdout: Buffer.from(remote.origin) })
-      const url = remote.origin.trim()
-      const lines = remote.names.split('\n').filter((name) => name !== '').map((name) => `${name}\t${url} (fetch)${remote.filter ?? ''}\n${name}\t${url} (push)\n`)
-      return gitResult({ stdout: Buffer.from(lines.join('')) })
+      const { origin } = remotes[id]!
+      expect(args).toEqual(['remote', 'get-url', 'origin'])
+      return origin === null ? gitResult({ status: 2 }) : gitResult({ stdout: Buffer.from(origin) })
     }
     return paths
   }
 
-  it('maps a lower-cased owner/repo to the first workspace whose only remote is origin on github.com', async () => {
+  it('maps a lower-cased owner/repo to the first workspace whose origin is on github.com', async () => {
     await workspaces({
-      first: { names: 'origin\n', origin: 'git@github.com:WordPress/Gutenberg.git\n' },
-      second: { names: 'origin\n', origin: 'https://github.com/wordpress/gutenberg\n' },
-      fork: { names: 'origin\nupstream\n', origin: 'git@github.com:me/app.git\n' },
-      gitlab: { names: 'origin\n', origin: 'git@gitlab.com:me/tool.git\n' },
+      first: { origin: 'git@github.com:WordPress/Gutenberg.git\n' },
+      second: { origin: 'https://github.com/wordpress/gutenberg\n' },
+      noOrigin: { origin: null },
+      gitlab: { origin: 'git@gitlab.com:me/tool.git\n' },
     })
     expect(await readRepoWorkspaces()).toEqual({ 'wordpress/gutenberg': 'first' })
   })
 
-  it('caches nothing: a remote added or origin repointed after the first read shows on the next', async () => {
-    const remote = { names: 'origin\n', origin: 'git@github.com:me/app.git\n' }
+  it('caches nothing: an origin repointed or removed after the first read shows on the next', async () => {
+    const remote: { origin: string | null } = { origin: 'git@github.com:me/app.git\n' }
     await workspaces({ app: remote })
     expect(await readRepoWorkspaces()).toEqual({ 'me/app': 'app' })
 
     remote.origin = 'git@github.com:me/renamed.git\n'
     expect(await readRepoWorkspaces()).toEqual({ 'me/renamed': 'app' })
 
-    remote.names = 'origin\nupstream\n'
+    remote.origin = null
     expect(await readRepoWorkspaces()).toEqual({})
-  })
-
-  it('reads the origin of a partial clone, whose fetch line ends in its filter', async () => {
-    await workspaces({ app: { names: 'origin\n', origin: 'https://github.com/me/app.git\n', filter: ' [blob:none]' } })
-    expect(await readRepoWorkspaces()).toEqual({ 'me/app': 'app' })
   })
 })
