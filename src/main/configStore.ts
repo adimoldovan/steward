@@ -20,6 +20,7 @@ import { SerialQueue } from './serialQueue.ts'
 const WORKSPACES_FILE = 'workspaces.json'
 const SIDEBAR_STATE_FILE = 'sidebar-state.json'
 const FOLDED_WORKTREES_FILE = 'folded-worktrees.json'
+const OPEN_ON_HOLD_FILE = 'open-on-hold.json'
 const SPLIT_RATIO_FILE = 'split-ratio.json'
 const MARKDOWN_PREVIEW_RATIO_FILE = 'markdown-preview-ratio.json'
 const TASKS_RATIO_FILE = 'tasks-ratio.json'
@@ -244,6 +245,15 @@ export async function readFoldedWorktrees(): Promise<string[]> {
 
 export async function writeFoldedWorktrees(ids: string[]): Promise<void> {
   await writeStringList(FOLDED_WORKTREES_FILE, ids)
+}
+
+/** The workspace ids whose On Hold group is open. */
+export async function readOpenOnHold(): Promise<string[]> {
+  return readStringList(OPEN_ON_HOLD_FILE)
+}
+
+export async function writeOpenOnHold(ids: string[]): Promise<void> {
+  await writeStringList(OPEN_ON_HOLD_FILE, ids)
 }
 
 function isRatio(value: unknown): value is number {

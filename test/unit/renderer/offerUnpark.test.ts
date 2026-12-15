@@ -104,4 +104,44 @@ describe('SidebarView.offerUnpark', () => {
     sidebar.offerUnpark('a2')
     expect(prompt(sidebar)?.textContent).toContain('Unpark “docs-site”?')
   })
+
+  it('asks again after Park sets aside a worktree that On Hold had unparked', async () => {
+    const parked = workspace({ id: 'a1', name: 'fix-nav', parentID: 'a', parked: true })
+    const list = [workspace({ id: 'a', name: 'docs-site' }), parked]
+    const sidebar = await sidebarFor(list)
+    document.body.append(sidebar.el)
+    sidebar.open('a1')
+    sidebar.offerUnpark('a1')
+    answer(sidebar, 'Keep Parked')
+
+    const pick = async (label: string, result: Partial<Workspace>): Promise<void> => {
+      sidebar.el.querySelector('[data-kind="worktree"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+      getByRole(document, 'menuitem', { name: label }).click()
+      list[1] = { ...list[1]!, ...result }
+      await sidebar.load()
+    }
+    await pick('On Hold', { parked: false, onHold: true })
+    await pick('Park', { parked: true, onHold: false })
+    expect(mutations.map((mutation) => mutation.op)).toEqual(['setOnHold', 'setParked'])
+
+    sidebar.offerUnpark('a1')
+    expect(prompt(sidebar)?.textContent).toContain('Unpark “fix-nav”?')
+  })
+
+  it('does not ask again because another workspace is parked', async () => {
+    const list = [workspace({ id: 'a', name: 'frontend', parked: true }), workspace({ id: 'b', name: 'docs' })]
+    const sidebar = await sidebarFor(list)
+    document.body.append(sidebar.el)
+    sidebar.open('a')
+    sidebar.offerUnpark('a')
+    answer(sidebar, 'Keep Parked')
+
+    const docs = [...sidebar.el.querySelectorAll('[data-kind="workspace"]')].find((row) => row.textContent?.includes('docs'))!
+    docs.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    getByRole(document, 'menuitem', { name: 'Park' }).click()
+    expect(mutations).toEqual([{ op: 'setParked', id: 'b', parked: true }])
+
+    sidebar.offerUnpark('a')
+    expect(prompt(sidebar)).toBeNull()
+  })
 })

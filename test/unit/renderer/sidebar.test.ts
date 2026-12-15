@@ -91,7 +91,7 @@ function rowElements(sidebar: SidebarView): HTMLElement[] {
   return [...sidebar.el.querySelectorAll<HTMLElement>('[data-kind]')]
 }
 
-function rowsOf(sidebar: SidebarView, kind: 'group' | 'workspace' | 'worktree'): HTMLElement[] {
+function rowsOf(sidebar: SidebarView, kind: 'group' | 'onHold' | 'workspace' | 'worktree'): HTMLElement[] {
   return [...sidebar.el.querySelectorAll<HTMLElement>(`[data-kind="${kind}"]`)]
 }
 
@@ -163,6 +163,8 @@ function stubApi(overrides: {
   setCollapsedGroups?: (groups: string[]) => Promise<void>
   foldedWorktrees?: () => Promise<string[]>
   setFoldedWorktrees?: (ids: string[]) => Promise<void>
+  openOnHold?: () => Promise<string[]>
+  setOpenOnHold?: (ids: string[]) => Promise<void>
   onChanged?: (cb: () => void) => () => void
   onSelect?: (cb: (id: string) => void) => () => void
   mutate?: (mutation: Mutation) => Promise<MutateOutcome>
@@ -182,7 +184,7 @@ function stubApi(overrides: {
     dismissError?: () => void
   }
 }): StewardApi {
-  const { worktrees, terminalState, collapsedGroups, setCollapsedGroups, foldedWorktrees, setFoldedWorktrees, ...workspaces } = overrides
+  const { worktrees, terminalState, collapsedGroups, setCollapsedGroups, foldedWorktrees, setFoldedWorktrees, openOnHold, setOpenOnHold, ...workspaces } = overrides
   return stubStewardApi({
     workspaces: {
       ...workspaces,
@@ -202,7 +204,7 @@ function stubApi(overrides: {
         return () => worktreeStateHandlers.delete(cb)
       },
     },
-    uiState: { collapsedGroups, setCollapsedGroups, foldedWorktrees, setFoldedWorktrees },
+    uiState: { collapsedGroups, setCollapsedGroups, foldedWorktrees, setFoldedWorktrees, openOnHold, setOpenOnHold },
     menu: {
       on: (channel, cb) => {
         const handlers = menuHandlers.get(channel) ?? new Set()
@@ -397,6 +399,44 @@ describe('SidebarView', () => {
     // The control: the mark goes when the bell does, rather than sticking on the reused row.
     pushState({ running: [], attention: [], working: [], done: [], messages: {} })
     expect(foldButton(sidebar)!.classList.contains('sidebar-fold--attention')).toBe(false)
+    sidebar.dispose()
+  })
+
+  it('opens and closes the On Hold group, saves it, and marks it while a member rings the bell', async () => {
+    const fixture = [
+      workspace({ id: 'a', name: 'steward' }),
+      workspace({ id: 'a1', name: 'fix', parentID: 'a', onHold: true }),
+    ]
+    const saved: string[][] = []
+    vi.stubGlobal('steward', stubApi({
+      read: () => Promise.resolve({ ok: true, workspaces: fixture }),
+      openOnHold: () => Promise.resolve(['a']),
+      setOpenOnHold: (ids) => {
+        saved.push(ids)
+        return Promise.resolve()
+      },
+    }))
+    const sidebar = newSidebar(() => {})
+    await sidebar.ready
+    const header = () => rowsOf(sidebar, 'onHold')[0]!
+    expect(header().getAttribute('aria-expanded')).toBe('true')
+    expect(rowsOf(sidebar, 'worktree')).toHaveLength(1)
+
+    header().click()
+    expect(header().getAttribute('aria-expanded')).toBe('false')
+    expect(rowsOf(sidebar, 'worktree')).toHaveLength(0)
+    expect(header().querySelector('[data-state]')?.getAttribute('data-state')).toBe('idle')
+
+    pushState({ running: [], attention: ['a1'], working: [], done: [], messages: {} })
+    expect(header().querySelector('[data-state]')?.getAttribute('data-state')).toBe('attention')
+
+    header().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(rowsOf(sidebar, 'worktree')).toHaveLength(1)
+    expect(saved).toEqual([[], ['a']])
+
+    fixture.push(workspace({ id: 'a2', name: 'nav', parentID: 'a', onHold: true }))
+    await sidebar.load()
+    expect(header().textContent).toBe('On Hold (2)')
     sidebar.dispose()
   })
 

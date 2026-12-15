@@ -26,7 +26,7 @@ function anchorID(item: SidebarItem): string | null {
 }
 
 /** Where a section begins: a group's header, or an ungrouped root, which is a section of one. A
- * grouped root and every worktree sit inside one. */
+ * grouped root, every worktree and every On Hold header sit inside one. */
 function startsSection(item: SidebarItem): boolean {
   return item.kind === 'group' || (item.kind === 'workspace' && resolvedGroup(item.workspace) === null)
 }
@@ -112,9 +112,9 @@ export function resolveDrop(
   let group: string | null = null
   for (let index = to - 1; index >= 0; index -= 1) {
     const item = items[index]!
-    // A worktree names no group of its own and is read straight through; an ungrouped workspace is
+    // A worktree or an On Hold header names no group and is read straight through; an ungrouped workspace is
     // a boundary, and settles the answer at `null`.
-    if (item.kind === 'worktree') continue
+    if (item.kind === 'worktree' || item.kind === 'onHold') continue
     group = item.kind === 'group' ? item.name : resolvedGroup(item.workspace)
     break
   }

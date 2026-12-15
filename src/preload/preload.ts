@@ -192,6 +192,8 @@ const api = {
     foldedWorktrees: (): Promise<string[]> => ipcRenderer.invoke('uiState:foldedWorktrees'),
     setFoldedWorktrees: (ids: string[]): Promise<void> =>
       ipcRenderer.invoke('uiState:setFoldedWorktrees', ids),
+    openOnHold: (): Promise<string[]> => ipcRenderer.invoke('uiState:openOnHold'),
+    setOpenOnHold: (ids: string[]): Promise<void> => ipcRenderer.invoke('uiState:setOpenOnHold', ids),
     splitRatio: (): Promise<number> => ipcRenderer.invoke('uiState:splitRatio'),
     setSplitRatio: (ratio: number): Promise<void> => ipcRenderer.invoke('uiState:setSplitRatio', ratio),
     /** The sidebar's width in px, app-wide. Pixels, not a ratio: see `shared/sidebarWidth.ts`. */

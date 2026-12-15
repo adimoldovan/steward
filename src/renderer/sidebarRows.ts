@@ -160,6 +160,35 @@ export function groupHeaderRow(
   return basicView(el)
 }
 
+export interface OnHoldHeaderOptions {
+  open: boolean
+  onToggle: () => void
+}
+
+export function onHoldHeaderRow(
+  item: Extract<SidebarItem, { kind: 'onHold' }>,
+  options: OnHoldHeaderOptions,
+): View {
+  const style: NameStyle = item.needsAttention ? 'attention' : 'idle'
+  const label = `On Hold (${String(item.count)})`
+  const el = h(
+    'div',
+    {
+      class: 'sidebar-row sidebar-row--on-hold',
+      title: label,
+      role: 'button',
+      'data-kind': 'onHold',
+      tabindex: 0,
+      'aria-expanded': String(options.open),
+      onClick: options.onToggle,
+      onKeydown: onEnterOrSpace(options.onToggle),
+    },
+    h('i', { class: `codicon codicon-chevron-${options.open ? 'down' : 'right'} sidebar-row__icon` }),
+    h('span', { class: `sidebar-row__label name-${style}`, 'data-state': style }, label),
+  )
+  return basicView(el)
+}
+
 /**
  * The leading chevron that folds this workspace's worktree rows away. `null` when there are none:
  * nothing to fold means no affordance, the same rule the "+" follows below. A button of its own

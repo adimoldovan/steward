@@ -31,6 +31,7 @@ export interface RowMenuActions {
   readonly checkPullRequestState: () => void
   readonly setToIdle: () => void
   readonly togglePark: () => void
+  readonly toggleOnHold: () => void
   readonly togglePermanent: () => void
 }
 
@@ -101,7 +102,7 @@ export function workspaceMenuEntries(
 }
 
 /**
- * No Group (worktrees are not grouped) and no Remove — a worktree's only way out is Archive. The PR
+ * On Hold instead of Group (a worktree has that one group only) and no Remove — a worktree's only way out is Archive. The PR
  * items are read-only, so `canMutate` does not gate them.
  */
 export function worktreeMenuEntries(
@@ -111,6 +112,7 @@ export function worktreeMenuEntries(
   pullRequest: WorktreePullRequestMenu,
   isRunning: boolean,
   park: ParkState,
+  onHold: boolean,
 ): MenuEntry[] {
   const open: MenuEntry[] = [
     ...(pullRequest.pullRequestNumber === null
@@ -121,7 +123,12 @@ export function worktreeMenuEntries(
   ]
   const manage: MenuEntry[] = [
     ...idleEntries(actions, canMutate, isRunning, park),
-    ...(canMutate ? [{ label: 'Work Status ▸', run: actions.openWorkStatusMenu }] : []),
+    ...(canMutate
+      ? [
+          { label: 'On Hold', checked: onHold, run: actions.toggleOnHold },
+          { label: 'Work Status ▸', run: actions.openWorkStatusMenu },
+        ]
+      : []),
     ...(pullRequest.branchKnown ? [{ label: 'Check PR State', run: actions.checkPullRequestState }] : []),
     ...(canMutate
       ? [

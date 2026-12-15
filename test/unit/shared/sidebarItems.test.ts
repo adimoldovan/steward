@@ -19,6 +19,7 @@ function build(overrides: {
   attentionWorkspaceIDs?: Set<string>
   collapsedGroups?: Set<string>
   foldedWorkspaceIDs?: Set<string>
+  openOnHoldIDs?: Set<string>
 }) {
   return buildSidebarItems({
     workspaces: overrides.workspaces,
@@ -28,6 +29,7 @@ function build(overrides: {
     attentionWorkspaceIDs: overrides.attentionWorkspaceIDs ?? new Set(),
     collapsedGroups: overrides.collapsedGroups ?? new Set(),
     foldedWorkspaceIDs: overrides.foldedWorkspaceIDs ?? new Set(),
+    openOnHoldIDs: overrides.openOnHoldIDs ?? new Set(),
   })
 }
 
@@ -136,6 +138,50 @@ describe('folding a workspace\'s worktrees', () => {
     expect(parent(build({ workspaces, attentionWorkspaceIDs, ...fold }))).toMatchObject({ hiddenAttention: true })
     expect(parent(build({ workspaces, attentionWorkspaceIDs }))).toMatchObject({ hiddenAttention: false })
     expect(parent(build({ workspaces, attentionWorkspaceIDs, ...fold, selection: 'a1' }))).toMatchObject({ hiddenAttention: false })
+  })
+})
+
+describe('the On Hold group', () => {
+  const held = (id: string): Workspace => ({ ...worktree(id, 'a'), onHold: true })
+  const workspaces = [root('a'), held('h1'), worktree('a1', 'a'), held('h2'), root('b')]
+  const group = 'steward.onHold:a'
+  const ids = (overrides: Partial<Parameters<typeof build>[0]> = {}) => build({ workspaces, ...overrides }).map((i) => i.id)
+  const header = (overrides: Partial<Parameters<typeof build>[0]> = {}) =>
+    build({ workspaces, ...overrides }).find((i) => i.kind === 'onHold')
+
+  it('comes after the other worktrees, closed until it is opened', () => {
+    expect(ids()).toEqual(['a', 'a1', group, 'b'])
+    expect(ids({ openOnHoldIDs: new Set(['a']) })).toEqual(['a', 'a1', group, 'h1', 'h2', 'b'])
+    expect(header()).toMatchObject({ rootID: 'a', count: 2, needsAttention: false })
+  })
+
+  it('keeps the selected worktree on screen while it is closed', () => {
+    expect(ids({ selection: 'h2' })).toEqual(['a', 'a1', group, 'h2', 'b'])
+  })
+
+  it('marks the header while a member needs attention', () => {
+    expect(header({ attentionWorkspaceIDs: new Set(['h1']) })).toMatchObject({ needsAttention: true })
+    expect(header({ attentionWorkspaceIDs: new Set(['a1']) })).toMatchObject({ needsAttention: false })
+  })
+
+  it('is not thinned by the state filter, but does not keep its workspace on screen', () => {
+    const open = { shownStates: ['active'] as const, openOnHoldIDs: new Set(['a']) }
+    expect(ids(open)).toEqual([])
+    expect(ids({ ...open, runningWorkspaceIDs: new Set(['a']) })).toEqual(['a', group, 'h1', 'h2'])
+  })
+
+  it('folds away with the other worktrees, and counts in the fold', () => {
+    const folded = { foldedWorkspaceIDs: new Set(['a']), openOnHoldIDs: new Set(['a']) }
+    expect(ids(folded)).toEqual(['a', 'b'])
+    expect(ids({ ...folded, selection: 'h1' })).toEqual(['a', 'h1', 'b'])
+    expect(build({ workspaces, ...folded, attentionWorkspaceIDs: new Set(['h1']) })[0]).toMatchObject({
+      worktreeCount: 3,
+      hiddenAttention: true,
+    })
+  })
+
+  it('is not a row that can be selected', () => {
+    expect(selectableRowIDs(build({ workspaces }))).toEqual(['a', 'a1', 'b'])
   })
 })
 

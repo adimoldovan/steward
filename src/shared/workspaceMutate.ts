@@ -14,6 +14,7 @@ import {
   rename,
   setCommands,
   setGroup,
+  setOnHold,
   setParked,
   setPermanent,
   setWorkspaceSettings,
@@ -36,6 +37,7 @@ export type Mutation =
   | { op: 'rename'; id: string; name: string }
   | { op: 'setWorkStatus'; id: string; status: WorkStatus | null }
   | { op: 'setParked'; id: string; parked: boolean }
+  | { op: 'setOnHold'; id: string; onHold: boolean }
   | { op: 'setPermanent'; id: string; permanent: boolean }
   | { op: 'setCommands'; id: string; commands: WorkspaceCommand[] }
   | { op: 'setWorkspaceSettings'; id: string; settings: WorkspaceSettingsPatch }
@@ -109,6 +111,7 @@ function isWorkspace(value: unknown): value is Workspace {
     (candidate.archivedAt === null || typeof candidate.archivedAt === 'number') &&
     typeof candidate.plainWorktree === 'boolean' &&
     typeof candidate.parked === 'boolean' &&
+    typeof candidate.onHold === 'boolean' &&
     typeof candidate.permanent === 'boolean' &&
     isNullableString(candidate.claudeCommand) &&
     isNullableString(candidate.remoteCommand) &&
@@ -159,6 +162,10 @@ export function validateMutation(payload: unknown): Mutation | null {
     case 'setParked':
       return typeof candidate.id === 'string' && typeof candidate.parked === 'boolean'
         ? { op: 'setParked', id: candidate.id, parked: candidate.parked }
+        : null
+    case 'setOnHold':
+      return typeof candidate.id === 'string' && typeof candidate.onHold === 'boolean'
+        ? { op: 'setOnHold', id: candidate.id, onHold: candidate.onHold }
         : null
     case 'setPermanent':
       return typeof candidate.id === 'string' && typeof candidate.permanent === 'boolean'
@@ -243,6 +250,10 @@ export function applyMutationDetailed(
     }
     case 'setParked': {
       const next = setParked(list, mutation.id, mutation.parked)
+      return next === null ? null : { list: next }
+    }
+    case 'setOnHold': {
+      const next = setOnHold(list, mutation.id, mutation.onHold)
       return next === null ? null : { list: next }
     }
     case 'setPermanent': {

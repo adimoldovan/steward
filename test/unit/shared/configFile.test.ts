@@ -79,6 +79,7 @@ describe('parseConfig', () => {
     ['a non-boolean autoPullOnActivate', '"autoPullOnActivate": "yes"', ['non-boolean "autoPullOnActivate"']],
     ['a non-boolean parked', '"parked": "yes"', ['non-boolean "parked"']],
     ['a non-boolean permanent', '"permanent": 1', ['non-boolean "permanent"']],
+    ['a non-boolean onHold', '"onHold": 1', ['non-boolean "onHold"']],
     ['a non-string archiveCommand', '"archiveCommand": 1', ['"a"', 'archiveCommand']],
   ])('fails the whole parse, naming the workspace, on %s', (_name, field, contains) => {
     const result = parseConfig(`{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", ${field} } ] }`, path)
@@ -448,6 +449,24 @@ describe('serializeConfig — merge by difference, not by overwrite', () => {
   it('reads a permanent workspace as unparked', () => {
     const result = parseOrThrow('{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "parked": true, "permanent": true } ] }')
     expect(result.workspaces[0]).toMatchObject({ permanent: true, parked: false })
+  })
+
+  it('reads onHold only on a worktree that is not parked, and drops the key when it is cleared', () => {
+    const document = parseOrThrow(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a", "onHold": true }, { "id": "a1", "name": "A1", "path": "~/a1", "parentID": "a", "onHold": true }, { "id": "a2", "name": "A2", "path": "~/a2", "parentID": "a", "onHold": true, "parked": true } ] }',
+    )
+    expect(document.workspaces.map((w) => w.onHold)).toEqual([false, true, false])
+    const cleared = document.workspaces.map((w) => ({ ...w, onHold: false }))
+    const output = JSON.parse(serializeConfig(document, cleared)) as { workspaces: Array<Record<string, unknown>> }
+    expect(output.workspaces[1]).not.toHaveProperty('onHold')
+  })
+
+  it('does not put a worktree on hold when Unpark clears the parked beside a stored onHold', () => {
+    const document = parseOrThrow(
+      '{ "workspaces": [ { "id": "a", "name": "A", "path": "~/a" }, { "id": "a1", "name": "A1", "path": "~/a1", "parentID": "a", "onHold": true, "parked": true } ] }',
+    )
+    const unparked = document.workspaces.map((w) => ({ ...w, parked: false }))
+    expect(parseOrThrow(serializeConfig(document, unparked)).workspaces[1]).toMatchObject({ parked: false, onHold: false })
   })
 
   // The on-disk spelling of a set field, and no key at all once it is back at its default.

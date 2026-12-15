@@ -92,6 +92,16 @@ A row's icon, logo or letter grows and shrinks while Claude works. If macOS Redu
 has an outline instead. Its name turns yellow when Claude needs an answer from you, and stays yellow
 until Claude moves on.
 
+### On Hold
+
+Right-click a worktree ▸ **On Hold** when you must wait a long time for it. The worktree moves to the
+**On Hold** group below the workspace's other worktrees. Click the group to open or close it. The
+group is closed at first, and Steward remembers when you open it. Its name turns yellow when Claude
+needs an answer in one of its worktrees.
+
+On Hold is not Park: it does not stop the terminals, and the filter does not hide the group while
+its workspace is visible. A worktree has only one of the two. If you set one, Steward clears the other.
+
 ## Worktrees
 
 Click the **+** on a workspace row to open the New Worktree sheet. You can start a worktree blank,

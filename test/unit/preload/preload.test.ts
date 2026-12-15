@@ -140,6 +140,8 @@ const invokeCases: ReadonlyArray<[string, () => unknown]> = [
   ['uiState.setCollapsedGroups', () => api.uiState.setCollapsedGroups([])],
   ['uiState.foldedWorktrees', () => api.uiState.foldedWorktrees()],
   ['uiState.setFoldedWorktrees', () => api.uiState.setFoldedWorktrees([])],
+  ['uiState.openOnHold', () => api.uiState.openOnHold()],
+  ['uiState.setOpenOnHold', () => api.uiState.setOpenOnHold([])],
   ['uiState.splitRatio', () => api.uiState.splitRatio()],
   ['uiState.setSplitRatio', () => api.uiState.setSplitRatio(0.5)],
   ['uiState.sidebarWidth', () => api.uiState.sidebarWidth()],

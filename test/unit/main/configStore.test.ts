@@ -9,6 +9,7 @@ import {
   readDefaultClaudeCommand,
   readFileTreeVisible,
   readFoldedWorktrees,
+  readOpenOnHold,
   readGitRepoIDs,
   readHandoverCommand,
   readIdleEviction,
@@ -23,6 +24,7 @@ import {
   writeDefaultClaudeCommand,
   writeFileTreeVisible,
   writeFoldedWorktrees,
+  writeOpenOnHold,
   writeMarkdownPreviewRatio,
   writeSidebarWidth,
   writeSplitRatio,
@@ -314,16 +316,18 @@ describe('the settings files', () => {
   })
 })
 
-describe('the folded-worktree set', () => {
-  // The two sets share `readStringList`/`writeStringList`, so a file name typed twice would make
+describe('the folded-worktree and open On Hold sets', () => {
+  // The three sets share `readStringList`/`writeStringList`, so a file name typed twice would make
   // each write clobber the other — mutual, silent data loss that every other test here reads as
   // green. This is the only thing that holds them apart.
-  it('keeps its file apart from the collapsed groups\' one', async () => {
+  it('keep their files apart from each other and from the collapsed groups\' one', async () => {
     await writeCollapsedGroups(['Work'])
     await writeFoldedWorktrees(['alpha2'])
+    await writeOpenOnHold(['beta1'])
 
     expect(await readCollapsedGroups()).toEqual(['Work'])
     expect(await readFoldedWorktrees()).toEqual(['alpha2'])
+    expect(await readOpenOnHold()).toEqual(['beta1'])
     expect(await readdir(configDir)).toContain('folded-worktrees.json')
     expect(await readdir(configDir)).toContain('sidebar-state.json')
   })

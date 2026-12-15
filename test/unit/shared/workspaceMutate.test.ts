@@ -31,6 +31,7 @@ describe('validateMutation', () => {
     { op: 'setWorkStatus', id: 'a', status: null },
     { op: 'setParked', id: 'a', parked: true },
     { op: 'setPermanent', id: 'a', permanent: false },
+    { op: 'setOnHold', id: 'a', onHold: true },
     { op: 'setCommands', id: 'a', commands: [{ ...command, shortcut: 'cmd+shift+b' }] },
     { op: 'setCommands', id: 'a', commands: [command] },
     { op: 'setCommands', id: 'a', commands: [] },
@@ -53,6 +54,7 @@ describe('validateMutation', () => {
     { op: 'setParked', id: 'a', parked: 'yes' },
     { op: 'setParked', parked: true },
     { op: 'setPermanent', id: 'a', permanent: 'yes' },
+    { op: 'setOnHold', id: 'a', onHold: 'yes' },
     { op: 'setCommands', id: 'a', commands: [{ name: 'Build', shortcut: null }] },
     { op: 'setCommands', id: 'a', commands: [{ ...command, shortcut: 7 }] },
     { op: 'setCommands', id: 'a', commands: [{ name: 'Build', command: 'npm run build' }] },
@@ -101,6 +103,13 @@ describe('applyMutationDetailed — the widened dispatch that carries changedIDs
     const result = applyMutationDetailed(list, mutation, at)
     expect(result?.list[0]?.workStatus).toBe('waitingForCI')
     expect(result?.changedIDs).toBeUndefined()
+  })
+
+  it('dispatches setOnHold with its value', () => {
+    const list = [workspace({ id: 'a1', parentID: 'a' })]
+    const held = applyMutation(list, { op: 'setOnHold', id: 'a1', onHold: true }, at)
+    expect(held?.[0]?.onHold).toBe(true)
+    expect(applyMutation(held!, { op: 'setOnHold', id: 'a1', onHold: false }, at)?.[0]?.onHold).toBe(false)
   })
 
   // The handler stops and evicts exactly what the removal took, archived children included.

@@ -451,9 +451,9 @@ describe('uiState:wordWrap', () => {
   })
 })
 
-// `stringList` is the one filter between a renderer payload and two UI-state files on disk, so a
-// hole in it loses both the folded set and the collapsed groups.
-describe('uiState:setFoldedWorktrees and uiState:setCollapsedGroups', () => {
+// `stringList` is the one filter between a renderer payload and three UI-state files on disk, so a
+// hole in it loses the folded set, the collapsed groups and the open On Hold groups.
+describe('uiState:setFoldedWorktrees, uiState:setCollapsedGroups and uiState:setOpenOnHold', () => {
   it('keeps only the strings out of a mixed payload, and reads a non-list as nothing', async () => {
     const read = handlers.get('uiState:foldedWorktrees')!
     const write = handlers.get('uiState:setFoldedWorktrees')!
@@ -466,6 +466,9 @@ describe('uiState:setFoldedWorktrees and uiState:setCollapsedGroups', () => {
 
     await handlers.get('uiState:setCollapsedGroups')!({}, ['Work', 42])
     expect(await handlers.get('uiState:collapsedGroups')!({})).toEqual(['Work'])
+
+    await handlers.get('uiState:setOpenOnHold')!({}, ['alpha1', 42])
+    expect(await handlers.get('uiState:openOnHold')!({})).toEqual(['alpha1'])
   })
 })
 

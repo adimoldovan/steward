@@ -171,11 +171,19 @@ export function setWorkStatus(list: readonly Workspace[], id: string, status: Wo
 }
 
 /** Like `setWorkStatus`, only that `id` exists: re-saving the same value is harmless. A permanent
- * workspace stays unparked. */
+ * workspace stays unparked. Parking takes a worktree off hold. */
 export function setParked(list: readonly Workspace[], id: string, parked: boolean): Workspace[] | null {
-  const index = list.findIndex((w) => w.id === id)
-  if (index === -1) return null
-  return list.map((w, i) => (i === index ? { ...w, parked: parked && !w.permanent } : w))
+  const target = list.find((w) => w.id === id)
+  if (target === undefined) return null
+  const next = parked && !target.permanent
+  return list.map((w) => (w === target ? { ...w, parked: next, onHold: w.onHold && !next } : w))
+}
+
+/** Worktrees only. A worktree is on hold or parked, not both, so putting it on hold unparks it. */
+export function setOnHold(list: readonly Workspace[], id: string, onHold: boolean): Workspace[] | null {
+  const target = list.find((w) => w.id === id)
+  if (target === undefined || target.parentID === null) return null
+  return list.map((w) => (w === target ? { ...w, onHold, parked: w.parked && !onHold } : w))
 }
 
 /** Like `setParked`. A permanent workspace cannot be parked, so making one permanent unparks it. */

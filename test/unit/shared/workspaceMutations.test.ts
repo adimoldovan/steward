@@ -14,6 +14,7 @@ import {
   setCommands,
   setGroup,
   setParked,
+  setOnHold,
   setPermanent,
   setWorkspaceSettings,
   setWorkStatus,
@@ -51,6 +52,7 @@ describe('a setter given an id that is not in the list', () => {
     ['rename', () => rename(list, 'ghost', 'New')],
     ['setParked', () => setParked(list, 'ghost', true)],
     ['setPermanent', () => setPermanent(list, 'ghost', true)],
+    ['setOnHold', () => setOnHold(list, 'ghost', true)],
     ['setWorkStatus', () => setWorkStatus(list, 'ghost', 'waitingForCI')],
     ['setCommands', () => setCommands(list, 'ghost', [])],
     ['setWorkspaceSettings', () => setWorkspaceSettings(list, 'ghost', settings())],
@@ -395,6 +397,30 @@ describe('setParked', () => {
 
   it('leaves a permanent workspace unparked', () => {
     expect(setParked([workspace({ id: 'a', permanent: true })], 'a', true)?.[0]?.parked).toBe(false)
+  })
+})
+
+describe('setOnHold', () => {
+  const worktree = (overrides: Partial<Workspace>) => workspace({ id: 'a1', parentID: 'a', ...overrides })
+
+  it('sets and clears the flag', () => {
+    expect(setOnHold([worktree({})], 'a1', true)?.[0]?.onHold).toBe(true)
+    expect(setOnHold([worktree({ onHold: true })], 'a1', false)?.[0]?.onHold).toBe(false)
+  })
+
+  it('and parked clear each other, and only when they are set', () => {
+    expect(setOnHold([worktree({ parked: true })], 'a1', true)?.[0]).toMatchObject({ onHold: true, parked: false })
+    expect(setParked([worktree({ onHold: true })], 'a1', true)?.[0]).toMatchObject({ onHold: false, parked: true })
+    expect(setOnHold([worktree({ parked: true })], 'a1', false)?.[0]).toMatchObject({ parked: true })
+    expect(setParked([worktree({ onHold: true })], 'a1', false)?.[0]).toMatchObject({ onHold: true })
+  })
+
+  it('stays when Park is refused because the worktree is permanent', () => {
+    expect(setParked([worktree({ onHold: true, permanent: true })], 'a1', true)?.[0]).toMatchObject({ onHold: true, parked: false })
+  })
+
+  it('refuses a root', () => {
+    expect(setOnHold([workspace({ id: 'a' })], 'a', true)).toBeNull()
   })
 })
 

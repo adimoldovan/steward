@@ -77,6 +77,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     archiveCommand: rawArchiveCommand,
     workStatus: rawWorkStatus,
     parked: rawParked,
+    onHold: rawOnHold,
     permanent: rawPermanent,
     commands: rawCommands,
     autoPullOnActivate: rawAutoPullOnActivate,
@@ -167,6 +168,11 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
   const permanent = rawPermanent === true
   const parked = rawParked === true && !permanent
 
+  if (rawOnHold !== undefined && rawOnHold !== null && typeof rawOnHold !== 'boolean') {
+    return fail(`"${id}" has a non-boolean "onHold"`)
+  }
+  const onHold = rawOnHold === true && parentID !== null && !parked
+
   if (rawCommands !== undefined && rawCommands !== null && !Array.isArray(rawCommands)) {
     return fail(`"${id}" has a non-array "commands"`)
   }
@@ -241,6 +247,7 @@ function decodeWorkspace(raw: unknown, index: number, path: string): Workspace |
     archiveCommand,
     workStatus,
     parked,
+    onHold,
     permanent,
     commands,
     autoPullOnActivate,
@@ -340,6 +347,7 @@ type OptionalField =
   | 'archiveCommand'
   | 'workStatus'
   | 'parked'
+  | 'onHold'
   | 'permanent'
   | 'commands'
   | 'autoPullOnActivate'
@@ -362,6 +370,7 @@ const OPTIONAL_FIELD_DEFAULTS: Record<OptionalField, string | number | boolean |
   archiveCommand: null,
   workStatus: null,
   parked: false,
+  onHold: false,
   permanent: false,
   commands: null,
   autoPullOnActivate: null,
@@ -427,7 +436,7 @@ function encodeWorkspaceFields(workspace: Workspace): Record<string, unknown> {
  * and compared field by field against the new one; a field that didn't change is left exactly
  * as the raw entry had it (present or absent, trimmed or not), and a field that changed to its
  * default has its key deleted rather than written as `null`/`false`. A workspace nobody touched
- * serializes byte-identical to its raw entry.
+ * serializes byte-identical to its raw entry, less an `onHold` that the decode ignored.
  */
 function mergeWorkspace(rawEntry: Record<string, unknown> | undefined, workspace: Workspace): Record<string, unknown> {
   if (rawEntry === undefined) return encodeWorkspaceFields(workspace)
@@ -444,6 +453,9 @@ function mergeWorkspace(rawEntry: Record<string, unknown> | undefined, workspace
     if (optionalFieldUnchanged(key, newValue, OPTIONAL_FIELD_DEFAULTS[key])) delete merged[key]
     else merged[key] = encodeOptionalField(key, newValue)
   }
+
+  // The decode ignores an `onHold` beside `parked`. Left in the file, it would come back on Unpark.
+  if (!workspace.onHold) delete merged.onHold
 
   // Never part of the on-disk shape (`workspace.ts`) — stamped by the main-process bridge.
   delete merged.displayPath

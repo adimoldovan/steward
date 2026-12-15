@@ -53,6 +53,9 @@ export interface Workspace {
   // Absent reads as false. Set from the row menu: an idle workspace set aside for later, which the
   // sidebar filter hides by default.
   parked: boolean
+  // Absent reads as false. Set from a worktree's row menu: the row moves into its workspace's On Hold
+  // group, and its sessions are left alone. Only on a worktree, and never together with `parked`.
+  onHold: boolean
   // Absent reads as false. Set from the row menu: never stopped by the idle sweep, never parked
   // (`parseConfig` drops a stored `parked`), and started at launch.
   permanent: boolean
@@ -269,6 +272,7 @@ export function forWorktree(id: string, name: string, path: string, home: string
     plainWorktree: false,
     workStatus: null,
     parked: false,
+    onHold: false,
     permanent: false,
   }
 }
@@ -304,6 +308,7 @@ export function forPlainWorktree(id: string, name: string, parent: Workspace, su
     archiveCommand: null,
     workStatus: null,
     parked: false,
+    onHold: false,
     permanent: false,
   }
 }

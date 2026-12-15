@@ -16,7 +16,7 @@ import {
   type ParkState,
   type RowMenuActions,
 } from './sidebarMenus.ts'
-import { groupHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
+import { groupHeaderRow, onHoldHeaderRow, workspaceRow, worktreeRow } from './sidebarRows.ts'
 import { WorktreeHoverSheets, type WorktreeHoverRead } from './worktreeHoverSheet.ts'
 import { alertElement, type AlertSpec } from './viewerAlerts.ts'
 import { disposeRows, reconcileRows, type RowEntry } from './rowReconcile.ts'
@@ -123,6 +123,7 @@ export class SidebarView implements View {
   private collapsedGroups: ReadonlySet<string> = EMPTY_SET
   /** Workspace ids whose worktree rows are folded away. */
   private foldedWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
+  private openOnHoldIDs: ReadonlySet<string> = EMPTY_SET
   private runningWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private attentionWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
   private workingWorkspaceIDs: ReadonlySet<string> = EMPTY_SET
@@ -293,16 +294,18 @@ export class SidebarView implements View {
   async load(): Promise<void> {
     const generation = (this.loadGeneration += 1)
     try {
-      const [workspacesResult, collapsedGroups, foldedWorktrees, defaultClaudeCommand] = await Promise.all([
+      const [workspacesResult, collapsedGroups, foldedWorktrees, openOnHold, defaultClaudeCommand] = await Promise.all([
         window.steward.workspaces.read(),
         window.steward.uiState.collapsedGroups(),
         window.steward.uiState.foldedWorktrees(),
+        window.steward.uiState.openOnHold(),
         window.steward.uiState.defaultClaudeCommand(),
       ])
       if (generation !== this.loadGeneration) return
       this.defaultClaudeCommand = defaultClaudeCommand
       this.collapsedGroups = new Set(collapsedGroups)
       this.foldedWorkspaceIDs = new Set(foldedWorktrees)
+      this.openOnHoldIDs = new Set(openOnHold)
       this.canMutate = workspacesResult.ok
       if (workspacesResult.ok) {
         this.workspaces = workspacesResult.workspaces
@@ -447,6 +450,17 @@ export class SidebarView implements View {
     this.rebuild()
   }
 
+  /** `toggleFold` for the On Hold groups, over the ids of the open ones. */
+  private toggleOnHoldGroup(rootID: string): void {
+    const existing = this.workspaces.map((workspace) => workspace.id)
+    const updated = togglingCollapse(rootID, [...this.openOnHoldIDs], existing)
+    this.openOnHoldIDs = new Set(updated)
+    window.steward.uiState.setOpenOnHold(updated).catch((error: unknown) => {
+      console.warn('Failed to save open On Hold groups', error)
+    })
+    this.rebuild()
+  }
+
   /** Every input `buildRow` reads. A row whose key is unchanged keeps its element; `rebuild` then sets `data-working` on it. */
   private rowKey(item: SidebarItem): string {
     if (item.kind === 'group') {
@@ -458,6 +472,9 @@ export class SidebarView implements View {
         this.collapsedGroups.has(item.name),
         this.canDrag(),
       ])
+    }
+    if (item.kind === 'onHold') {
+      return JSON.stringify(['onHold', item.count, item.needsAttention, this.openOnHoldIDs.has(item.rootID)])
     }
     const pr = item.kind === 'worktree' ? this.pullRequestState(item.workspace) : null
     const parts = [
@@ -537,6 +554,12 @@ export class SidebarView implements View {
         needsAttention: item.needsAttention,
         draggable: this.canDrag(),
         onToggle: () => this.toggleGroup(item.name),
+      })
+    }
+    if (item.kind === 'onHold') {
+      return onHoldHeaderRow(item, {
+        open: this.openOnHoldIDs.has(item.rootID),
+        onToggle: () => this.toggleOnHoldGroup(item.rootID),
       })
     }
     const selected = item.id === this.selection
@@ -830,6 +853,7 @@ export class SidebarView implements View {
       attentionWorkspaceIDs: this.attentionWorkspaceIDs,
       collapsedGroups: this.collapsedGroups,
       foldedWorkspaceIDs: this.foldedWorkspaceIDs,
+      openOnHoldIDs: this.openOnHoldIDs,
     })
     this.items = items
 
@@ -1116,6 +1140,7 @@ export class SidebarView implements View {
           },
           isRunning,
           park,
+          workspace.onHold,
         )
     this.closeOverlay = openContextMenu(event, entries)
   }
@@ -1180,6 +1205,11 @@ export class SidebarView implements View {
         if (workspace.parked) this.unparkAskedID = null
         else window.steward.terminals.stop(workspace.id)
         this.mutate({ op: 'setParked', id: workspace.id, parked: !workspace.parked })
+      },
+      toggleOnHold: () => {
+        // On Hold unparks too.
+        if (workspace.parked) this.unparkAskedID = null
+        this.mutate({ op: 'setOnHold', id: workspace.id, onHold: !workspace.onHold })
       },
       togglePermanent: () => this.mutate({ op: 'setPermanent', id: workspace.id, permanent: !workspace.permanent }),
     }

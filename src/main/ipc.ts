@@ -21,6 +21,7 @@ import {
   onConfigChanged,
   readCollapsedGroups,
   readFoldedWorktrees,
+  readOpenOnHold,
   readColumnRatios,
   readDefaultClaudeCommand,
   readHandoverCommand,
@@ -43,6 +44,7 @@ import {
   writeDefaultClaudeCommand,
   writeStartCommands,
   writeFoldedWorktrees,
+  writeOpenOnHold,
   writeSidebarVisible,
   writeFileTreeVisible,
   writeColumnRatios,
@@ -609,6 +611,8 @@ export function registerHandlers(
   )
   ipcMain.handle('uiState:foldedWorktrees', () => readFoldedWorktrees())
   ipcMain.handle('uiState:setFoldedWorktrees', (_event, ids: unknown) => writeFoldedWorktrees(stringList(ids)))
+  ipcMain.handle('uiState:openOnHold', () => readOpenOnHold())
+  ipcMain.handle('uiState:setOpenOnHold', (_event, ids: unknown) => writeOpenOnHold(stringList(ids)))
   ipcMain.handle('uiState:splitRatio', () => readSplitRatio())
   ipcMain.handle('uiState:setSplitRatio', (_event, ratio: unknown) => {
     if (typeof ratio === 'number') return writeSplitRatio(ratio)

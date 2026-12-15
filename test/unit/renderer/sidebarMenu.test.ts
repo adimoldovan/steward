@@ -332,7 +332,7 @@ describe('the worktree row menu', () => {
 
     rightClick(rowOf(sidebar, 'worktree'))
 
-    expect(menuEntries()).toEqual([...REVEAL, '—', 'Set to Idle', 'Park', 'Permanent', 'Work Status ▸', 'Rename…', 'Settings…', '—', 'Archive'])
+    expect(menuEntries()).toEqual([...REVEAL, '—', 'Set to Idle', 'Park', 'Permanent', 'On Hold', 'Work Status ▸', 'Rename…', 'Settings…', '—', 'Archive'])
     sidebar.dispose()
   })
 
@@ -993,6 +993,7 @@ describe('the worktree row PR items', () => {
       'Set to Idle',
       'Park',
       'Permanent',
+      'On Hold',
       'Work Status ▸',
       'Check PR State',
       'Rename…',
@@ -1012,7 +1013,7 @@ describe('the worktree row PR items', () => {
   it('offers Check PR State with a known branch and no PR, and the PR links with a PR and no known branch', async () => {
     const noPR = await sidebarFor(fixture, [], { a1: 'fix' })
     rightClick(rowOf(noPR, 'worktree'))
-    expect(menuEntries().slice(5, 10)).toEqual(['Set to Idle', 'Park', 'Permanent', 'Work Status ▸', 'Check PR State'])
+    expect(menuEntries().slice(5, 11)).toEqual(['Set to Idle', 'Park', 'Permanent', 'On Hold', 'Work Status ▸', 'Check PR State'])
     noPR.dispose()
 
     const noBranch = await sidebarFor(fixture, [], {}, { pullRequests: { a1: pullRequest() } })
@@ -1033,6 +1034,36 @@ describe('the worktree row PR items', () => {
     pick('Copy Pull Request Link')
 
     expect(spies.writeText).toHaveBeenCalledWith('[steward#43](https://github.com/upstream/steward/pull/43)')
+    sidebar.dispose()
+  })
+})
+
+describe('On Hold', () => {
+  const root = workspace()
+  const worktree = (overrides: Partial<Workspace> = {}) => workspace({ id: 'a1', name: 'fix', parentID: 'a', ...overrides })
+
+  it('toggles the mark on a worktree without stopping it, and is not on a workspace', async () => {
+    runningIDs = ['a1']
+    const sidebar = await sidebarFor([root, worktree()])
+    rightClick(rowOf(sidebar, 'workspace'))
+    expect(menuItem('Park')).not.toBeNull()
+    expect(menuItem('On Hold')).toBeNull()
+
+    rightClick(rowOf(sidebar, 'worktree'))
+    expect(menuItem('On Hold')?.getAttribute('aria-checked')).not.toBe('true')
+    pick('On Hold')
+    expect(spies.mutations).toEqual([{ op: 'setOnHold', id: 'a1', onHold: true }])
+    expect(spies.stop).not.toHaveBeenCalled()
+    sidebar.dispose()
+  })
+
+  it('is checked on a worktree that is on hold, and clears the mark', async () => {
+    const sidebar = await sidebarFor([root, worktree({ onHold: true })])
+    getByText(sidebar.el, 'On Hold (1)').click()
+    rightClick(rowOf(sidebar, 'worktree'))
+    expect(menuItem('On Hold')?.getAttribute('aria-checked')).toBe('true')
+    pick('On Hold')
+    expect(spies.mutations).toEqual([{ op: 'setOnHold', id: 'a1', onHold: false }])
     sidebar.dispose()
   })
 })

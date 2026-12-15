@@ -413,9 +413,18 @@
   position: relative;
 }
 
+/* Its chevron stands where a worktree's icon does. */
+.sidebar-row--on-hold {
+  min-height: 24px;
+  padding-left: 40px;
+  position: relative;
+  font-size: var(--text-xs);
+}
+
 /* The guide line down from the parent's box to its last worktree. It overruns each row by the 2px
    list gap, so consecutive rows draw one unbroken line. */
-.sidebar-row--worktree::before {
+.sidebar-row--worktree::before,
+.sidebar-row--on-hold::before {
   content: '';
   position: absolute;
   top: -1px;
@@ -425,7 +434,8 @@
   background: var(--border-control);
 }
 
-.app-layout--sidebar-collapsed .sidebar-row--worktree::before {
+.app-layout--sidebar-collapsed .sidebar-row--worktree::before,
+.app-layout--sidebar-collapsed .sidebar-row--on-hold::before {
   content: none;
 }
 

@@ -56,6 +56,13 @@ describe('resolveDrop', () => {
     expect(resolveDrop(items, [3], 1)).toEqual({ ids: ['c'], before: 'b', group: 'Work', at: 1 })
   })
 
+  it('reads through an On Hold header to the grouped parent above it', () => {
+    const onHold: SidebarItem = { kind: 'onHold', rootID: 'a', count: 1, needsAttention: false, id: 'steward.onHold:a' }
+    const items = [root('a', 'Work'), onHold, root('b'), root('c')]
+    expect(resolveDrop(items, [3], 2)).toEqual({ ids: ['c'], before: 'b', group: 'Work', at: 2 })
+    expect(resolveDrop(items, [3], 1)).toEqual({ ids: ['c'], before: 'b', group: 'Work', at: 1 })
+  })
+
   // Including the gap immediately after the block: without it, dropping an ungrouped row back where
   // it started would pull it into the group above.
   it('refuses a zero-distance drag, in its own span and in the gap after it, for a row and for a block', () => {

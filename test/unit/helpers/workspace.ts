@@ -15,6 +15,7 @@ export function workspace(overrides: Partial<Workspace> & { id: string }): Works
     browserURL: null,
     workStatus: null,
     parked: false,
+    onHold: false,
     permanent: false,
     autoPullOnActivate: null,
     issuesEnabled: null,
