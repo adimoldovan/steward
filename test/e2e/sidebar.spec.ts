@@ -41,3 +41,23 @@ test('the Next Workspace menu item moves the selection while the window is hidde
     await close()
   }
 })
+
+test('a worktree dragged above its sibling keeps its place across a relaunch', async () => {
+  let launched = await launchApp()
+
+  try {
+    const worktrees = () => launched.window.locator('[data-kind="worktree"]')
+    await expect(worktrees()).toContainText(['wt-fix-nav', 'redesign'])
+    // Rows can be dragged only while the filter hides nothing.
+    await launched.window.getByRole('button', { name: 'Filter workspaces by state' }).click()
+    await launched.window.getByRole('menuitem', { name: 'Parked', exact: true }).click()
+
+    await worktrees().nth(1).dragTo(worktrees().nth(0), { targetPosition: { x: 40, y: 2 } })
+    await expect(worktrees()).toContainText(['redesign', 'wt-fix-nav'])
+
+    launched = await launched.relaunch()
+    await expect(worktrees()).toContainText(['redesign', 'wt-fix-nav'])
+  } finally {
+    await launched.close()
+  }
+})

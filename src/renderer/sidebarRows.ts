@@ -106,6 +106,8 @@ function githubAvatar(url: string | null, className = 'sidebar-logo'): HTMLEleme
     src: `${url}?size=48&stamp=${LAUNCH_STAMP}`,
     alt: '',
     referrerpolicy: 'no-referrer',
+    // An image drags by itself by default, so the row would move under a picture of the avatar alone.
+    draggable: 'false',
     onError: () => {
       deadAvatarURLs.add(url)
       img.remove()
@@ -279,6 +281,8 @@ export function workspaceRow(
 
 export interface WorktreeRowOptions {
   selected: boolean
+  /** Off entirely when reordering is refused; the handlers live on the list, not the row. */
+  draggable: boolean
   style: NameStyle
   /** The worktree's checked-out branch, from the branch cache — `null` before the first refresh
    *  lands, or when the cache holds no answer for this id (a plain worktree, one git couldn't read). */
@@ -405,6 +409,7 @@ export function worktreeRow(
       class: `sidebar-row sidebar-row--worktree${options.selected ? ' sidebar-row--selected' : ''}`,
       'aria-current': options.selected ? 'true' : null,
       title: labels.primary,
+      draggable: options.draggable,
       role: 'button',
       'data-kind': 'worktree',
       tabindex: 0,

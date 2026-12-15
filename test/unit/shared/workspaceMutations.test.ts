@@ -8,6 +8,7 @@ import {
   archive,
   idsToRemove,
   moveRoots,
+  moveWorktree,
   remove,
   rename,
   setCommands,
@@ -280,6 +281,42 @@ describe('moveRoots', () => {
     ]
     const result = moveRoots(list, ['a'], 'b', null)
     expect(ids(result)).toEqual(['a', 'a1', 'b', 'a2'])
+  })
+})
+
+describe('moveWorktree', () => {
+  const list = [
+    workspace({ id: 'a' }),
+    workspace({ id: 'a1', parentID: 'a' }),
+    workspace({ id: 'a2', parentID: 'a' }),
+    workspace({ id: 'a3', parentID: 'a' }),
+    workspace({ id: 'b' }),
+    workspace({ id: 'b1', parentID: 'b' }),
+  ]
+
+  it('puts the worktree in front of the named sibling, in either direction', () => {
+    expect(ids(moveWorktree(list, 'a3', 'a1'))).toEqual(['a', 'a3', 'a1', 'a2', 'b', 'b1'])
+    expect(ids(moveWorktree(list, 'a1', 'a3'))).toEqual(['a', 'a2', 'a1', 'a3', 'b', 'b1'])
+  })
+
+  it('a null anchor puts it after its last sibling, inside the parent’s block', () => {
+    expect(ids(moveWorktree(list, 'a1', null))).toEqual(['a', 'a2', 'a3', 'a1', 'b', 'b1'])
+  })
+
+  it('counts only active siblings: an archived one is neither the last nor an anchor', () => {
+    const withArchived = [...list.slice(0, 3), workspace({ id: 'a3', parentID: 'a', archivedAt: 100 }), ...list.slice(4)]
+    expect(ids(moveWorktree(withArchived, 'a1', null))).toEqual(['a', 'a2', 'a1', 'a3', 'b', 'b1'])
+    expect(moveWorktree(withArchived, 'a1', 'a3')).toBeNull()
+  })
+
+  it('refuses an anchor that is not a sibling, a root, an unknown id, and an only child', () => {
+    expect(moveWorktree(list, 'a1', 'b1')).toBeNull()
+    expect(moveWorktree(list, 'a1', 'b')).toBeNull()
+    expect(moveWorktree(list, 'a1', 'a1')).toBeNull()
+    expect(moveWorktree(list, 'a1', 'ghost')).toBeNull()
+    expect(moveWorktree(list, 'b', 'a')).toBeNull()
+    expect(moveWorktree(list, 'ghost', 'a1')).toBeNull()
+    expect(moveWorktree(list, 'b1', null)).toBeNull()
   })
 })
 

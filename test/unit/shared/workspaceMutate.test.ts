@@ -25,6 +25,8 @@ const command = { name: 'Build', command: 'npm run build', shortcut: null }
 
 describe('validateMutation', () => {
   it.each([
+    { op: 'moveWorktree', id: 'a1', beforeID: 'a2' },
+    { op: 'moveWorktree', id: 'a1', beforeID: null },
     { op: 'setWorkStatus', id: 'a', status: 'waitingForCI' },
     { op: 'setWorkStatus', id: 'a', status: null },
     { op: 'setParked', id: 'a', parked: true },
@@ -44,6 +46,8 @@ describe('validateMutation', () => {
   it.each([
     { op: 'remove', ids: ['a'] },
     { op: 'remove', ids: [] },
+    { op: 'moveWorktree', id: 'a1' },
+    { op: 'moveWorktree', beforeID: 'a2' },
     { op: 'setWorkStatus', id: 'a', status: 'in-progress' },
     { op: 'setWorkStatus', status: 'waitingForCI' },
     { op: 'setParked', id: 'a', parked: 'yes' },

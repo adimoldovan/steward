@@ -116,6 +116,21 @@ export function moveRoots(
   return regrouped
 }
 
+/** Moves a worktree in front of the sibling `beforeID`, or after its last sibling when that is `null`.
+ * Refuses an anchor that is not a sibling: a worktree never changes parent. */
+export function moveWorktree(list: readonly Workspace[], id: string, beforeID: string | null): Workspace[] | null {
+  const moved = list.find((w) => w.id === id)
+  if (!moved || moved.parentID === null) return null
+  const siblings = worktreesOf(list, moved.parentID).filter((w) => w.id !== id)
+  const anchor = beforeID === null ? siblings.at(-1) : siblings.find((w) => w.id === beforeID)
+  if (!anchor) return null
+  return list.flatMap((w) => {
+    if (w.id === id) return []
+    if (w.id !== anchor.id) return [w]
+    return beforeID === null ? [w, moved] : [moved, w]
+  })
+}
+
 export function setGroup(list: readonly Workspace[], id: string, group: string | null): Workspace[] | null {
   const index = list.findIndex((w) => w.id === id)
   if (index === -1) return null

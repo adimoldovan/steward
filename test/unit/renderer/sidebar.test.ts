@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GitRepoIDStore } from '../../../src/renderer/gitRepoIDs.ts'
 import { isOverlayOpen } from '../../../src/renderer/overlay.ts'
-import { SidebarView } from '../../../src/renderer/sidebar.ts'
+import { ROW_DRAG_TYPE, SidebarView } from '../../../src/renderer/sidebar.ts'
 import type { MenuChannel } from '../../../src/shared/menu.ts'
 import type { TerminalState } from '../../../src/shared/session.ts'
 import type { AutoPullStatusMap } from '../../../src/shared/autoPull.ts'
@@ -857,7 +857,7 @@ function stubRects(sidebar: SidebarView): void {
 /** A `dragover` carrying a `dataTransfer`, which a bare `MouseEvent` has none of — the handler
  *  writes the cursor's own answer onto it, and the stub is the only way to read that back. */
 function dragOverWithTransfer(row: HTMLElement, clientY: number): { dropEffect: string } {
-  const transfer = { dropEffect: 'uninitialized' }
+  const transfer = { dropEffect: 'uninitialized', types: [ROW_DRAG_TYPE] }
   const event = new MouseEvent('dragover', { bubbles: true, clientY })
   Object.defineProperty(event, 'dataTransfer', { value: transfer })
   row.dispatchEvent(event)
@@ -975,7 +975,7 @@ describe('SidebarView reordering', () => {
     workspace({ id: 'c', name: 'c', path: '~/c' }),
   ]
 
-  it('makes group and workspace rows draggable, and worktree rows not', async () => {
+  it('makes group, workspace and worktree rows draggable', async () => {
     const sidebar = await sidebarWith(
       [
         workspace({ id: 'a', name: 'a', group: 'Work' }),
@@ -984,7 +984,30 @@ describe('SidebarView reordering', () => {
       [],
     )
 
-    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual(['true', 'true', null])
+    expect(rowElements(sidebar).map((row) => row.getAttribute('draggable'))).toEqual(['true', 'true', 'true'])
+    sidebar.dispose()
+  })
+
+  it('reorders a worktree among its siblings, and refuses to drop it under another workspace', async () => {
+    const mutations: Mutation[] = []
+    const sidebar = await sidebarWith(
+      [
+        workspace({ id: 'a', name: 'a' }),
+        workspace({ id: 'a1', name: 'a1', path: '~/a/1', parentID: 'a' }),
+        workspace({ id: 'a2', name: 'a2', path: '~/a/2', parentID: 'a' }),
+        workspace({ id: 'b', name: 'b', path: '~/b' }),
+      ],
+      mutations,
+    )
+
+    dragRow(sidebar, 2, 3, 'bottom')
+    expect(mutations).toEqual([])
+    dragRow(sidebar, 2, 1, 'top')
+    dragRow(sidebar, 1, 2, 'bottom')
+    expect(mutations).toEqual([
+      { op: 'moveWorktree', id: 'a2', beforeID: 'a1' },
+      { op: 'moveWorktree', id: 'a1', beforeID: null },
+    ])
     sidebar.dispose()
   })
 
@@ -1114,6 +1137,22 @@ describe('SidebarView reordering', () => {
     sidebar.dispose()
   })
 
+  it('keeps the line while the pointer crosses from row to row, and takes it away when the drag leaves or is cancelled', async () => {
+    const sidebar = await sidebarWith(three, [])
+    const rows = rowElements(sidebar)
+    const leave = (relatedTarget: Element | null): unknown =>
+      rows[2]!.dispatchEvent(new MouseEvent('dragleave', { bubbles: true, relatedTarget }))
+    const lines = (): number => sidebar.el.querySelectorAll('[data-drop]').length
+
+    rows[0]!.dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
+    rows[2]!.dispatchEvent(new MouseEvent('dragover', { bubbles: true, clientY: 2 * ROW_HEIGHT + 4 }))
+    leave(rows[1]!)
+    expect(lines()).toBe(1)
+    leave(null)
+    expect(lines()).toBe(0)
+    sidebar.dispose()
+  })
+
   // `config:changed` can land mid-gesture and rebuild `items`. A stored index would then name
   // whichever workspace had moved into that slot.
   describe('a list rebuilt mid-gesture', () => {
@@ -1153,6 +1192,27 @@ describe('SidebarView reordering', () => {
 
       dropAt(sidebar, 0, 4)
 
+      expect(mutations).toEqual([{ op: 'moveRoots', ids: ['c'], beforeID: 'a', group: null }])
+      sidebar.dispose()
+    })
+
+    // A replaced row's `dragend` never reaches the list, so the drag it ended still looks live.
+    it('ignores a drag of something else, even while a row drag looks live', async () => {
+      const mutations: Mutation[] = []
+      const sidebar = await dragThenReload(three, mutations)
+      const row = rowElements(sidebar)[0]!
+      const fire = (type: string, types: string[]): void => {
+        const event = new MouseEvent(type, { bubbles: true, clientY: 4 })
+        Object.defineProperty(event, 'dataTransfer', { value: { dropEffect: 'none', types } })
+        row.dispatchEvent(event)
+      }
+
+      fire('dragover', ['Files'])
+      expect(sidebar.el.querySelectorAll('[data-drop]')).toHaveLength(0)
+      fire('drop', ['Files'])
+      expect(mutations).toEqual([])
+
+      fire('drop', [ROW_DRAG_TYPE])
       expect(mutations).toEqual([{ op: 'moveRoots', ids: ['c'], beforeID: 'a', group: null }])
       sidebar.dispose()
     })
@@ -2186,6 +2246,25 @@ describe('the worktree hover sheet', () => {
     pushState({ running: ['a1'], attention: [], working: [], done: [], messages: {} })
     expect(sheet()).not.toBeNull()
     expect(queryByRole(sheet()!, 'group', { name: 'Claude' })).toBeNull()
+    sidebar.dispose()
+  })
+
+  it('takes the card away, and drops a pending one, when a drag starts', async () => {
+    const sidebar = await open()
+    sidebar.setShownStates(ROW_STATES)
+    vi.useFakeTimers()
+    const drag = (): unknown => getByText(sidebar.el, 'fix').dispatchEvent(new MouseEvent('dragstart', { bubbles: true }))
+
+    hover(sidebar, 'fix')
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()).not.toBeNull()
+    drag()
+    expect(sheet()).toBeNull()
+
+    hover(sidebar, 'fix')
+    drag()
+    vi.advanceTimersByTime(HOVER_SHEET_DELAY_MS)
+    expect(sheet()).toBeNull()
     sidebar.dispose()
   })
 

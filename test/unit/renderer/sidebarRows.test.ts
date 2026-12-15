@@ -46,6 +46,7 @@ function wtRow(item: WorktreeItem = wtItem(), options: Partial<WorktreeRowOption
     approval: null,
     rechecking: false,
     selected: false,
+    draggable: false,
     style: 'idle',
     busy: false,
     branch: null,
@@ -342,6 +343,7 @@ describe('the rail logo', () => {
     const img = row.querySelector('img')!
     expect(img.getAttribute('src')).toMatch(/^https:\/\/github\.com\/acme\.png\?size=48&stamp=\d+$/)
     expect(img.getAttribute('referrerpolicy')).toBe('no-referrer')
+    expect(img.getAttribute('draggable')).toBe('false')
     expect(row.getAttribute('data-initial')).toBe('S')
     expect(img.parentElement).toBe(row)
     expect(row.querySelector('.sidebar-row__text .sidebar-row__main')).not.toBeNull()

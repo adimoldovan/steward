@@ -152,9 +152,9 @@ export function worktreeHoverSheet(details: WorktreeHoverDetails): HTMLElement {
  * workspace command shortcuts and View ▸ Show Archived Worktrees. A passive tooltip that counted as
  * an overlay would silently disable both for as long as the pointer rested on a row. It takes no
  * Escape handler either — registered on top of a real modal's, it would swallow the key that modal
- * is waiting for. What takes it away is the pointer leaving both the row and the card, plus four
- * explicit closers in `sidebar.ts`: selecting a row, opening the row menu, scrolling the sidebar,
- * and disposing it.
+ * is waiting for. What takes it away is the pointer leaving both the row and the card, plus the
+ * explicit closers in `sidebar.ts`: selecting a row or Home, opening the row menu, starting a row
+ * drag, scrolling the sidebar, and disposing it.
  */
 export function showWorktreeHoverSheet(
   details: WorktreeHoverDetails,

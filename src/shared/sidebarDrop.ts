@@ -9,8 +9,9 @@ import { resolvedGroup } from './workspace.ts'
 export interface SidebarMove {
   /** The dragged rows, in ascending index order. */
   readonly ids: readonly string[]
-  /** The row to land in front of, or `null` to append. */
+  /** The row to land in front of, or `null` to append — for a worktree, after its last sibling. */
   readonly before: string | null
+  /** Always `null` for a worktree, which names no group of its own. */
   readonly group: string | null
   /** Where the drop line goes. A workspace's line follows the pointer, so this is `to` itself; a
    * group snaps to a section boundary, and the line has to follow it there. */
@@ -74,6 +75,19 @@ function resolveGroupDrop(items: readonly SidebarItem[], from: number, to: numbe
 }
 
 /**
+ * A worktree moves only among its siblings. The gap under the last one is also the gap above the
+ * next section, and it means "last".
+ */
+function resolveWorktreeDrop(items: readonly SidebarItem[], from: number, to: number): SidebarMove | null {
+  let start = from
+  while (items[start - 1]?.kind === 'worktree') start -= 1
+  let end = from + 1
+  while (items[end]?.kind === 'worktree') end += 1
+  if (to < start || to > end || to === from || to === from + 1) return null
+  return { ids: [items[from]!.id], before: to === end ? null : items[to]!.id, group: null, at: to }
+}
+
+/**
  * `from` are indexes into `items`, ascending; `to` is an insertion index, so `0` is above the
  * first row and `items.length` below the last. `null` refuses the drop outright. The DOM layer
  * only ever passes one index.
@@ -86,6 +100,7 @@ export function resolveDrop(
   if (from.length === 0) return null
   if (from.some((index) => index < 0 || index >= items.length)) return null
   if (from.length === 1 && items[from[0]!]!.kind === 'group') return resolveGroupDrop(items, from[0]!, to)
+  if (from.length === 1 && items[from[0]!]!.kind === 'worktree') return resolveWorktreeDrop(items, from[0]!, to)
   if (from.some((index) => items[index]!.kind !== 'workspace')) return null
 
   // A contiguous block dropped anywhere inside itself — the gap right after it included — is a

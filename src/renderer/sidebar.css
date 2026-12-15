@@ -1263,7 +1263,7 @@
    z-1000, and the modals and the worktree alert are higher still. It is a tooltip: nothing it says
    is worth drawing over a menu, let alone over a message the user has to answer. The row menu also
    hides it outright (`openRowMenu`), since a right-click leaves the pointer on the row and nothing
-   else would — as do selecting a row, scrolling the sidebar, and disposing it.
+   else would. `showWorktreeHoverSheet` lists the other closers.
 
    It takes the pointer, so its text can be selected: the pointer crossing from the row onto it
    keeps it open (`HOVER_SHEET_GRACE_MS`). */

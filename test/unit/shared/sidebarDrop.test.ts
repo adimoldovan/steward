@@ -79,9 +79,34 @@ describe('resolveDrop', () => {
     })
   })
 
-  it('refuses a worktree row, an out-of-range index, and an empty selection', () => {
+  describe('a worktree row', () => {
+    const items = [root('a'), worktree('a1', 'a'), worktree('a2', 'a'), worktree('a3', 'a'), root('b'), worktree('b1', 'b')]
+
+    it('lands in front of a sibling', () => {
+      expect(resolveDrop(items, [3], 1)).toEqual({ ids: ['a3'], before: 'a1', group: null, at: 1 })
+      expect(resolveDrop(items, [1], 3)).toEqual({ ids: ['a1'], before: 'a3', group: null, at: 3 })
+    })
+
+    it('lands last in the gap below its last sibling', () => {
+      expect(resolveDrop(items, [1], 4)).toEqual({ ids: ['a1'], before: null, group: null, at: 4 })
+    })
+
+    it('refuses the two gaps it already sits between', () => {
+      expect(resolveDrop(items, [2], 2)).toBeNull()
+      expect(resolveDrop(items, [2], 3)).toBeNull()
+    })
+
+    it('refuses every gap outside its own workspace', () => {
+      expect(resolveDrop(items, [2], 0)).toBeNull()
+      expect(resolveDrop(items, [2], 5)).toBeNull()
+      expect(resolveDrop(items, [2], 6)).toBeNull()
+      expect(resolveDrop(items, [5], 4)).toBeNull()
+    })
+  })
+
+  it('refuses a worktree row inside a multi-row selection, an out-of-range index, and an empty selection', () => {
     const items = [header('Work', 'a'), root('a', 'Work'), worktree('a1', 'a')]
-    expect(resolveDrop(items, [2], 0)).toBeNull()
+    expect(resolveDrop(items, [1, 2], 0)).toBeNull()
     expect(resolveDrop(items, [7], 0)).toBeNull()
     expect(resolveDrop(items, [], 0)).toBeNull()
   })

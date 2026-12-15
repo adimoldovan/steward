@@ -73,6 +73,15 @@ const ROW_STATE_LABEL: Record<RowState, string> = { active: 'Active', idle: 'Idl
 
 const EMPTY_SET: ReadonlySet<string> = new Set()
 
+/** A type of our own, the twin of `FILE_DRAG_TYPE`: `dragID` alone does not say that the drag over the
+ * list is a row's, because a row replaced mid-drag never sends the list its `dragend`. */
+export const ROW_DRAG_TYPE = 'application/x-steward-sidebar-row'
+
+function isForeignDrag(event: Event): boolean {
+  const transfer = (event as DragEvent).dataTransfer
+  return transfer ? !transfer.types.includes(ROW_DRAG_TYPE) : false
+}
+
 /**
  * The dirty-archive confirmation's body, a verbatim port of `WorkspaceListView.swift:969-974` apart
  * from the name. The second paragraph is not decoration: archiving is the one action that silently
@@ -130,7 +139,7 @@ export class SidebarView implements View {
   private canMutate = true
   /** Active and idle at every launch; parked is what you opt into seeing. Not persisted. */
   private shownStates: ReadonlySet<RowState> = new Set<RowState>(['active', 'idle'])
-  /** The workspace or group being dragged. An id, not an index: `config:changed` can rebuild
+  /** The row being dragged. An id, not an index: `config:changed` can rebuild
    * `items` mid-gesture, and a stored index would then name a different row. */
   private dragID: string | null = null
   private dropLineEl: HTMLElement | null = null
@@ -557,6 +566,7 @@ export class SidebarView implements View {
       : worktreeRow(item, {
           selected,
           style,
+          draggable: this.canDrag(),
           onSelect,
           onContextMenu,
           branch: this.branches[item.id] ?? null,
@@ -965,18 +975,19 @@ export class SidebarView implements View {
 
   private onDragStart(event: Event): void {
     const row = this.rowAt(event.target)
-    // A worktree never moves on its own: it follows the root it hangs off.
     const item = row === null ? undefined : this.items[row.index]
-    if (!this.canDrag() || item === undefined || (item.kind !== 'workspace' && item.kind !== 'group')) {
+    if (!this.canDrag() || item === undefined) {
       event.preventDefault()
       return
     }
+    // No `mouseover` or `mouseleave` fires during a drag, so a card or its timer would outlive the hover.
+    this.hoverSheets.hide()
     this.dragID = item.id
     // Read off the event rather than through `instanceof DragEvent`, which happy-dom does not define.
     const transfer = (event as DragEvent).dataTransfer
     if (transfer) {
       transfer.effectAllowed = 'move'
-      transfer.setData('text/plain', this.dragID)
+      transfer.setData(ROW_DRAG_TYPE, this.dragID)
     }
   }
 
@@ -995,6 +1006,7 @@ export class SidebarView implements View {
   }
 
   private onDragOver(event: Event): void {
+    if (isForeignDrag(event)) return
     const from = this.dragIndex()
     if (from === null) return
     const to = this.insertionFor(event)
@@ -1010,10 +1022,14 @@ export class SidebarView implements View {
   }
 
   private onDragLeave(event: Event): void {
-    if (event.target === this.listEl) this.setDropLine(null)
+    // Crossing from one row to another inside the list is not a leave.
+    const related = (event as DragEvent).relatedTarget
+    if (related instanceof Node && this.listEl.contains(related)) return
+    this.setDropLine(null)
   }
 
   private onDrop(event: Event): void {
+    if (isForeignDrag(event)) return
     const from = this.dragIndex()
     this.dragID = null
     this.setDropLine(null)
@@ -1023,6 +1039,10 @@ export class SidebarView implements View {
     event.preventDefault()
     const move = resolveDrop(this.items, [from], to)
     if (move === null) return
+    if (this.items[from]!.kind === 'worktree') {
+      this.mutate({ op: 'moveWorktree', id: move.ids[0]!, beforeID: move.before })
+      return
+    }
     this.mutate({ op: 'moveRoots', ids: [...move.ids], beforeID: move.before, group: move.group })
   }
 

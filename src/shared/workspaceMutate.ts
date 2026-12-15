@@ -9,6 +9,7 @@ import {
   archive,
   idsToRemove,
   moveRoots,
+  moveWorktree,
   remove,
   rename,
   setCommands,
@@ -28,6 +29,7 @@ export type Mutation =
   | { op: 'add'; workspace: Workspace }
   | { op: 'remove'; ids: string[] }
   | { op: 'moveRoots'; ids: string[]; beforeID: string | null; group: string | null }
+  | { op: 'moveWorktree'; id: string; beforeID: string | null }
   | { op: 'setGroup'; id: string; group: string | null }
   | { op: 'archive'; id: string }
   | { op: 'unarchive'; id: string }
@@ -134,6 +136,10 @@ export function validateMutation(payload: unknown): Mutation | null {
       return isStringArray(candidate.ids) && isNullableString(candidate.beforeID) && isNullableString(candidate.group)
         ? { op: 'moveRoots', ids: candidate.ids, beforeID: candidate.beforeID, group: candidate.group }
         : null
+    case 'moveWorktree':
+      return typeof candidate.id === 'string' && isNullableString(candidate.beforeID)
+        ? { op: 'moveWorktree', id: candidate.id, beforeID: candidate.beforeID }
+        : null
     case 'setGroup':
       return typeof candidate.id === 'string' && isNullableString(candidate.group)
         ? { op: 'setGroup', id: candidate.id, group: candidate.group }
@@ -209,6 +215,10 @@ export function applyMutationDetailed(
     }
     case 'moveRoots': {
       const next = moveRoots(list, mutation.ids, mutation.beforeID, mutation.group)
+      return next === null ? null : { list: next }
+    }
+    case 'moveWorktree': {
+      const next = moveWorktree(list, mutation.id, mutation.beforeID)
       return next === null ? null : { list: next }
     }
     case 'setGroup': {
