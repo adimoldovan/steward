@@ -134,12 +134,15 @@ export class AutoPullCoordinator {
   /**
    * Whether an agent account may be able to write the `.git` this workspace pulls in: the default
    * Claude command, or that of any workspace that overlaps its repository, does not run Claude
-   * directly. A wrapped worktree's parent path counts as well, since git forgets a worktree once it
-   * is pruned.
+   * directly. A remote workspace counts as wrapped: its agent is an account in the VM. A wrapped
+   * worktree's parent path counts as well, since git forgets a worktree once it is pruned.
    */
   private async sharesGitWithWrapper(workspace: Workspace, all: readonly Workspace[]): Promise<boolean> {
     if (!runsClaudeDirectly(this.deps.defaultClaudeCommand())) return true
-    const wrapped = all.filter((candidate) => candidate.claudeCommand !== null && !runsClaudeDirectly(candidate.claudeCommand))
+    const wrapped = all.filter(
+      (candidate) =>
+        candidate.remoteCommand !== null || (candidate.claudeCommand !== null && !runsClaudeDirectly(candidate.claudeCommand)),
+    )
     if (wrapped.length === 0) return false
     const root = workspace.parentID ?? workspace.id
     if (wrapped.some((candidate) => candidate.id === root || candidate.parentID === root)) return true

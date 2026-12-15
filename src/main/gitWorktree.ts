@@ -33,13 +33,13 @@ async function removeContainerIfEmpty(container: string): Promise<void> {
 
 /**
  * The environment that turns off every hook named in config (`hook.<name>.command`, git 2.54), which
- * `core.hooksPath` does not cover. Not `-c`: it cuts a name that holds `=` short, and misses the hook.
+ * `core.hooksPath` does not cover. `keys` is git's null-separated list of them. Not `-c`: it cuts a
+ * name that holds `=` short, and misses the hook.
  */
-async function configHooksOff(repo: string): Promise<NodeJS.ProcessEnv> {
-  const found = await runGit(['config', '--null', '--name-only', '--get-regexp', '^hook\\.'], repo)
+function configHooksOff(keys: Buffer): NodeJS.ProcessEnv {
   // A name may hold dots, so it ends at the last one.
   const names = new Set(
-    found.stdout
+    keys
       .toString('utf8')
       .split('\0')
       .flatMap((key) => /^hook\.(.*)\.[^.]+$/su.exec(key)?.[1] ?? []),
@@ -74,14 +74,19 @@ export async function addWorktree(
   repo: string,
   newBranch = true,
 ): Promise<GitWriteOutcome> {
+  // No hooks: an agent account that can write the repository's hooks would have them run as this account.
+  const hooks = await runGit(['config', '--null', '--name-only', '--get-regexp', '^hook\\.'], repo)
+  // Git exits 1 when no key matches. After any other failure, a hook may be there that stays on.
+  const hooksFailure = hooks.status === 1 ? null : gitFailureMessage(hooks, 'Could not read the hooks in the git config')
+  if (hooksFailure !== null) return { ok: false, message: hooksFailure }
+
   const container = dirname(worktreePath)
   await mkdir(container, { recursive: true }).catch(() => undefined)
-  // No hooks: an agent account that can write the repository's hooks would have them run as this account.
   const noHookFiles = ['-c', 'core.hooksPath=/dev/null']
   const args = newBranch
     ? [...noHookFiles, 'worktree', 'add', '-b', branch, worktreePath]
     : [...noHookFiles, 'worktree', 'add', worktreePath, branch]
-  const result = await runGit(args, repo, { env: await configHooksOff(repo) })
+  const result = await runGit(args, repo, { env: configHooksOff(hooks.stdout) })
   const message = gitFailureMessage(result, 'Could not create worktree')
   if (message !== null) {
     await removeContainerIfEmpty(container)

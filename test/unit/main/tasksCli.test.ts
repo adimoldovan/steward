@@ -1,7 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runCli } from '../../../src/cli/tasksCli.ts'
 import {
   addTask,
@@ -13,6 +15,21 @@ import {
   syncProjects,
   updateTask,
 } from '../../../src/main/tasksStore.ts'
+
+/** Runs once, after Steward has checked `tasks.db` and before SQLite opens it: where another account's swap would land. */
+const race = vi.hoisted(() => ({ swap: null as (() => void) | null }))
+
+vi.mock('node:sqlite', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:sqlite')>()
+  class DatabaseSync extends actual.DatabaseSync {
+    constructor(...args: ConstructorParameters<typeof actual.DatabaseSync>) {
+      race.swap?.()
+      race.swap = null
+      super(...args)
+    }
+  }
+  return { ...actual, DatabaseSync }
+})
 
 let dir: string
 
@@ -99,6 +116,100 @@ describe('a symbolic link in the tasks folder', () => {
     expect(readFileSync(join(target, 'victim'), 'utf8')).toBe('keep')
     expect(lstatSync(join(linkedTool, 'bin', 'steward')).isSymbolicLink()).toBe(false)
     expect(readdirSync(join(linkedTool, 'bin')), 'no temporary file stays').toEqual(['steward'])
+  })
+})
+
+describe('tasks.db swapped for a symbolic link just before SQLite opens it', () => {
+  function swapFor(target: string): void {
+    race.swap = () => {
+      rmSync(join(dir, 'tasks.db'))
+      symlinkSync(target, join(dir, 'tasks.db'))
+    }
+  }
+
+  it('makes no file at the target', () => {
+    const target = join(dir, 'new.db')
+    swapFor(target)
+    expect(() => listTasks(dir)).toThrow()
+    expect(race.swap, 'the swap ran').toBeNull()
+    expect(existsSync(target)).toBe(false)
+  })
+
+  it('writes nothing to a file at the target', () => {
+    const target = join(dir, 'empty')
+    writeFileSync(target, '')
+    swapFor(target)
+    expect(() => addTask(dir, { project: 'w1', name: 'x', description: '' })).toThrow('is a symbolic link')
+    expect(race.swap, 'the swap ran').toBeNull()
+    expect(statSync(target).size).toBe(0)
+  })
+})
+
+describe('the files SQLite uses', () => {
+  it('refuses a tasks.db that is not a regular file', () => {
+    rmSync(join(dir, 'tasks.db'))
+    execFileSync('mkfifo', [join(dir, 'tasks.db')])
+    expect(() => listTasks(dir)).toThrow('is not a regular file')
+  })
+
+  // In a child process: without the check, SQLite waits on the pipe and no Vitest timeout can stop it.
+  it('refuses a named pipe at tasks.db-journal', () => {
+    execFileSync('mkfifo', [join(dir, 'tasks.db-journal')])
+    const store = new URL('../../../src/main/tasksStore.ts', import.meta.url).href
+    const script = `import { listTasks } from ${JSON.stringify(store)}; listTasks(${JSON.stringify(dir)})`
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' })
+    expect(child.stderr).toContain('is not a regular file')
+  })
+
+  it('refuses a tasks.db that is a hard link to another file', () => {
+    const target = join(dir, 'victim')
+    writeFileSync(target, '')
+    rmSync(join(dir, 'tasks.db'))
+    linkSync(target, join(dir, 'tasks.db'))
+    expect(() => listTasks(dir)).toThrow('has another name')
+    expect(statSync(target).size).toBe(0)
+  })
+
+  it.each(['-journal', '-wal', '-shm'])('refuses a hard link at tasks.db%s', (suffix) => {
+    if (suffix !== '-journal') {
+      // The mode is stored in the file, so the other account can turn on the one Steward never uses.
+      const db = new DatabaseSync(join(dir, 'tasks.db'))
+      db.exec('PRAGMA journal_mode = WAL')
+      db.close()
+    }
+    const target = join(dir, 'victim')
+    const before = Buffer.alloc(10_000)
+    writeFileSync(target, before)
+    linkSync(target, join(dir, `tasks.db${suffix}`))
+    expect(() => addTask(dir, { project: 'w1', name: 'x', description: '' })).toThrow('has another name')
+    expect(readFileSync(target).equals(before), 'the target is untouched').toBe(true)
+  })
+
+  it('does not write through a symbolic link at tasks.db-journal', () => {
+    const target = join(dir, 'victim')
+    const journal = join(dir, 'tasks.db-journal')
+    writeFileSync(target, '')
+    symlinkSync(target, journal)
+    const add = () => addTask(dir, { project: 'w1', name: 'x', description: '' })
+    expect(add).toThrow()
+    expect(statSync(target).size).toBe(0)
+    // Positive control: the same write goes through without the link.
+    rmSync(journal)
+    expect(add().id).toBe(1)
+  })
+
+  it('opens a folder whose name holds URL characters, through a symbolic link too', () => {
+    const folder = join(dir, 'a b#c?d%20é')
+    addTask(folder, { project: 'w1', name: 'x', description: '' })
+    expect(existsSync(join(folder, 'tasks.db'))).toBe(true)
+    symlinkSync(folder, join(dir, 'alias'))
+    expect(listTasks(join(dir, 'alias'))).toHaveLength(1)
+  })
+
+  it.skipIf(process.getuid?.() === 0)('reads a database it may not write', () => {
+    addTask(dir, { project: 'w1', name: 'x', description: '' })
+    chmodSync(join(dir, 'tasks.db'), 0o444)
+    expect(listTasks(dir)).toHaveLength(1)
   })
 })
 

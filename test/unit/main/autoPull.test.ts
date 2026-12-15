@@ -129,6 +129,14 @@ describe('eligibility', () => {
       },
       'w1',
     ],
+    [
+      'a workspace whose repository overlaps a remote workspace',
+      {
+        workspaces: [workspace(), workspace({ id: 'o', path: '~/OrbStack/dev-vm/srv/other', remoteCommand: 'orb -m dev-vm' })],
+        overlapping: ['/Users/test/OrbStack/dev-vm/srv/other'],
+      },
+      'w1',
+    ],
     ['a worktree whose parent runs a wrapped Claude command', { workspaces: [workspace({ parentID: 'p', claudeCommand: 'claude' }), workspace({ id: 'p', claudeCommand: 'sv claude' })] }, 'w1'],
     ['a workspace that is not a git repository', { gitRepoIDs: [] }, 'w1'],
     ['an archived worktree', { workspaces: [workspace({ parentID: 'p', archivedAt: 1 })] }, 'w1'],
@@ -151,6 +159,14 @@ describe('eligibility', () => {
 
   it('pulls a workspace when the wrapped workspace is in another repository', async () => {
     const h = harness({ workspaces: [workspace(), workspace({ id: 'o', path: '~/code/other', claudeCommand: 'sv claude' })] })
+
+    await h.coordinator.activate('w1')
+
+    expect(h.pulls).toEqual(['/Users/test/code/steward'])
+  })
+
+  it('pulls a workspace when the remote workspace is in another repository', async () => {
+    const h = harness({ workspaces: [workspace(), workspace({ id: 'o', path: '~/OrbStack/dev-vm/srv/other', remoteCommand: 'orb -m dev-vm' })] })
 
     await h.coordinator.activate('w1')
 

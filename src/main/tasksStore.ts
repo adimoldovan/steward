@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
 import { isTaskStatus, type NewTask, type ProjectRow, type Task, type TaskChanges } from '../shared/tasks.ts'
 
 /**
@@ -35,20 +36,68 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS tasks (
 const PROJECTS_SCHEMA = 'CREATE TABLE IF NOT EXISTS projects (path TEXT PRIMARY KEY, id TEXT NOT NULL, name TEXT NOT NULL)'
 const COLUMNS = 'id, project, name, description, status'
 
+function symlinkError(path: string): Error {
+  return new Error(`${path} is a symbolic link. Steward does not follow links in the tasks folder.`)
+}
+
+function refuseUnsafeFile(path: string, stats: Stats): void {
+  if (!stats.isFile()) throw new Error(`${path} is not a regular file.`)
+  if (stats.nlink > 1) throw new Error(`${path} has another name (a hard link). Steward does not write to linked files.`)
+}
+
 /**
- * Throws when `path` is a symbolic link. Another account can write to a shared tasks folder, and a
- * link left there would send this program's writes, made with this account's rights, to its target.
+ * Makes `path` if it is missing, and throws when it is a link or not a regular file. Another
+ * account can write to a shared tasks folder, and a link left there would send this program's writes,
+ * made with this account's rights, to its target.
  */
-function refuseSymlink(path: string): void {
-  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
-    throw new Error(`${path} is a symbolic link. Steward does not follow links in the tasks folder.`)
+function ensureRegularFile(path: string): void {
+  let file: number
+  try {
+    // Read-only, because an account with read access alone can still list tasks. Non-blocking, or a
+    // named pipe would hang here.
+    file = openSync(path, constants.O_RDONLY | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o644)
+  } catch (error) {
+    throw (error as NodeJS.ErrnoException).code === 'ELOOP' ? symlinkError(path) : error
   }
+  try {
+    refuseUnsafeFile(path, fstatSync(file))
+  } finally {
+    // Before SQLite opens the file: closing any descriptor drops all of this process's locks on it.
+    closeSync(file)
+  }
+}
+
+/**
+ * SQLite follows a symbolic link at the database's path, and one can replace the file after
+ * `ensureRegularFile`. `mode=rw` stops SQLite from making a file at a link's target, and opening
+ * writes nothing, so `location` is checked before the first statement. SQLite itself refuses a
+ * symbolic link at the paths of its journal, `-wal` and `-shm` files.
+ *
+ * ponytail: a hard link or a journal pipe swapped in after its check gets through. `node:sqlite`
+ * opens paths only, so closing that needs a driver that takes an open file.
+ */
+function openDatabase(dir: string): DatabaseSync {
+  const path = join(realpathSync(dir), TASKS_DATABASE)
+  ensureRegularFile(path)
+  // SQLite would wait for good on a named pipe at the journal, and write through a hard link at any of
+  // these. Steward never turns WAL on, but the mode is stored in the file, which the other account can write.
+  for (const suffix of ['-journal', '-wal', '-shm']) {
+    const stats = lstatSync(path + suffix, { throwIfNoEntry: false })
+    if (stats !== undefined) refuseUnsafeFile(path + suffix, stats)
+  }
+  const url = pathToFileURL(path)
+  url.searchParams.set('mode', 'rw')
+  const db = new DatabaseSync(url)
+  if (db.location() !== path) {
+    db.close()
+    throw symlinkError(path)
+  }
+  return db
 }
 
 function withDatabase<T>(dir: string, body: (db: DatabaseSync) => T): T {
   mkdirSync(dir, { recursive: true })
-  refuseSymlink(join(dir, TASKS_DATABASE))
-  const db = new DatabaseSync(join(dir, TASKS_DATABASE))
+  const db = openDatabase(dir)
   try {
     db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`)
     db.exec(SCHEMA)
@@ -145,7 +194,9 @@ export function syncProjects(dir: string, rows: readonly ProjectRow[]): void {
  */
 export function prepareTasksFolder(dir: string, cliSource: string, rows: readonly ProjectRow[]): void {
   const bin = join(dir, 'bin')
-  refuseSymlink(bin)
+  // ponytail: a link swapped in after this check is followed, since Node has no `openat`. The tool
+  // then lands at `steward` in the link's target.
+  if (lstatSync(bin, { throwIfNoEntry: false })?.isSymbolicLink() === true) throw symlinkError(bin)
   mkdirSync(bin, { recursive: true })
   // A name nobody can guess, made with `wx`: a file or a link already at that name fails the write.
   const temp = join(bin, `.steward.${randomUUID()}.tmp`)

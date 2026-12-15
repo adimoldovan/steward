@@ -118,7 +118,8 @@ New Worktree in Background, and Implement in New Worktree, which sends Claude `/
 
 Agents use the `steward` command line tool. Steward installs it at `bin/steward` in the tasks
 folder on each launch. That folder is not on your `PATH`: add it, or call the tool by its full
-path. It needs `node` 24 or later.
+path. It needs `node` 24.19 or later: the SQLite in some older releases lets a forged journal file
+delete another of your files.
 
 ```sh
 steward task list [--project <name>] [--status <status>] [--json]
@@ -159,27 +160,28 @@ runs. It turns off hooks when the **+** makes a worktree, except from a pull req
 
 Steward does not auto-pull a workspace when its Claude command or the default is not plain `claude`.
 The same holds when such a command belongs to another workspace that shares the repository, sits
-inside it or holds it. While any workspace has such a command, Steward also does not auto-pull a
-submodule, or a repository that has submodules, a git folder not named `.git`, or worktrees with
-relative paths.
+inside it or holds it. A [remote workspace](#remote-workspaces-orbstack-vms) counts as one with such
+a command. While there is any such workspace, Steward also does not auto-pull a submodule, or a
+repository that has submodules, a git folder not named `.git`, or worktrees with relative paths.
 
 This does not close every path:
 
 - The auto-pull check compares folders, not permissions. If the agent's account can write other
-  repositories too, for example in a shared folder, Steward still auto-pulls those. To stop that,
-  set the default Claude command to the wrapper, or turn auto-pull off for those workspaces.
+  repositories too, Steward still auto-pulls those. Examples are repositories in a shared folder, and
+  the Mac files that OrbStack shares into a VM by default. To stop that, set the default Claude
+  command to the wrapper, or turn auto-pull off for those workspaces.
 - Steward reads only the command's text. A shell alias or script named `claude` that runs a wrapper
   gets past the auto-pull check.
 - Steward finds a repository's worktrees from the records in its `.git` folder. An agent that edits
   those records can hide a worktree from the check.
 - If a repository's `.git` folder is kept outside its main folder, an agent that deletes the link to
   it can hide the main folder from the check.
-- The auto-pull check sees only the workspaces you have now. If you delete a wrapped workspace, or
-  change its command to `claude`, hooks and config that its agent wrote stay in the repository, and
-  the next auto-pull runs them.
+- The auto-pull check sees only the workspaces you have now. If you delete a wrapped or remote
+  workspace, change its command to `claude` or clear its remote command, hooks and config that its
+  agent wrote stay in the repository, and the next auto-pull runs them.
 - Other keys still run: `filter.*.clean` during a status poll, and `filter.*.smudge` when the **+**
-  makes a worktree. So does a hook that an `includeIf` adds only in the new worktree, or one whose
-  name is not valid UTF-8.
+  makes a worktree. So does a hook that an `includeIf` adds only in the new worktree, one whose
+  name is not valid UTF-8, or one added to the config after Steward lists the hooks.
 - Hooks and `core.sshCommand` still run for the other git actions you start, such as stage, commit,
   rename a branch, fetch, pull, push and make a worktree from a pull request.
 

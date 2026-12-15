@@ -181,9 +181,16 @@ Two programs read and write `tasks.db`: the app's main process and the `steward`
   access itself, through an inherited ACL set before Steward first writes there (SQLite makes the
   file writable by its owner only, so a group on the folder is not enough, and a file made before
   the ACL does not get it). A world-writable database would let any account write tasks
-  that an agent later reads. `tasks.db` and `bin` are refused when they are symbolic links
-  (`refuseSymlink`): the other account can write to the folder, and a link there would send the
-  app's writes, with the user's rights, to its target.
+  that an agent later reads.
+- **Links in the tasks folder are refused.** The other account can write to the folder, and a link
+  there would send the app's writes, with the user's rights, to its target. Steward opens `tasks.db`
+  without following a link, then compares the path SQLite opened with the expected one before the
+  first statement, so a link swapped in between is refused too (`openDatabase`). Steward also
+  refuses a hard link or a named pipe at `tasks.db` and at SQLite's `-journal`, `-wal` and `-shm`
+  files beside it, but not one swapped in after the check. Steward never turns WAL on, but the mode is
+  stored in `tasks.db`, so the other account can. Ownership is not checked: either account may have
+  made the files. `bin` is refused when it is a link, but a link swapped in after that check is
+  followed, and the tool lands at `steward` in its target.
 - **One statement per call.** Each call opens the file, runs one statement and closes it. SQLite's
   file lock keeps two writers apart. The Tasks page sends only the fields its form changed, so it
   does not write back a value that the tool changed during an edit.
