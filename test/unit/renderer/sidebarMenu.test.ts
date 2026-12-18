@@ -189,6 +189,13 @@ function pick(label: string): void {
   item!.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 30, clientY: 30 }))
 }
 
+/** The entries of one submenu of the first worktree row's menu. The submenu stays open. */
+function submenuEntries(sidebar: SidebarView, label: string): string[] {
+  rightClick(rowOf(sidebar, 'worktree'))
+  pick(label)
+  return menuEntries()
+}
+
 function typeIntoPrompt(value: string): void {
   const field = namePromptField()
   expect(field, 'expected the name prompt to be open').not.toBeNull()
@@ -259,6 +266,7 @@ describe('Park', () => {
     // The filter hides parked rows by default; show them so the worktree row is there to click.
     sidebar.setShownStates(['active', 'idle', 'parked'])
     rightClick(rowOf(sidebar, 'worktree'))
+    pick('State ▸')
     const item = menuItem('Unpark')
     expect(item?.getAttribute('aria-disabled') === 'true').toBe(true)
     pick('Unpark')
@@ -301,6 +309,7 @@ describe('Set to Idle', () => {
     ])
 
     rightClick(rowOf(sidebar, kind))
+    if (kind === 'worktree') pick('State ▸')
     expect(menuItem('Set to Idle')?.getAttribute('aria-disabled')).not.toBe('true')
     pick('Set to Idle')
 
@@ -327,12 +336,26 @@ describe('the worktree row menu', () => {
     workspace({ id: 'a1', name: 'fix', path: '~/code/steward/fix', parentID: 'a' }),
   ]
 
-  it('has exactly the ported items, with no Remove and no Group', async () => {
+  it('groups its items into submenus, with no Remove and no Group', async () => {
     const sidebar = await sidebarFor(fixture)
 
     rightClick(rowOf(sidebar, 'worktree'))
 
-    expect(menuEntries()).toEqual([...REVEAL, '—', 'Set to Idle', 'Park', 'Permanent', 'On Hold', 'Work Status ▸', 'Rename…', 'Settings…', '—', 'Archive'])
+    expect(menuEntries()).toEqual(['Open ▸', 'Copy ▸', '—', 'State ▸', 'Work Status ▸', '—', 'Rename…', 'Settings…', '—', 'Archive'])
+    expect(submenuEntries(sidebar, 'Open ▸')).toEqual(['Open in VS Code', 'Reveal in Finder'])
+    expect(submenuEntries(sidebar, 'Copy ▸')).toEqual(['Copy Path'])
+    expect(submenuEntries(sidebar, 'State ▸')).toEqual(['Set to Idle', 'Park', 'Permanent', 'On Hold'])
+    expect(queryAllByRole(document, 'menu')).toHaveLength(1)
+    sidebar.dispose()
+  })
+
+  it('copies the branch name, not the worktree’s name', async () => {
+    const sidebar = await sidebarFor(fixture, [], { a1: 'fix/the-branch' })
+
+    expect(submenuEntries(sidebar, 'Copy ▸')).toEqual(['Copy Path', 'Copy Branch Name'])
+    pick('Copy Branch Name')
+
+    expect(spies.writeText.mock.calls).toEqual([['fix/the-branch']])
     sidebar.dispose()
   })
 
@@ -469,7 +492,7 @@ describe('a failed read', () => {
   it.each([
     ['workspace', 'an { ok: false } answer', [], () => Promise.resolve({ ok: false as const, error: 'Could not read workspaces.json: boom' }), readOnly],
     ['workspace', 'a rejected call', [], () => Promise.reject(new Error('workspaces:read is not registered')), readOnly],
-    ['worktree', 'an { ok: false } answer', [], () => Promise.resolve({ ok: false as const, error: 'boom' }), readOnly],
+    ['worktree', 'an { ok: false } answer', [], () => Promise.resolve({ ok: false as const, error: 'boom' }), ['Open ▸', 'Copy ▸', '—', 'State ▸']],
     ['workspace', 'an { ok: false } answer on a git row', ['a'], () => Promise.resolve({ ok: false as const, error: 'boom' }), ['Open on GitHub', '—', ...readOnly]],
   ] as const)('leaves the %s menu with the read-only items alone after %s', async (kind, _name, gitRepoIDs, read, expected) => {
     const sidebar = await sidebarFor(fixture, gitRepoIDs)
@@ -480,6 +503,7 @@ describe('a failed read', () => {
     rightClick(rowOf(sidebar, kind))
 
     expect(menuEntries()).toEqual(expected)
+    if (kind === 'worktree') expect(submenuEntries(sidebar, 'State ▸')).toEqual(['Set to Idle'])
     sidebar.dispose()
   })
 })
@@ -903,6 +927,7 @@ describe('the external-app openers', () => {
       pick(label)
     }
     rightClick(rowOf(sidebar, 'worktree'))
+    pick('GitHub ▸')
     pick('Open on GitHub')
 
     expect(spies.openOnGitHub.mock.calls).toEqual([['a'], ['a1']])
@@ -978,48 +1003,43 @@ describe('the worktree row PR items', () => {
     return { number: 42, title: 't', url: 'https://github.com/o/steward/pull/42', headRefName: 'fix', state: 'OPEN', isDraft: false, author: null, ...overrides }
   }
 
-  it('opens with the PR items around Open on GitHub, and puts Check PR State with the managing items, when both apply', async () => {
+  it('puts each PR item in its group when the worktree has a PR and a known branch', async () => {
     const sidebar = await sidebarFor(fixture, ['a1'], { a1: 'fix' }, { pullRequests: { a1: pullRequest() } })
 
     rightClick(rowOf(sidebar, 'worktree'))
-
     expect(menuEntries()).toEqual([
-      'Open Pull Request #42',
-      'Open on GitHub',
-      'Copy Pull Request Link',
+      'Open ▸',
+      'Copy ▸',
+      'GitHub ▸',
       '—',
-      ...REVEAL,
-      '—',
-      'Set to Idle',
-      'Park',
-      'Permanent',
-      'On Hold',
+      'State ▸',
       'Work Status ▸',
-      'Check PR State',
+      '—',
       'Rename…',
       'Settings…',
       '—',
       'Archive',
     ])
-    pick('Open Pull Request #42')
+    expect(submenuEntries(sidebar, 'Open ▸')).toEqual(['Open in VS Code', 'Reveal in Finder'])
+    expect(submenuEntries(sidebar, 'Copy ▸')).toEqual(['Copy Path', 'Copy Branch Name'])
+    expect(submenuEntries(sidebar, 'GitHub ▸')).toEqual(['Open Pull Request #42', 'Open on GitHub', 'Copy Pull Request Link', 'Sync PR State'])
+    pick('Sync PR State')
     rightClick(rowOf(sidebar, 'worktree'))
-    pick('Check PR State')
+    pick('GitHub ▸')
+    pick('Open Pull Request #42')
 
     expect(spies.openPullRequest.mock.calls).toEqual([['a1']])
     expect(spies.recheckPullRequest.mock.calls).toEqual([['a1']])
     sidebar.dispose()
   })
 
-  it('offers Check PR State with a known branch and no PR, and the PR links with a PR and no known branch', async () => {
+  it('offers Sync PR State with a known branch and no PR, and the PR links with a PR and no known branch', async () => {
     const noPR = await sidebarFor(fixture, [], { a1: 'fix' })
-    rightClick(rowOf(noPR, 'worktree'))
-    expect(menuEntries().slice(5, 11)).toEqual(['Set to Idle', 'Park', 'Permanent', 'On Hold', 'Work Status ▸', 'Check PR State'])
+    expect(submenuEntries(noPR, 'GitHub ▸')).toEqual(['Sync PR State'])
     noPR.dispose()
 
     const noBranch = await sidebarFor(fixture, [], {}, { pullRequests: { a1: pullRequest() } })
-    rightClick(rowOf(noBranch, 'worktree'))
-    expect(menuEntries().slice(0, 3)).toEqual(['Open Pull Request #42', 'Copy Pull Request Link', '—'])
-    expect(menuEntries()).not.toContain('Check PR State')
+    expect(submenuEntries(noBranch, 'GitHub ▸')).toEqual(['Open Pull Request #42', 'Copy Pull Request Link'])
     noBranch.dispose()
   })
 
@@ -1029,8 +1049,7 @@ describe('the worktree row PR items', () => {
       ciPolls: { a1: { pullRequest: pullRequest({ number: 43, url: 'https://github.com/upstream/steward/pull/43' }), ciStatus: null, reviews: [], reviewRequests: [], checkCounts: countChecks([]) } },
     })
 
-    rightClick(rowOf(sidebar, 'worktree'))
-    expect(menuEntries()[0]).toBe('Open Pull Request #43')
+    expect(submenuEntries(sidebar, 'GitHub ▸')[0]).toBe('Open Pull Request #43')
     pick('Copy Pull Request Link')
 
     expect(spies.writeText).toHaveBeenCalledWith('[steward#43](https://github.com/upstream/steward/pull/43)')
@@ -1050,6 +1069,7 @@ describe('On Hold', () => {
     expect(menuItem('On Hold')).toBeNull()
 
     rightClick(rowOf(sidebar, 'worktree'))
+    pick('State ▸')
     expect(menuItem('On Hold')?.getAttribute('aria-checked')).not.toBe('true')
     pick('On Hold')
     expect(spies.mutations).toEqual([{ op: 'setOnHold', id: 'a1', onHold: true }])
@@ -1061,6 +1081,7 @@ describe('On Hold', () => {
     const sidebar = await sidebarFor([root, worktree({ onHold: true })])
     getByText(sidebar.el, 'On Hold (1)').click()
     rightClick(rowOf(sidebar, 'worktree'))
+    pick('State ▸')
     expect(menuItem('On Hold')?.getAttribute('aria-checked')).toBe('true')
     pick('On Hold')
     expect(spies.mutations).toEqual([{ op: 'setOnHold', id: 'a1', onHold: false }])

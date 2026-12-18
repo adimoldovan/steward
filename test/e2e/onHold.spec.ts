@@ -26,6 +26,7 @@ test('On Hold moves a worktree into its own group without stopping it, and the g
     const group = () => window.locator('[data-kind="onHold"]').filter({ hasText: 'On Hold (1)' })
     const pickOnHold = async () => {
       await worktree('hold-waiting').click({ button: 'right' })
+      await window.getByRole('menuitem', { name: 'State ▸', exact: true }).click()
       await window.getByRole('menuitem', { name: 'On Hold', exact: true }).click()
     }
 

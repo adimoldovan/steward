@@ -118,7 +118,7 @@ export class SidebarView implements View {
   /** The worktree row's details card. Reads the maps above; asks `gh` for nothing of its own. */
   private readonly hoverSheets = new WorktreeHoverSheets((id) => this.hoverRead(id))
   private readonly viewerLogins = viewerLoginStore()
-  /** Worktrees whose Check PR State is in flight. */
+  /** Worktrees whose Sync PR State is in flight. */
   private recheckingIDs: ReadonlySet<string> = EMPTY_SET
   private collapsedGroups: ReadonlySet<string> = EMPTY_SET
   /** Workspace ids whose worktree rows are folded away. */
@@ -1168,10 +1168,18 @@ export class SidebarView implements View {
   private rowActions(workspace: Workspace): RowMenuActions {
     return {
       rename: () => this.promptRename(workspace),
+      openSubmenu: (event, entries) => {
+        this.closeCurrentOverlay()
+        this.closeOverlay = openContextMenu(event, entries)
+      },
       openGroupMenu: (event) => this.openGroupMenu(workspace, event),
       openWorkStatusMenu: (event) => this.openWorkStatusMenu(workspace, event),
       openSettings: () => this.openSettingsForWorkspace(workspace),
       copyPath: () => copyToClipboard(workspace.path),
+      copyBranchName: () => {
+        const branch = this.branches[workspace.id]
+        if (branch !== undefined) copyToClipboard(branch)
+      },
       reveal: () => window.steward.files.reveal(workspace.id, workspace.path),
       remove: () => void this.removeWorkspace(workspace),
       // Through the flows, never the bare `{ op: 'archive' }` mutation: that wrote the stamp and

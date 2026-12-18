@@ -274,7 +274,7 @@ describe('worktreeRow — the pull request', () => {
     getByRole(theirs, 'img', { name: 'Waiting for CI' })
   })
 
-  it('shows the recheck spinner while Check PR State runs, and one spinner, not two, while an archive overlaps', () => {
+  it('shows the recheck spinner while Sync PR State runs, and one spinner, not two, while an archive overlaps', () => {
     expect(queryByRole(row({ rechecking: false }), 'progressbar')).toBeNull()
     getByRole(row({ rechecking: true }), 'progressbar', { name: 'Checking pull request state…' })
     expect(queryAllByRole(row({ rechecking: true, busy: true }), 'progressbar')).toHaveLength(1)

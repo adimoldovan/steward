@@ -2188,20 +2188,22 @@ describe('the worktree row pull request', () => {
     sidebar.dispose()
   })
 
-  it('shows the recheck spinner while Check PR State runs, and clears it when it resolves', async () => {
+  it('shows the recheck spinner while Sync PR State runs, and clears it when it resolves', async () => {
     let finish!: () => void
     const recheckPullRequest = vi.fn((_id: string) => new Promise<void>((resolve) => (finish = resolve)))
     const sidebar = await open({ recheckPullRequest, branches: () => Promise.resolve({ a1: 'fix' }) })
     document.body.append(sidebar.el)
     worktreeRowEl(sidebar).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
-    pickMenuItem('Check PR State')
+    pickMenuItem('GitHub ▸')
+    pickMenuItem('Sync PR State')
 
     expect(recheckPullRequest).toHaveBeenCalledWith('a1')
     expect(queryByRole(worktreeRowEl(sidebar), 'progressbar', { name: 'Checking pull request state…' })).not.toBeNull()
 
     // A second pick while the first runs starts nothing, so the first cannot end the second's spinner.
     worktreeRowEl(sidebar).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
-    pickMenuItem('Check PR State')
+    pickMenuItem('GitHub ▸')
+    pickMenuItem('Sync PR State')
     expect(recheckPullRequest).toHaveBeenCalledOnce()
 
     finish()
@@ -2215,7 +2217,8 @@ describe('the worktree row pull request', () => {
     const sidebar = await open({ recheckPullRequest: () => Promise.reject(new Error('no handler')), branches: () => Promise.resolve({ a1: 'fix' }) })
     document.body.append(sidebar.el)
     worktreeRowEl(sidebar).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
-    pickMenuItem('Check PR State')
+    pickMenuItem('GitHub ▸')
+    pickMenuItem('Sync PR State')
     await tick()
 
     expect(queryByRole(worktreeRowEl(sidebar), 'progressbar', { name: 'Checking pull request state…' })).toBeNull()

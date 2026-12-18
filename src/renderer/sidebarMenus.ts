@@ -16,10 +16,13 @@ export type ParkState = 'unparked' | 'parked' | 'parentParked' | 'permanent'
 
 export interface RowMenuActions {
   readonly rename: () => void
+  /** Opens `entries` in place of the menu that is open. */
+  readonly openSubmenu: (event: MouseEvent, entries: readonly MenuEntry[]) => void
   readonly openGroupMenu: (event: MouseEvent) => void
   readonly openWorkStatusMenu: (event: MouseEvent) => void
   readonly openSettings: () => void
   readonly copyPath: () => void
+  readonly copyBranchName: () => void
   readonly reveal: () => void
   readonly remove: () => void
   readonly archive: () => void
@@ -102,8 +105,9 @@ export function workspaceMenuEntries(
 }
 
 /**
- * On Hold instead of Group (a worktree has that one group only) and no Remove — a worktree's only way out is Archive. The PR
- * items are read-only, so `canMutate` does not gate them.
+ * Items grouped into submenus. A submenu replaces this menu, so its labels say the verb again. On
+ * Hold instead of Group (a worktree has that one group only) and no Remove — a worktree's only way
+ * out is Archive. Open, Copy and GitHub are read-only, so `canMutate` does not gate them.
  */
 export function worktreeMenuEntries(
   actions: RowMenuActions,
@@ -114,30 +118,43 @@ export function worktreeMenuEntries(
   park: ParkState,
   onHold: boolean,
 ): MenuEntry[] {
-  const open: MenuEntry[] = [
-    ...(pullRequest.pullRequestNumber === null
-      ? []
-      : [{ label: `Open Pull Request #${pullRequest.pullRequestNumber}`, run: actions.openPullRequest }]),
+  const hasPullRequest = pullRequest.pullRequestNumber !== null
+  const submenu = (label: string, entries: readonly MenuEntry[]): MenuEntry => ({
+    label: `${label} ▸`,
+    run: (event) => actions.openSubmenu(event, entries),
+  })
+  const gitHub: MenuEntry[] = [
+    ...(hasPullRequest ? [{ label: `Open Pull Request #${pullRequest.pullRequestNumber}`, run: actions.openPullRequest }] : []),
     ...(isGitRepo ? [{ label: 'Open on GitHub', run: actions.openOnGitHub }] : []),
-    ...(pullRequest.pullRequestNumber === null ? [] : [{ label: 'Copy Pull Request Link', run: actions.copyPullRequestLink }]),
+    ...(hasPullRequest ? [{ label: 'Copy Pull Request Link', run: actions.copyPullRequestLink }] : []),
+    ...(pullRequest.branchKnown ? [{ label: 'Sync PR State', run: actions.checkPullRequestState }] : []),
   ]
-  const manage: MenuEntry[] = [
+  const open: MenuEntry[] = [
+    { label: 'Open in VS Code', run: actions.openInVSCode },
+    { label: 'Reveal in Finder', run: actions.reveal },
+  ]
+  const copy: MenuEntry[] = [
+    { label: 'Copy Path', run: actions.copyPath },
+    ...(pullRequest.branchKnown ? [{ label: 'Copy Branch Name', run: actions.copyBranchName }] : []),
+  ]
+  const state: MenuEntry[] = [
     ...idleEntries(actions, canMutate, isRunning, park),
-    ...(canMutate
-      ? [
-          { label: 'On Hold', checked: onHold, run: actions.toggleOnHold },
-          { label: 'Work Status ▸', run: actions.openWorkStatusMenu },
-        ]
-      : []),
-    ...(pullRequest.branchKnown ? [{ label: 'Check PR State', run: actions.checkPullRequestState }] : []),
-    ...(canMutate
+    ...(canMutate ? [{ label: 'On Hold', checked: onHold, run: actions.toggleOnHold }] : []),
+  ]
+  return sections(
+    [submenu('Open', open), submenu('Copy', copy), ...(gitHub.length > 0 ? [submenu('GitHub', gitHub)] : [])],
+    [
+      submenu('State', state),
+      ...(canMutate ? [{ label: 'Work Status ▸', run: actions.openWorkStatusMenu }] : []),
+    ],
+    canMutate
       ? [
           { label: 'Rename…', run: actions.rename },
           { label: 'Settings…', run: actions.openSettings },
         ]
-      : []),
-  ]
-  return sections(open, revealEntries(actions), manage, canMutate ? [{ label: 'Archive', danger: true, run: actions.archive }] : [])
+      : [],
+    canMutate ? [{ label: 'Archive', danger: true, run: actions.archive }] : [],
+  )
 }
 
 /**

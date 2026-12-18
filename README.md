@@ -76,13 +76,13 @@ A workspace command can have its own shortcut. Set it in the workspace settings.
 ### Active, idle and parked
 
 A workspace is **active** when one of its panes runs, **idle** when nothing runs, and **parked**
-when you set it aside with the row menu's Park. A workspace starts its sessions only when you select
+when you set it aside with the row menu's Park (in a worktree's menu, State ▸ Park). A workspace starts its sessions only when you select
 it, so every workspace is idle at launch. There are two exceptions. A worktree that an agent's
 handover skill makes starts by itself once its `handover.md` is written. A permanent workspace
 starts at launch. The sidebar's filter button shows
 or hides each state; parked workspaces are hidden by default.
 
-Check **Permanent** in the row menu to keep a workspace running. A permanent workspace starts when
+Check **Permanent** in the row menu (in a worktree's menu, State ▸ Permanent) to keep a workspace running. A permanent workspace starts when
 you check it, when Steward starts and when you unarchive it. The idle timeout never stops it, and
 you cannot park it. A permanent worktree of a
 parked workspace is not parked. A permanent worktree has a pin on its sidebar row.
@@ -95,7 +95,7 @@ until Claude moves on.
 
 ### On Hold
 
-Right-click a worktree ▸ **On Hold** when you must wait a long time for it. The worktree moves to the
+Right-click a worktree ▸ State ▸ **On Hold** when you must wait a long time for it. The worktree moves to the
 **On Hold** group below the workspace's other worktrees. Click the group to open or close it. The
 group is closed at first, and Steward remembers when you open it. Its name turns yellow when Claude
 needs an answer in one of its worktrees.

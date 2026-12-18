@@ -336,7 +336,7 @@ export interface WorktreeRowOptions {
   /** Only ever from the poll. The badge wins over it. */
   ciStatus: WorktreeCIStatus | null
   approval: PullRequestApproval | null
-  /** Check PR State is running for this worktree. */
+  /** Sync PR State is running for this worktree. */
   rechecking: boolean
   onSelect: () => void
   onContextMenu: (event: MouseEvent) => void

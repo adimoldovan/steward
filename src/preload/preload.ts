@@ -142,7 +142,7 @@ const api = {
       ipcRenderer.on('viewerLogins:changed', listener)
       return () => ipcRenderer.removeListener('viewerLogins:changed', listener)
     },
-    /** Check PR State: re-reads the worktree's PR, then its CI. Resolves when both are done; never rejects. */
+    /** Sync PR State: re-reads the worktree's PR, then its CI. Resolves when both are done; never rejects. */
     recheckPullRequest: (id: string): Promise<void> => ipcRenderer.invoke('pullRequests:recheck', id),
   },
   /** The New Worktree sheet, the rename sheet, and the row spinner — `worktreeFlows.ts`

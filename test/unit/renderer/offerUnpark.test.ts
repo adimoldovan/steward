@@ -116,6 +116,7 @@ describe('SidebarView.offerUnpark', () => {
 
     const pick = async (label: string, result: Partial<Workspace>): Promise<void> => {
       sidebar.el.querySelector('[data-kind="worktree"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+      getByRole(document, 'menuitem', { name: 'State ▸' }).click()
       getByRole(document, 'menuitem', { name: label }).click()
       list[1] = { ...list[1]!, ...result }
       await sidebar.load()
