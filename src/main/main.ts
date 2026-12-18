@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell, we
 import type { Dialog } from 'electron'
 import { join } from 'node:path'
 import {
+  drainConfigWrites,
   readFileTreeVisible,
   readSidebarVisible,
   readWordWrap,
@@ -120,7 +121,10 @@ const quitGuard = new QuitGuard({
       ),
       purpose,
     ),
-  drain: () => sessions.drain(),
+  drain: async () => {
+    await drainConfigWrites()
+    await sessions.drain()
+  },
   quit: () => app.quit(),
   relaunch: () => app.relaunch(),
 })

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -37,6 +37,23 @@ const START_COMMANDS_FILE = 'start-commands.json'
 const TASKS_FOLDER_FILE = 'tasks-folder.json'
 const LAYOUT_FILE = 'layout.json'
 const OPEN_FILES_FILE = 'open-files.json'
+
+/**
+ * The one write of every settings file. Synchronous, so a change made just before a quit is on disk
+ * before the quit can start, and overlapping writes cannot interleave. Temp file then rename, so no
+ * reader finds the file empty or half-written and takes the default for the stored value.
+ */
+function writeSetting(file: string, value: unknown): void {
+  const dir = configDir()
+  const tempPath = join(dir, `.${file}.${process.pid}.${randomUUID()}.tmp`)
+  mkdirSync(dir, { recursive: true })
+  try {
+    writeFileSync(tempPath, JSON.stringify(value), 'utf8')
+    renameSync(tempPath, join(dir, file))
+  } finally {
+    rmSync(tempPath, { force: true })
+  }
+}
 
 async function isGitRepo(expandedPath: string): Promise<boolean> {
   try {
@@ -82,6 +99,11 @@ export async function readIdleEviction(): Promise<IdleEvictionConfig> {
  * report it. `gitQueue` exists for the same reason one level over, at `.git/index.lock`.
  */
 const configQueue = new SerialQueue()
+
+/** Settles once every write of `workspaces.json` asked for so far has ended. The quit waits for it. */
+export function drainConfigWrites(): Promise<void> {
+  return configQueue.run(() => Promise.resolve())
+}
 
 const changeListeners = new Set<() => void>()
 
@@ -223,18 +245,12 @@ async function readStringList(file: string): Promise<string[]> {
   }
 }
 
-async function writeStringList(file: string, entries: string[]): Promise<void> {
-  const dir = configDir()
-  await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, file), JSON.stringify(entries), 'utf8')
-}
-
 export async function readCollapsedGroups(): Promise<string[]> {
   return readStringList(SIDEBAR_STATE_FILE)
 }
 
 export async function writeCollapsedGroups(names: string[]): Promise<void> {
-  await writeStringList(SIDEBAR_STATE_FILE, names)
+  writeSetting(SIDEBAR_STATE_FILE, names)
 }
 
 /** The workspace ids whose worktree rows are folded away. Same rule as the groups above: a broken
@@ -244,7 +260,7 @@ export async function readFoldedWorktrees(): Promise<string[]> {
 }
 
 export async function writeFoldedWorktrees(ids: string[]): Promise<void> {
-  await writeStringList(FOLDED_WORKTREES_FILE, ids)
+  writeSetting(FOLDED_WORKTREES_FILE, ids)
 }
 
 /** The workspace ids whose On Hold group is open. */
@@ -253,7 +269,7 @@ export async function readOpenOnHold(): Promise<string[]> {
 }
 
 export async function writeOpenOnHold(ids: string[]): Promise<void> {
-  await writeStringList(OPEN_ON_HOLD_FILE, ids)
+  writeSetting(OPEN_ON_HOLD_FILE, ids)
 }
 
 function isRatio(value: unknown): value is number {
@@ -269,16 +285,8 @@ async function readRatio(file: string): Promise<number> {
   }
 }
 
-/** Writes land in the order they were asked for: two concurrent `writeFile`s on one file can finish either way round. */
-const ratioQueue = new SerialQueue()
-
 async function writeRatio(file: string, ratio: number): Promise<void> {
-  if (!isRatio(ratio)) return
-  await ratioQueue.run(async () => {
-    const dir = configDir()
-    await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, file), JSON.stringify(ratio), 'utf8')
-  })
+  if (isRatio(ratio)) writeSetting(file, ratio)
 }
 
 /** One global number, not one per workspace: two terminal panes only ever want one remembered ratio. */
@@ -295,13 +303,8 @@ export async function readSidebarWidth(): Promise<number> {
   }
 }
 
-/** Shares `ratioQueue`: the same one-writer-at-a-time rule applies. */
 export async function writeSidebarWidth(px: number): Promise<void> {
-  await ratioQueue.run(async () => {
-    const dir = configDir()
-    await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, SIDEBAR_WIDTH_FILE), JSON.stringify(clampSidebarWidth(px)), 'utf8')
-  })
+  writeSetting(SIDEBAR_WIDTH_FILE, clampSidebarWidth(px))
 }
 
 /** The editor's share beside the markdown preview: app-wide, like the Swift app's. */
@@ -321,16 +324,8 @@ async function readFlag(file: string, fallback: boolean): Promise<boolean> {
   }
 }
 
-/** Serialized for the same reason `writeRatio` is: the sidebar flag has two writers — the menu item
-    and the title bar's button — and two overlapping `writeFile`s on one file can interleave. */
-const flagQueue = new SerialQueue()
-
 async function writeFlag(file: string, value: boolean): Promise<void> {
-  await flagQueue.run(async () => {
-    const dir = configDir()
-    await mkdir(dir, { recursive: true })
-    await writeFile(join(dir, file), JSON.stringify(value), 'utf8')
-  })
+  writeSetting(file, value)
 }
 
 /** App-wide, like the Swift app's: one setting for the editor, not one per workspace or per file. */
@@ -377,24 +372,9 @@ export function readDefaultClaudeCommand(): string {
   }
 }
 
-/**
- * An empty command clears the setting, which reads back as `claude`. Temp file then rename, like
- * `writeWorktreesFolder` and for a sharper reason: the reader above is synchronous and on the spawn
- * path, so a truncated file caught mid-write would launch the plain `claude` this setting exists to
- * replace — unsandboxed, on the machine whose repositories the wrapper sandboxes.
- */
+/** An empty command clears the setting, which reads back as `claude`. */
 export async function writeDefaultClaudeCommand(command: string): Promise<void> {
-  await flagQueue.run(async () => {
-    const dir = configDir()
-    const tempPath = join(dir, `.${CLAUDE_COMMAND_FILE}.${process.pid}.${randomUUID()}.tmp`)
-    await mkdir(dir, { recursive: true })
-    try {
-      await writeFile(tempPath, JSON.stringify(command.trim()), 'utf8')
-      await rename(tempPath, join(dir, CLAUDE_COMMAND_FILE))
-    } finally {
-      await rm(tempPath, { force: true })
-    }
-  })
+  writeSetting(CLAUDE_COMMAND_FILE, command.trim())
 }
 
 /** The Tasks Folder setting as it was typed: blank when unset. A missing or broken file reads as blank. */
@@ -416,19 +396,9 @@ export function tasksFolder(): string {
   return setting === '' ? configDir() : resolve(expandTilde(setting, homedir()))
 }
 
-/** Blank clears the setting. Temp file then rename, on `flagQueue`, like the other one-value files. */
+/** Blank clears the setting. */
 export async function writeTasksFolder(folder: string): Promise<void> {
-  await flagQueue.run(async () => {
-    const dir = configDir()
-    const tempPath = join(dir, `.${TASKS_FOLDER_FILE}.${process.pid}.${randomUUID()}.tmp`)
-    await mkdir(dir, { recursive: true })
-    try {
-      await writeFile(tempPath, JSON.stringify(folder.trim()), 'utf8')
-      await rename(tempPath, join(dir, TASKS_FOLDER_FILE))
-    } finally {
-      await rm(tempPath, { force: true })
-    }
-  })
+  writeSetting(TASKS_FOLDER_FILE, folder.trim())
 }
 
 /** The commands an Implement or Review menu item or a handover sends, blank where unset; a missing or broken file reads as all blank. */
@@ -446,33 +416,15 @@ export async function readHandoverCommand(): Promise<string | null> {
 }
 
 export async function writeStartCommands(commands: StartCommands): Promise<void> {
-  await flagQueue.run(async () => {
-    const dir = configDir()
-    const tempPath = join(dir, `.${START_COMMANDS_FILE}.${process.pid}.${randomUUID()}.tmp`)
-    await mkdir(dir, { recursive: true })
-    try {
-      await writeFile(tempPath, JSON.stringify({ issue: commands.issue.trim(), pullRequest: commands.pullRequest.trim(), handover: commands.handover.trim() }), 'utf8')
-      await rename(tempPath, join(dir, START_COMMANDS_FILE))
-    } finally {
-      await rm(tempPath, { force: true })
-    }
+  writeSetting(START_COMMANDS_FILE, {
+    issue: commands.issue.trim(),
+    pullRequest: commands.pullRequest.trim(),
+    handover: commands.handover.trim(),
   })
 }
 
-/** Temp file then rename, on `flagQueue`: a torn write would read as the default and move new
-    worktrees back beside their repos with nothing said. */
 export async function writeWorktreesFolder(folder: string | null): Promise<void> {
-  await flagQueue.run(async () => {
-    const dir = configDir()
-    const tempPath = join(dir, `.${WORKTREES_FOLDER_FILE}.${process.pid}.${randomUUID()}.tmp`)
-    await mkdir(dir, { recursive: true })
-    try {
-      await writeFile(tempPath, JSON.stringify(folder), 'utf8')
-      await rename(tempPath, join(dir, WORKTREES_FOLDER_FILE))
-    } finally {
-      await rm(tempPath, { force: true })
-    }
-  })
+  writeSetting(WORKTREES_FOLDER_FILE, folder)
 }
 
 /**
@@ -539,9 +491,7 @@ class DebouncedRecordFile<T> {
 
   private writeMerged(merged: Record<string, unknown>): void {
     try {
-      const dir = configDir()
-      mkdirSync(dir, { recursive: true })
-      writeFileSync(join(dir, this.name), JSON.stringify(merged), 'utf8')
+      writeSetting(this.name, merged)
     } catch {
       // Losing one write means the next change re-saves it; it never blocks the UI
       // (`WorkspaceFilesManager.persist`).

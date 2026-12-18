@@ -1,8 +1,10 @@
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { chmod, mkdir, mkdtemp, open as openFile, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import {
+  drainConfigWrites,
   mutateWorkspacesDetailed,
   onConfigChanged,
   readCollapsedGroups,
@@ -299,6 +301,42 @@ describe.each([
     })
   },
 )
+
+describe('a change made just before a quit', () => {
+  const onDisk = (file: string): unknown => JSON.parse(readFileSync(join(configDir, file), 'utf8'))
+
+  // Nothing waits for a settings write at quit, so it has to be on disk when the call returns.
+  it.each([
+    ['sidebar-visible.json', () => writeSidebarVisible(false), false],
+    ['markdown-preview-ratio.json', () => writeMarkdownPreviewRatio(0.7), 0.7],
+    ['sidebar-width.json', () => writeSidebarWidth(300), 300],
+    ['open-on-hold.json', () => writeOpenOnHold(['a']), ['a']],
+    ['claude-command.json', () => writeDefaultClaudeCommand('sv claude'), 'sv claude'],
+  ] as const)('has %s written by the time the call returns', async (file, write, stored) => {
+    const written = write()
+    expect(onDisk(file)).toEqual(stored)
+    await written
+  })
+
+  it('has workspaces.json written once the drain settles', async () => {
+    const mutated = mutateWorkspacesDetailed(() => ({ list: [makeWorkspace({ id: 'a' })] }))
+    await drainConfigWrites()
+    expect(onDisk('workspaces.json')).toMatchObject({ workspaces: [{ id: 'a' }] })
+    await mutated
+  })
+
+  // A rename puts a new file in place. Writing over the old one leaves it empty for a moment, and a
+  // reader in that moment takes the default for the stored value.
+  it('replaces a settings file rather than writing over it', async () => {
+    await writeMarkdownPreviewRatio(0.7)
+    const before = await stat(join(configDir, 'markdown-preview-ratio.json'))
+    const open = await openFile(join(configDir, 'markdown-preview-ratio.json'))
+    onTestFinished(() => open.close())
+    await writeMarkdownPreviewRatio(0.5)
+    expect((await stat(join(configDir, 'markdown-preview-ratio.json'))).ino).not.toBe(before.ino)
+    expect(await open.readFile('utf8')).toBe('0.7')
+  })
+})
 
 describe('the settings files', () => {
   it('are written under configDir() and nowhere else', async () => {
