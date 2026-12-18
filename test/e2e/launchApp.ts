@@ -406,6 +406,16 @@ export async function launchApp(options: LaunchAppOptions = {}): Promise<Launche
       throw error
     }
     const { app, window } = opened
+    // `firstWindow` answers before the page has loaded. Without this wait the first assertion of a
+    // spec spends its own short timeout on the rest of a cold start.
+    try {
+      await window.locator('[data-kind="workspace"]').first().waitFor({ timeout: 60_000 })
+    } catch (error) {
+      processOf(app).kill('SIGKILL')
+      await app.close().catch(() => undefined)
+      removeRoot()
+      throw error
+    }
     let quit = false
     const quitApp = async (): Promise<void> => {
       if (quit) return
